@@ -273,6 +273,9 @@ pub fn proof(stamp: i64, log: &str, note: &str) -> u64 {
 
 /// Sends it. Takes a second or two; call it off the UI thread.
 pub fn send(report: &Prepared, note: &str, crash: bool) -> Result<(), String> {
+    if !crate::fork::REPORTS {
+        return Err("This version sends no reports".to_owned());
+    }
     let note: String = note.trim().chars().take(MOST_NOTE).collect();
     let stamp = crate::win_ffi::unix_now_secs();
     let nonce = proof(stamp, &report.log, &note);

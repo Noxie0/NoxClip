@@ -189,7 +189,7 @@ fn render_rail(ctx: &egui::Context, state: &mut RewarpUiState) {
                 }
                 // Sends the log to us, with a few words about what went wrong.
                 let open = state.clean.send_logs.is_some();
-                if widgets::rail_button(ui, icons::CHAT, "Report a problem", open).clicked() && !open {
+                if rewarp::fork::REPORTS && widgets::rail_button(ui, icons::CHAT, "Report a problem", open).clicked() && !open {
                     state.clean.send_logs = Some(super::send_logs::SendLogs::asked());
                 }
             });

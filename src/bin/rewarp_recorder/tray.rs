@@ -5,15 +5,16 @@ use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 
-use rewarp::app_icon::render_icon_rgba;
+use rewarp::app_icon::render_icon_with_light;
+use rewarp::ui_kit::theme::color;
 use rewarp::log;
 use rewarp::win_ffi::{create_hicon_from_rgba, destroy_hicon, to_wide_null};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NOTIFYICONDATAW,
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_NOSOUND, NIIF_WARNING, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
@@ -24,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::core::{hold, Core, DaemonCore};
+use super::health::{health, Health};
 use super::hotkeys::{self, WM_REBIND_HOTKEYS, WM_RETRY_HOTKEYS};
 use super::menu::{self, Action};
 use super::recording::toggle_recording;
@@ -31,6 +33,8 @@ use super::saving::trigger_save_clip;
 use super::window;
 
 const WM_TRAY_ICON: u32 = WM_APP + 1;
+/// Whether something is recorded has changed.
+pub(super) const WM_HEALTH: u32 = WM_APP + 40;
 pub(super) const TRAY_ICON_ID: u32 = 1;
 const ICON_SIZE: u32 = 64;
 /// The timer that tries again to add the icon.
@@ -76,9 +80,7 @@ pub(super) fn run(core: &Core) -> Result<(), String> {
         hotkeys::register_all_hotkeys(hwnd, &config);
         hotkeys::register_raw_keyboard_input(hwnd);
     }
-    if let Some(icon) = create_hicon_from_rgba(&render_icon_rgba(ICON_SIZE), ICON_SIZE, ICON_SIZE) {
-        ICON.store(icon.0 as isize, Ordering::Release);
-    }
+    draw_icon();
     add_icon(hwnd);
     // A shutdown asked for before the window was there could not be posted.
     if !hold(core).shutting_down {
@@ -149,6 +151,53 @@ fn run_messages() {
     }
 }
 
+/// Draws the icon with a light that tells what the recorder does.
+fn draw_icon() {
+    let light = match health() {
+        Health::Waiting => None,
+        Health::Off => Some(color::TEXT_DIM),
+        Health::Good => Some(color::ACCENT_DEFAULT),
+        Health::Broken => Some(color::DANGER),
+    };
+    let rgba = render_icon_with_light(ICON_SIZE, light.map(|c| [c.r(), c.g(), c.b()]));
+    if let Some(icon) = create_hicon_from_rgba(&rgba, ICON_SIZE, ICON_SIZE) {
+        ICON.store(icon.0 as isize, Ordering::Release);
+    }
+}
+
+fn change_icon(hwnd: HWND) {
+    let old = ICON.load(Ordering::Acquire);
+    draw_icon();
+    // SAFETY: the data is complete and says its size; the window is ours.
+    let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &icon_data(hwnd)) };
+    if old != 0 && old != ICON.load(Ordering::Acquire) {
+        destroy_hicon(HICON(old as *mut _));
+    }
+}
+
+fn put<const N: usize>(place: &mut [u16; N], text: &str) {
+    let short: String = text.chars().scan(0, |len, c| {
+        *len += c.len_utf16();
+        (*len < N).then_some(c)
+    }).collect();
+    let text = to_wide_null(&short);
+    place[..text.len()].copy_from_slice(&text);
+}
+
+/// Shows a message of Windows at the tray icon. The sound is ours.
+pub(super) fn tell(title: &str, text: &str) {
+    let Some(hwnd) = tray_window() else { return };
+    let mut data = icon_data(hwnd);
+    data.uFlags = NIF_INFO;
+    data.dwInfoFlags = NIIF_WARNING | NIIF_NOSOUND;
+    put(&mut data.szInfoTitle, title);
+    put(&mut data.szInfo, text);
+    // SAFETY: the data is complete and says its size; the window is ours.
+    if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool() {
+        log::warn("tray", &format!("not shown: {title}"));
+    }
+}
+
 fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
     let icon = match ICON.load(Ordering::Acquire) {
         // SAFETY: loads an icon that is part of Windows.
@@ -164,8 +213,12 @@ fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
         hIcon: icon,
         ..Default::default()
     };
-    let tip = to_wide_null("Rewarp");
-    data.szTip[..tip.len()].copy_from_slice(&tip);
+    put(&mut data.szTip, match health() {
+        Health::Waiting => "Rewarp",
+        Health::Off => "Rewarp: replay is off",
+        Health::Good => "Rewarp: ready to clip",
+        Health::Broken => "Rewarp: NOT RECORDING",
+    });
     data
 }
 
@@ -217,6 +270,7 @@ unsafe extern "system" fn on_message(
                 return LRESULT(1);
             }
             WM_TIMER if wparam.0 == ICON_TIMER => add_icon(hwnd),
+            WM_HEALTH => change_icon(hwnd),
             WM_HOTKEY => hotkeys::hotkey_message(wparam.0 as i32),
             WM_INPUT => {
                 hotkeys::handle_raw_input(lparam);
@@ -317,6 +371,15 @@ mod tests {
     fn posting_without_a_window_does_nothing() {
         assert!(tray_window().is_none());
         post(WM_CLOSE);
+    }
+
+    #[test]
+    fn long_messages_are_cut_and_still_end() {
+        let mut place = [7_u16; 5];
+        put(&mut place, "abcdefgh");
+        assert_eq!(place, [97, 98, 99, 100, 0]);
+        put(&mut place, "abc\u{1F600}");
+        assert_eq!(place[..4], [97, 98, 99, 0], "no half character");
     }
 
     #[test]

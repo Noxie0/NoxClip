@@ -122,8 +122,10 @@ pub(in crate::ui::clean) fn finish(ui: &mut Ui, state: &mut RewarpUiState, now: 
         app::start_with_windows_row(ui, state, now);
         divider(ui);
         audio::sounds_row(ui, state, now);
-        divider(ui);
-        app::discord_row(ui, state, now);
+        if rewarp::fork::DISCORD {
+            divider(ui);
+            app::discord_row(ui, state, now);
+        }
     });
     ui.add_space(space::MD);
     let cfg = &state.snapshot.config;

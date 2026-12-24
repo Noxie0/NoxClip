@@ -59,6 +59,9 @@ fn photo_window_is_open() -> bool {
 
 impl RewarpUiState {
     pub fn trigger_update_check(&mut self, manual: bool) {
+        if !rewarp::fork::UPDATES {
+            return;
+        }
         // A look at the server must not hide a download that is running.
         if matches!(self.settings.update, UpdateStatus::Downloading(_)) {
             return;
@@ -82,7 +85,7 @@ impl RewarpUiState {
     }
 
     pub fn start_update_install(&mut self, info: ReleaseInfo) {
-        if self.updates.install.is_some() || self.updates.ready.is_some() {
+        if !rewarp::fork::UPDATES || self.updates.install.is_some() || self.updates.ready.is_some() {
             return;
         }
         let (tx, rx) = channel();

@@ -80,6 +80,8 @@ impl Status {
             (format!("{} {:02}:{:02}", tr("Recording"), secs / 60, secs % 60), color::RECORD)
         } else if !cfg.replay.on {
             (tr("Replay is off").to_owned(), color::WARNING)
+        } else if health() == Health::Broken {
+            (tr("Not recording").to_owned(), color::DANGER)
         } else if let Some(game) = g.recorded_game() {
             (game.to_owned(), color::ACCENT_DEFAULT)
         } else if desktop {

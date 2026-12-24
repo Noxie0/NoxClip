@@ -20,6 +20,9 @@ pub enum Chime {
     Tick,
     MicOn,
     MicOff,
+    /// Nothing is recorded although it should be. And: it works again.
+    Problem,
+    Fixed,
 }
 
 const fn note(start: f32, len: f32, freq: f32, gain: f32) -> Note {
@@ -42,12 +45,15 @@ impl Chime {
             // Two quick soft pips, rising; off: falling.
             Self::MicOn => const { &[note(0.0, 0.07, 659.25, 0.4), note(0.065, 0.09, 987.77, 0.4)] },
             Self::MicOff => const { &[note(0.0, 0.07, 987.77, 0.4), note(0.065, 0.09, 659.25, 0.4)] },
+            // Three low knocks, not to be taken for anything else.
+            Self::Problem => const { &[note(0.0, 0.18, 440.0, 0.9), note(0.2, 0.18, 440.0, 0.9), note(0.4, 0.3, 311.13, 0.95)] },
+            Self::Fixed => const { &[note(0.0, 0.14, 523.25, 0.5), note(0.1, 0.14, 659.25, 0.5), note(0.2, 0.24, 783.99, 0.55)] },
         }
     }
 
-    /// The switch in the settings it belongs to.
-    fn switch(self) -> UiSound {
-        match self {
+    /// The switch in the settings it belongs to. None: only goes with all.
+    fn switch(self) -> Option<UiSound> {
+        Some(match self {
             Self::Clip => UiSound::Clip,
             Self::Screenshot => UiSound::Screenshot,
             Self::Bookmark => UiSound::Bookmark,
@@ -56,7 +62,8 @@ impl Chime {
             Self::Tick => UiSound::Countdown,
             Self::MicOn => UiSound::MicOn,
             Self::MicOff => UiSound::MicOff,
-        }
+            Self::Problem | Self::Fixed => return None,
+        })
     }
 }
 
@@ -86,8 +93,9 @@ pub fn set_sounds(cfg: &crate::config::AppConfig) {
 }
 
 pub fn play(chime: Chime) {
-    if ENABLED.load(Relaxed) && OFF.load(Relaxed) & (1 << chime.switch() as u32) == 0 {
-        let own = OWN.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|o| o.sound == chime.switch()).cloned();
+    let switch = chime.switch();
+    if ENABLED.load(Relaxed) && switch.is_none_or(|s| OFF.load(Relaxed) & (1 << s as u32) == 0) {
+        let own = OWN.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|o| Some(o.sound) == switch).cloned();
         play_at(chime, own.as_ref(), VOLUME.load(Relaxed));
     }
 }
@@ -108,7 +116,7 @@ pub fn preview_sound(sound: UiSound, own: Option<&OwnSound>, volume_pct: u32) {
 }
 
 fn play_at(chime: Chime, own: Option<&OwnSound>, volume_pct: u32) {
-    static MADE: [OnceLock<Vec<[f32; 2]>>; 8] = [const { OnceLock::new() }; 8];
+    static MADE: [OnceLock<Vec<[f32; 2]>>; 10] = [const { OnceLock::new() }; 10];
     if volume_pct > 0 {
         let ours = || {
             MADE[chime as usize].get_or_init(|| match chime {

@@ -68,6 +68,25 @@ pub fn render_icon_rgba(size: u32) -> Vec<u8> {
     rgba
 }
 
+/// The logo with a small light in the upper right corner, for the tray.
+pub fn render_icon_with_light(size: u32, light: Option<[u8; 3]>) -> Vec<u8> {
+    let mut rgba = render_icon_rgba(size);
+    let Some(light) = light else { return rgba };
+    let scale = size as f32 / 64.0;
+    for (i, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+        let (x, y) = ((i as u32 % size) as f32 + 0.5, (i as u32 / size) as f32 + 0.5);
+        let away = (x - 49.0 * scale).hypot(y - 15.0 * scale);
+        // A gap around it, or it would run into the logo.
+        let clear = (19.0 * scale - away + 0.5).clamp(0.0, 1.0);
+        let lit = (14.0 * scale - away + 0.5).clamp(0.0, 1.0);
+        pixel[3] = (f32::from(pixel[3]) * (1.0 - clear) + 255.0 * lit).min(255.0) as u8;
+        for (c, l) in pixel.iter_mut().zip(light) {
+            *c = (f32::from(*c) * (1.0 - lit) + f32::from(l) * lit).round() as u8;
+        }
+    }
+    rgba
+}
+
 /// The logo as an .ico file, for shortcuts.
 pub fn ico_bytes() -> Vec<u8> {
     let png = |size: u32| {
@@ -105,6 +124,14 @@ mod tests {
         assert!(icon[(5, 7)][0] < 64);
         assert_eq!(icon[(7, 7)].0, [236, 236, 239, 255]);
         assert_eq!(icon[(10, 6)].0, [12, 12, 13, 255]);
+    }
+
+    #[test]
+    fn the_light_is_seen_in_its_corner() {
+        let icon = RgbaImage::from_raw(64, 64, render_icon_with_light(64, Some([255, 77, 77]))).unwrap();
+        assert_eq!(icon[(49, 15)].0, [255, 77, 77, 255]);
+        assert_eq!(icon[(49, 32)][3], 0, "the gap");
+        assert_eq!(render_icon_with_light(64, None), render_icon_rgba(64));
     }
 
     #[test]

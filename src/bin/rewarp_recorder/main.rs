@@ -11,6 +11,7 @@ mod crash;
 mod discord;
 mod games;
 mod hardware;
+mod health;
 mod hotkeys;
 mod lifecycle;
 mod menu;
@@ -72,6 +73,7 @@ use self::core::*;
 use self::discord::*;
 use self::games::*;
 use self::hardware::*;
+use self::health::*;
 use self::hotkeys::*;
 use self::lifecycle::*;
 use self::recording::*;
@@ -232,11 +234,14 @@ impl Threads {
         let mut others = vec![
             always("upkeep", |core, stop| upkeep::run_upkeep(core, stop)),
             always("hotkeys", |_, stop| watch_hotkeys(stop)),
-            always("discord", |core, stop| run_discord_rpc_loop(core, stop)),
+            always("health", |core, stop| run_health(core, stop)),
             always("auto clips", |core, stop| auto_clips::run_auto_clips_loop(core, stop)),
             always("pipe", serve_pipe),
             always("graphics cards", watch_hardware),
         ];
+        if rewarp::fork::DISCORD {
+            others.push(always("discord", |core, stop| run_discord_rpc_loop(core, stop)));
+        }
         if !scripted {
             others.push(once("startup", keep_startup));
             // Not waited for: neither knows about the stop.

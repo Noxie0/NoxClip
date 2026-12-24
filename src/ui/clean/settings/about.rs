@@ -11,7 +11,17 @@ use crate::ui::tr_ui;
 
 const DISCORD: &str = "https://discord.gg/jTRsPrsqxh";
 
+/// Which version this is, and what it was made from.
+fn version(ui: &mut Ui) {
+    card(ui, "App", |ui| {
+        row(ui, crate::app::TITLE, &format!("{} {CURRENT_VERSION}", tr_ui("A changed version of Rewarp")), |_| {});
+    });
+}
+
 pub(super) fn updates(ui: &mut Ui, state: &mut RewarpUiState) {
+    if !rewarp::fork::UPDATES {
+        return version(ui);
+    }
     card(ui, "Updates", |ui| {
         let status = match &state.settings.update {
             UpdateStatus::Idle => tr_ui("See if a newer version is out.").to_owned(),
@@ -68,11 +78,9 @@ pub(super) fn links(ui: &mut Ui) {
 pub(super) fn credits(ui: &mut Ui) {
     let page = |file: &str| format!("{HOME_PAGE_URL}/blob/main/{file}");
     card(ui, "Credits", |ui| {
-        link(ui, "Made by reqonn", "Inspired by Rewind by BioBuch.", "Source code", HOME_PAGE_URL);
+        link(ui, "Based on Rewarp by reqonn", "Inspired by Rewind by BioBuch.", "Source code", HOME_PAGE_URL);
         divider(ui);
         link(ui, "License", "Free software under the GPL v3, without warranty.", "Open", &page("NOTICE.md"));
-        divider(ui);
-        link(ui, "Privacy", "Your clips stay on your PC.", "Open", &page("docs/PRIVACY.md"));
     });
 }
 

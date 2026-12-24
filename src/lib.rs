@@ -10,6 +10,7 @@ pub mod config;
 pub mod discord_rpc;
 pub mod editor;
 pub mod enhance;
+pub mod fork;
 pub mod game_detector;
 pub mod gpu;
 pub mod https;

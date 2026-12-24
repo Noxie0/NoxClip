@@ -402,6 +402,8 @@ impl Capture {
             if self.packets.try_send(SinkMsg::Packets(packets)).is_err() {
                 // Frames are missing now; nothing plays until the next key one.
                 pipeline.request_force_idr();
+            } else {
+                PICTURES.fetch_add(1, Ordering::AcqRel);
             }
         }
     }
@@ -459,6 +461,11 @@ impl Capture {
         let cfg = cfg.clone();
         let encodes = self.pipeline.as_ref().is_some_and(GpuCapturePipeline::has_hardware_encoder);
         self.failed_at = (!encodes).then(Instant::now);
+        opened(match (&self.pipeline, encodes) {
+            (None, _) => Trouble::NoSource,
+            (_, false) => Trouble::NoEncoder,
+            _ => Trouble::NoPictures,
+        });
         let first_try = self.retry_after == RETRY;
         // Without a picture the window may just not be ready, so only a missing
         // encoder (driver restart, too many in use) is asked for less and less.

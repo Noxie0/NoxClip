@@ -362,7 +362,9 @@ fn page_body(ui: &mut Ui, state: &mut RewarpUiState, cat: SettingsCategory, tab:
         (C::Storage, _) => backups::page(ui, state, now),
         (C::About, _) => {
             about::updates(ui, state);
-            about::links(ui);
+            if rewarp::fork::REPORTS {
+                about::links(ui);
+            }
             about::credits(ui);
         }
         (C::General, _) => {

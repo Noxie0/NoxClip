@@ -141,6 +141,8 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("Upload", "Hochladen", "Μεταφόρτωση"),
     ("Link copied", "Link kopiert", "Ο σύνδεσμος αντιγράφηκε"),
     ("Upload failed", "Hochladen fehlgeschlagen", "Η μεταφόρτωση απέτυχε"),
+    ("Not recording", "Nimmt nicht auf", "Δεν γίνεται εγγραφή"),
+    ("A changed version of Rewarp", "Eine geänderte Version von Rewarp", "Τροποποιημένη έκδοση του Rewarp"),
     ("Uploading", "Wird hochgeladen", "Μεταφόρτωση"),
     ("Upload to pic.noxie.xyz and copy the link", "Auf pic.noxie.xyz hochladen und Link kopieren", "Μεταφόρτωση στο pic.noxie.xyz και αντιγραφή συνδέσμου"),
     ("Save your changes first", "Speichere zuerst deine Änderungen", "Αποθηκεύστε πρώτα τις αλλαγές"),

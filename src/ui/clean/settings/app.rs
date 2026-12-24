@@ -241,8 +241,10 @@ pub(super) fn general(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
                 }
             },
         );
-        divider(ui);
-        discord_row(ui, state, now);
+        if rewarp::fork::DISCORD {
+            divider(ui);
+            discord_row(ui, state, now);
+        }
     });
 }
 
@@ -263,12 +265,14 @@ pub(super) fn help(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         });
     });
     card(ui, "Help", |ui| {
-        row(ui, "Report a problem", tr_ui("Tell us what went wrong. Your logs go with it."), |ui| {
-            if ui.add(Button::secondary(tr_ui("Report"))).clicked() {
-                state.clean.send_logs = Some(crate::ui::clean::send_logs::SendLogs::asked());
-            }
-        });
-        divider(ui);
+        if rewarp::fork::REPORTS {
+            row(ui, "Report a problem", tr_ui("Tell us what went wrong. Your logs go with it."), |ui| {
+                if ui.add(Button::secondary(tr_ui("Report"))).clicked() {
+                    state.clean.send_logs = Some(crate::ui::clean::send_logs::SendLogs::asked());
+                }
+            });
+            divider(ui);
+        }
         row(ui, "Logs", tr_ui("Kept on this PC for 7 days."), |ui| {
             if ui.add(Button::secondary(tr_ui("Open folder"))).clicked() {
                 rewarp::win_ffi::reveal_in_explorer(&rewarp::log::log_path().to_string_lossy());

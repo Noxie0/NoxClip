@@ -164,8 +164,12 @@ impl App {
         }
         if !scripted && photo.is_none() {
             let new_here = !state.snapshot.config.app.welcomed;
-            state.clean.whats_new = WhatsNew::after_update(&AppConfig::app_data_dir(), new_here);
-            state.clean.send_logs = SendLogs::after_crash();
+            if rewarp::fork::UPDATES {
+                state.clean.whats_new = WhatsNew::after_update(&AppConfig::app_data_dir(), new_here);
+            }
+            if rewarp::fork::REPORTS {
+                state.clean.send_logs = SendLogs::after_crash();
+            }
         }
         if let Some(step) = setup_step {
             state.first_run.again = true;
