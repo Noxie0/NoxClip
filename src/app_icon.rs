@@ -8,14 +8,6 @@ const TILE: [f32; 3] = [17.0, 17.0, 27.0];
 const MAUVE: [f32; 3] = [203.0, 166.0, 247.0];
 const BLUE: [f32; 3] = [137.0, 180.0, 250.0];
 
-/// How far a point is from the line between two others.
-fn from_line(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
-    let (along, to) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
-    let t = (to[0] * along[0] + to[1] * along[1]) / (along[0] * along[0] + along[1] * along[1]);
-    let t = t.clamp(0.0, 1.0);
-    (to[0] - along[0] * t).hypot(to[1] - along[1] * t)
-}
-
 /// How far a point is outside a box with round corners; negative inside.
 fn from_box(p: [f32; 2], middle: [f32; 2], half: [f32; 2], round: f32) -> f32 {
     let x = (p[0] - middle[0]).abs() - half[0] + round;
@@ -23,8 +15,28 @@ fn from_box(p: [f32; 2], middle: [f32; 2], half: [f32; 2], round: f32) -> f32 {
     x.max(0.0).hypot(y.max(0.0)) + x.max(y).min(0.0) - round
 }
 
-/// The logo on its dark tile, `size` pixels wide, as RGBA: a prompt and its
-/// block. Drawn in a square of 64 by 64.
+/// How far a point is outside the play sign, which points to the right.
+fn from_play(p: [f32; 2]) -> f32 {
+    let (x, y) = (p[0] - 27.0, (p[1] - 42.0).abs());
+    // Its slanted edges run from 7 above and below the middle to the tip.
+    let slant = (x * 7.0 + y * 11.5 - 7.0 * 11.5) / 7.0_f32.hypot(11.5);
+    slant.max(-x)
+}
+
+/// How far a point is outside the stripes of the open clapper.
+fn from_clapper(p: [f32; 2]) -> f32 {
+    const OPEN: f32 = 0.24;
+    let (x, y) = (p[0] - 12.0, p[1] - 26.5);
+    let (along, up) = (x * OPEN.cos() - y * OPEN.sin(), -x * OPEN.sin() - y * OPEN.cos());
+    let bar = from_box([along, up], [20.0, 4.5], [20.0, 4.5], 2.0);
+    // Slanted gaps, one every 16.
+    let place = (along - up * 0.7 - 1.0).rem_euclid(16.0);
+    let gap = (2.2 - (place - 8.0).abs()) * 0.82;
+    bar.max(gap)
+}
+
+/// The logo on its dark tile, `size` pixels wide, as RGBA: a clapperboard with
+/// a play sign. Drawn in a square of 64 by 64.
 pub fn render_icon_rgba(size: u32) -> Vec<u8> {
     let size = size.max(1);
     let scale = size as f32 / 64.0;
@@ -34,9 +46,8 @@ pub fn render_icon_rgba(size: u32) -> Vec<u8> {
         for x in 0..size {
             let p = [(x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale];
             let tile = covers(from_box(p, [32.0, 32.0], [32.0, 32.0], 14.0));
-            let chevron = from_line(p, [16.0, 17.0], [34.0, 32.0]).min(from_line(p, [34.0, 32.0], [16.0, 47.0])) - 4.5;
-            let block = from_box(p, [47.0, 46.0], [7.0, 5.0], 1.5);
-            let mark = covers(chevron.min(block));
+            let board = from_box(p, [32.0, 42.0], [20.0, 12.5], 4.0).max(-from_play(p));
+            let mark = covers(board.min(from_clapper(p)));
             let across = ((p[0] + p[1]) / 128.0).clamp(0.0, 1.0);
             for c in 0..3 {
                 let ink = MAUVE[c] + (BLUE[c] - MAUVE[c]) * across;
@@ -100,9 +111,9 @@ mod tests {
             let icon = RgbaImage::from_raw(size, size, render_icon_rgba(size)).unwrap();
             let at = |x: u32, y: u32| icon[(x * size / 64, y * size / 64)].0;
             assert_eq!(at(0, 0)[3], 0, "round corners at {size}");
-            assert!(at(33, 32)[2] > 200, "the tip of the chevron at {size}");
-            assert!(at(47, 46)[2] > 200, "the block at {size}");
-            assert_eq!(at(50, 24), [17, 17, 27, 255], "the tile at {size}");
+            assert!(at(18, 42)[2] > 200 && at(46, 42)[2] > 200, "the board at {size}");
+            assert!(at(30, 42)[2] < 120, "the play sign at {size}");
+            assert_eq!(at(32, 60), [17, 17, 27, 255], "the tile at {size}");
         }
     }
     #[test]
@@ -127,9 +138,12 @@ mod tests {
     #[ignore = "writes PNGs to target"]
     fn write_logo_previews() {
         std::fs::create_dir_all("target").unwrap();
+        let lit = render_icon_with_light(32, Some([203, 166, 247]));
+        RgbaImage::from_raw(32, 32, lit).unwrap().save("target/logo-preview-light.png").unwrap();
         for (size, path) in [
             (256, "target/logo-preview.png"),
             (32, "target/logo-preview-32.png"),
+            (16, "target/logo-preview-16.png"),
             // The one the programs carry.
             (256, "assets/icon.png"),
         ] {
