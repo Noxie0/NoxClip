@@ -1,80 +1,58 @@
-> **NoxClip** is a changed version of [Rewarp by reqonn](https://github.com/reqonn/Rewarp), made in December 2026,
-> under the same [GPL v3](LICENSE) with [extra terms](NOTICE.md).
->
-> **Added:** uploads of clips and screenshots to pic.noxie.xyz, a card when a clip was saved, an alarm when nothing
-> is recorded, the Catppuccin Mocha look, and a Discord status of its own. **Left out:** the updater and the reports.
->
-> **Install:** download `NoxClip-…-x64.zip` from the releases of this repository, unpack it to a folder of its own and
-> start `noxclip.exe`. It needs Windows 11 and is not signed, so Windows may show a warning.
->
-> **From the source:** `tools/deploy.ps1` builds and installs, `tools/update.ps1` brings in a new Rewarp release,
-> `tools/release.ps1` publishes one of NoxClip.
->
-> Below is the README of the original. Its download links lead to Rewarp, not to NoxClip.
 <div align="center">
 
-<p><img src="docs/images/banner.png" alt="Rewarp: clip your games, cut them, share them" width="100%" /></p>
+<img src="assets/icon.png" alt="NoxClip logo: a clapperboard with a play sign" width="112" />
 
-<a href="https://github.com/reqonn/Rewarp/releases/latest"><img src="https://img.shields.io/github/v/release/reqonn/Rewarp?style=for-the-badge&labelColor=1c1c1f&label=Download&color=b6f03c" alt="Download the latest version" height="30" /></a>
-<a href="https://rewarp.app"><img src="https://img.shields.io/badge/Website-rewarp.app-3a3a40?style=for-the-badge&labelColor=1c1c1f" alt="Website: rewarp.app" height="30" /></a>
-<a href="https://discord.gg/jTRsPrsqxh"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&labelColor=1c1c1f&logo=discord&logoColor=white" alt="Join the Discord" height="30" /></a><br />
-<a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-3a3a40?style=for-the-badge&labelColor=1c1c1f" alt="License: GPL v3" height="30" /></a>
-<a href="https://github.com/reqonn/Rewarp"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2Freqonn%2FRewarp&query=%24.stargazers_count&style=for-the-badge&labelColor=1c1c1f&label=Star%20on%20GitHub&color=b6f03c&logo=github&logoColor=white" alt="Star on GitHub" height="30" /></a>
+# NoxClip
 
-**A fast, lightweight game clipper for Windows, written in Rust.**<br />
-No account. No ads. No uploads.
+Instant replay for Windows 11, written in Rust.<br />
+Press a key and the last seconds of your game are saved.
+
+[Download](../../releases/latest) · [Keys](#keys) · [Build it](#build-it) · [License](#license)
+
+<img src="docs/images/noxclip-home.png" alt="The NoxClip home page with the latest clip, recent clips and instant replay switched on" width="100%" />
 
 </div>
 
-## Features
+NoxClip is a changed version of [Rewarp by reqonn](https://github.com/reqonn/Rewarp). The recorder,
+the library and the editors come from there. NoxClip adds one-click uploads, warns you when nothing
+is being recorded, and has its own look.
 
-- **Instant clips:** save the last 15 seconds to 30 minutes, or record a whole session
-- **Any game:** full screen, borderless or windowed
-- **Light:** closing the window frees its memory. Only a small recorder stays, and your graphics card does the recording
-- **Snipping tool:** screenshots and recordings of any part of your screen, with a photo editor
-- **Your limits:** set how much memory and processor Rewarp may use
-- **Library:** sorted by game, with folders, favorites and search
-- **Separate sound tracks:** game, microphone and other apps
-- **Small files:** choose a size and the clip fits
-- **Safe:** Trash, automatic backups and crash recovery
+## What NoxClip changes
 
-### Video editor
+| | |
+| --- | --- |
+| **Upload** | Sends a clip or screenshot to [pic.noxie.xyz](https://pic.noxie.xyz) and copies the link. It is in the clip menu, the viewer and the menu of the corner card. Up to 5 GB, no MKV. |
+| **Clip saved** | A card in the corner shows the new clip. If saving failed, it says why. |
+| **Not recording** | When no new picture arrives for ten seconds, you get a card, a tray notice, a red light on the tray icon and a sound. |
+| **Restarts** | The recorder starts again after a crash, however often that happens. |
+| **Discord** | A status with the game you clip, shown only while a game runs. On by default, with a switch in the settings. |
+| **Look** | [Catppuccin](https://catppuccin.com) Mocha with mauve. |
+| **Left out** | Rewarp's own updater and its problem reports. |
 
-Several tracks, text, emoji, music, pictures, drawings, speed and colors. Upright videos for
-TikTok and Shorts in one click.
+<img src="docs/images/noxclip-card.png" alt="The corner card saying Not recording, with the reason below" width="420" />
 
-<img src="docs/images/editor.png" alt="The video editor" width="100%" />
+Cards are not shown over games in exclusive full screen. There, only the sound can warn you, so keep
+sounds switched on in the settings if you play that way.
 
-### Snipping tool
+## What it does
 
-Press <kbd>F7</kbd> and pick an area, a window or the whole screen. Take a picture, record it, or
-copy the text in it. If you like, it opens with <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> too.
-
-<img src="docs/images/snipping-tool.png" alt="The snipping tool: a bar with photo, video and copy text, and a window marked in green" width="100%" />
-
-### Photo editor
-
-Draw on layers, add text, arrows and emoji, blur names, crop. Your original is
-kept.
-
-<img src="docs/images/photo-editor.png" alt="The photo editor: a screenshot of a win with a Clipped with Rewarp tag" width="100%" />
-
-### Viewer
-
-Watch, trim and share.
-
-<img src="docs/images/viewer.png" alt="Watching and trimming a clip" width="100%" />
+- Keeps the last 15 seconds to 30 minutes ready, or records a whole session
+- Records games in full screen, borderless or in a window, and the desktop
+- Encodes on the graphics card, so closing the window leaves only a small recorder running
+- Records game, microphone and other apps as separate sound tracks
+- Sorts clips by game, with folders, favorites, search and a Trash
+- Edits videos on several tracks with text, music, pictures and speed
+- Takes screenshots and recordings of any part of the screen, with a photo editor
 
 ## Install
 
-Get it from **[rewarp.app](https://rewarp.app)**, or download **[Rewarp-Setup-x64.exe](https://github.com/reqonn/Rewarp/releases/latest/download/Rewarp-Setup-x64.exe)**
-and run it. You need Windows 11 and a graphics card from NVIDIA, AMD or Intel.
+1. Download `NoxClip-…-x64.zip` from the [latest release](../../releases/latest).
+2. Unpack it to a folder of its own. Both programs have to stay together.
+3. Start `noxclip.exe`.
 
-> [!NOTE]
-> Rewarp is not signed yet, so Windows may show a warning: choose **More info**,
-> then **Run anyway**. It also asks for permission once, so that your hotkeys
-> work in every game. Every [release](https://github.com/reqonn/Rewarp/releases/latest)
-> has a VirusTotal scan you can check.
+You need Windows 11 and a graphics card from NVIDIA, AMD or Intel. The programs are not signed, so
+Windows may show a warning: choose **More info**, then **Run anyway**. `SHA256SUMS.txt` in the
+release has the checksum of the zip.
 
 ## Keys
 
@@ -84,151 +62,52 @@ and run it. You need Windows 11 and a graphics card from NVIDIA, AMD or Intel.
 | <kbd>F9</kbd> | Mark a moment |
 | <kbd>F10</kbd> | Start or stop recording |
 | <kbd>F7</kbd> | Open the snipping tool |
-| <kbd>Ctrl</kbd> + <kbd>F7</kbd> | Take one of the whole screen at once |
+| <kbd>Ctrl</kbd> + <kbd>F7</kbd> | Screenshot of the whole screen |
 | <kbd>Ctrl</kbd> + <kbd>M</kbd> | Microphone on or off |
 
-All of them can be changed in the settings.
+These are the defaults. Change them in **Settings → Hotkeys**.
 
-## Rewarp vs other clipping apps
+## What goes online
 
-| | Rewarp | Medal | Insights | Outplayed | NVIDIA App | OBS |
-| --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| No ads | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| No paid plan | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| No account needed | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| Share without a watermark | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
-| Open source | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Any graphics card | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ |
-| Clip library | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Editor with several tracks | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+There is no account and no tracking. Your clips and settings stay on your PC. Only these go out:
 
-<sub>The free versions, as of December 2026.</sub>
+- **Upload** sends that one file to pic.noxie.xyz. Anyone with the link can open it.
+- **More languages for Copy text** downloads the reading models from Hugging Face, once.
+- **Show activity on Discord** tells the Discord app on your PC which game you are playing, and
+  Discord shows it on your profile. It is on by default; switch it off in **Settings → General**.
 
-## Rebuilt from the ground up
+Settings are in `%APPDATA%\NoxClip`. The clips folder is your choice, `Videos\NoxClip` by default.
 
-<img src="docs/images/rebuilt.png" alt="Rebuilt from the ground up: 99% of the code is new or rewritten, 1% is from the original" width="100%" />
+## Build it
 
-Rewarp is inspired by [BioBuch's Rewind](https://github.com/BioBuch/Rewind).
-It started from that code, and nearly all of it has been written new since. Thank you, BioBuch.
+You need Windows 11 (x64), stable [Rust](https://rustup.rs), the Visual Studio C++ build tools with
+the Windows SDK, and PowerShell 7.
 
-<div align="center">
+| Command | What it does |
+| --- | --- |
+| `pwsh -File tools/deploy.ps1` | Builds, installs to `%LOCALAPPDATA%\Programs\NoxClip` and starts it |
+| `pwsh -File tools/update.ps1 -Check` | Looks for a new Rewarp release and whether it merges cleanly |
+| `pwsh -File tools/update.ps1` | Merges that release, tests, builds and installs it |
+| `pwsh -File tools/release.ps1` | Tests, builds and publishes the next NoxClip release |
 
-## Comparison to Rewind V1 by BioBuch
+Installing restarts the recorder, so save the replay first if you want to keep it.
 
-<img src="docs/images/v1-home.png" alt="Home page: Rewind V1 by BioBuch on the left, Rewarp on the right" width="100%" />
+`update.ps1` needs the original as a second remote:
 
-<details>
-<summary><b>Show everything</b></summary>
-<br />
+```powershell
+git remote add upstream https://github.com/reqonn/Rewarp.git
+```
 
-### Library
+Our own changes live on the branch `noxclip`. Versions are the Rewarp version and a number of our
+own, such as `2.5.2-noxclip.2`. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) shows how the parts fit
+together, and [AGENTS.md](AGENTS.md) has the rules for code and design. The other files in `docs` are
+Rewarp's and describe the original.
 
-<img src="docs/images/v1-library.png" alt="Library: Rewind V1 by BioBuch on the left, Rewarp on the right" width="100%" />
+## License
 
-### Player
+[GPL v3](LICENSE) with the [extra terms](NOTICE.md) of the original: keep the credit, say that it is
+changed, use your own name and logo. If you pass NoxClip on, its source has to come with it.
 
-<img src="docs/images/v1-player.png" alt="Clip player: Rewind V1 by BioBuch on the left, Rewarp on the right" width="100%" />
-
-### Editor
-
-<img src="docs/images/v1-editor.png" alt="Editor: Rewind V1 by BioBuch on the left, Rewarp on the right" width="100%" />
-
-### Settings
-
-<img src="docs/images/v1-settings.png" alt="Video settings: Rewind V1 by BioBuch on the left, Rewarp on the right" width="100%" />
-
-<img src="docs/images/v1-audio.png" alt="Audio settings: Rewind V1 by BioBuch on the left, Rewarp on the right" width="100%" />
-
-### New in ours
-
-<img src="docs/images/v1-new-editor.png" alt="New: a video editor with text, emoji, music, drawings and several tracks" width="100%" />
-
-<img src="docs/images/v1-new.png" alt="New: a photo editor, screenshots, settings for each game and every sound on its own" width="100%" />
-
-### Side by side
-
-| | V1 by BioBuch | Ours |
-| --- | :---: | :---: |
-| Longest clip | 5 min | 30 min |
-| Trim and cut | ✅ | ✅ |
-| Add text and music to a clip | ❌ | ✅ |
-| Slow motion and speed up | ❌ | ✅ |
-| Put several clips into one video | ❌ | ✅ |
-| Save an edit and finish it later | ❌ | ✅ |
-| Trash for deleted clips | ❌ | ✅ |
-| Game icons without any setup | ❌ | ✅ |
-| Different settings for each game | ❌ | ✅ |
-| Removes background noise from your mic | ❌ | ✅ |
-| Push to talk | ❌ | ✅ |
-| Screenshots with a photo editor | ❌ | ✅ |
-| Automatic backups | ❌ | ✅ |
-| Keeps your recording after a crash | ❌ | ✅ |
-
-</details>
-
-</div>
-
-## FAQ
-
-<details>
-<summary><b>Is it a good alternative to Medal, ShadowPlay or Outplayed?</b></summary>
-<br />
-
-Yes, if you want your clips on your own PC. Rewarp is a free and open source
-instant replay app for Windows 11. Medal is the better choice if you want a
-social feed and online hosting.
-
-</details>
-
-<details>
-<summary><b>Can I get banned for using it?</b></summary>
-<br />
-
-Rewarp only records the picture Windows shows and never touches the game. Every
-anti-cheat makes its own decisions though, so nobody can promise it for every game.
-
-</details>
-
-<details>
-<summary><b>Will it slow down my game?</b></summary>
-<br />
-
-Your graphics card has its own part for making videos, and Rewarp uses that. When
-you close the window, only a small recorder keeps running.
-
-</details>
-
-<details>
-<summary><b>Where are my clips?</b></summary>
-<br />
-
-In a normal folder on your PC, as normal video files. You choose the folder.
-
-</details>
-
-<details>
-<summary><b>Can I build it myself?</b></summary>
-<br />
-
-Yes, [here is how](CONTRIBUTING.md#build-it).
-
-</details>
-
-## Engineered with AI
-
-[reqonn](https://github.com/reqonn) designs Rewarp, decides what goes in and tests
-it in real games. Most of the code is written with AI, and every change goes
-through automated tests and code review.
-
-<div align="center">
-<br />
-
-Like Rewarp? A ⭐ helps others find it.
-
-<a href="https://discord.gg/jTRsPrsqxh"><img src="https://img.shields.io/badge/Discord-1c1c1f?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" height="30" /></a>
-<a href="docs/PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-1c1c1f?style=for-the-badge" alt="Privacy" height="30" /></a>
-<a href="docs/CODE_SIGNING.md"><img src="https://img.shields.io/badge/Code%20signing-1c1c1f?style=for-the-badge" alt="Code signing" height="30" /></a>
-
-<sub>Open source under the <a href="LICENSE">GPL v3</a> with <a href="NOTICE.md">extra terms</a>: keep the credit, use your own name and logo. Inspired by <a href="https://github.com/BioBuch/Rewind">BioBuch's Rewind</a>.<br />The games in the pictures belong to their makers. Kart pictures: STK dev team, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>. Veloren picture: Antimundo.</sub>
-
-</div>
+NoxClip is based on [Rewarp](https://github.com/reqonn/Rewarp), © 2026 reqonn and contributors, which
+has parts from [Rewind](https://github.com/BioBuch/Rewind), © BioBuch. Neither of them makes or
+supports NoxClip, so please do not report its problems there.

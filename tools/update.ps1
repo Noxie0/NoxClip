@@ -21,6 +21,8 @@ $ours = git branch --show-current
 if (-not $ours -or $ours -eq 'main' -or $ours -like 'update/*') {
     throw "Switch to the branch with the NoxClip changes first (now: '$ours')."
 }
+# See .gitattributes.
+git config merge.ours.driver true
 Invoke-Native 'Looking for a new Rewarp release' { git fetch --quiet --tags upstream }
 
 $release = git tag --list 'v*' --merged upstream/main --sort=-v:refname |

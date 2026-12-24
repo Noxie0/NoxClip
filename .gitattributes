@@ -1,0 +1,3 @@
+# Our README is a different one: a merge from Rewarp always keeps it.
+# tools/update.ps1 sets up the driver "ours".
+README.md merge=ours
