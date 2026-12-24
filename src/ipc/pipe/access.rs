@@ -33,7 +33,7 @@ pub(super) fn is_trusted_program(program: &Path, own_folder: Option<&Path>) -> b
     if is_installer_name(name) {
         return true;
     }
-    let ours = ["rewarp.exe", RECORDER_EXE, "rewarp-uninstall.exe"];
+    let ours = ["noxclip.exe", RECORDER_EXE, "noxclip-uninstall.exe"];
     if !ours.iter().any(|own| name.eq_ignore_ascii_case(own)) {
         return false;
     }
@@ -140,7 +140,7 @@ mod tests {
             let elsewhere = Path::new(r"C:\nowhere").join(name);
             assert!(is_trusted_program(&elsewhere, None), "{name}");
         }
-        for name in ["rewarp.exe", "other-rewarp-setup.exe", "rewarp-setup.dll"] {
+        for name in ["noxclip.exe", "other-rewarp-setup.exe", "rewarp-setup.dll"] {
             assert!(!is_installer_name(name), "{name}");
         }
     }
@@ -151,18 +151,18 @@ mod tests {
         let (own, other) = (base.join("Own"), base.join("other"));
         for folder in [&own, &other] {
             std::fs::create_dir_all(folder).unwrap();
-            for name in ["rewarp.exe", "Rewarp-Recorder.exe", "someone.exe"] {
+            for name in ["noxclip.exe", "NoxClip-Recorder.exe", "someone.exe"] {
                 std::fs::write(folder.join(name), "").unwrap();
             }
         }
         let own_real = own.canonicalize().unwrap();
         let trusted = |path: PathBuf| is_trusted_program(&path, Some(&own_real));
-        assert!(trusted(own.join("rewarp.exe")));
-        assert!(trusted(base.join("OWN").join("REWARP-recorder.exe")));
+        assert!(trusted(own.join("noxclip.exe")));
+        assert!(trusted(base.join("OWN").join("NOXCLIP-recorder.exe")));
         assert!(!trusted(own.join("someone.exe")));
-        assert!(!trusted(other.join("rewarp.exe")));
-        assert!(!trusted(own.join("rewarp-uninstall.exe")), "does not exist");
-        assert!(!is_trusted_program(&own.join("rewarp.exe"), None));
+        assert!(!trusted(other.join("noxclip.exe")));
+        assert!(!trusted(own.join("noxclip-uninstall.exe")), "does not exist");
+        assert!(!is_trusted_program(&own.join("noxclip.exe"), None));
         std::fs::remove_dir_all(&base).unwrap();
     }
 }

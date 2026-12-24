@@ -96,7 +96,7 @@ fn more_languages(ui: &mut Ui, now: f64) {
 
 /// Also in the first setup and in what is new.
 pub(in crate::ui::clean) fn replace_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
-    switch(ui, state, now, "Replace the Windows snipping tool", "Win + Shift + S and Print Screen open Rewarp instead.", |s| &mut s.win_shift_s);
+    switch(ui, state, now, "Replace the Windows snipping tool", "Win + Shift + S and Print Screen open NoxClip instead.", |s| &mut s.win_shift_s);
 }
 
 fn copy_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {

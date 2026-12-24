@@ -437,7 +437,7 @@ pub(super) fn player(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         });
         divider(ui);
         let cur = state.snapshot.config.video.fill_wide;
-        row(ui, "Aspect ratio", tr_ui("Only changes how clips look in Rewarp."), |ui| {
+        row(ui, "Aspect ratio", tr_ui("Only changes how clips look in NoxClip."), |ui| {
             if let Some(v) = kit::segmented(ui, "aspect", &[(false, "Original"), (true, "Stretch 16:9")], cur) {
                 state.snapshot.config.video.fill_wide = v;
                 commit(state, now);
@@ -477,7 +477,7 @@ pub(super) fn hotkey_row(ui: &mut Ui, state: &mut RewarpUiState, target: Hotkey)
         Hotkey::Replay => "Pauses clipping until you turn it back on.",
         Hotkey::Record => "Records until you press it again.",
         Hotkey::Bookmark => "Marks a moment to find it later.",
-        Hotkey::Microphone => "Only in Rewarp, not in your game or chat.",
+        Hotkey::Microphone => "Only in NoxClip, not in your game or chat.",
         Hotkey::Screenshot => "Capture an area, a window or a screen.",
         Hotkey::QuickScreenshot => "Captures the whole game or screen instantly.",
         Hotkey::PushToTalk => "Until you pick a key, the microphone stays on.",

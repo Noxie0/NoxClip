@@ -23,7 +23,7 @@ const MENU_H: f32 = 340.0;
 
 fn is_rewarp(exe: &str) -> bool {
     let name = app_name(exe).to_ascii_lowercase();
-    name.starts_with("rewarp") || name.starts_with("rewind")
+    name.starts_with("noxclip") || name.starts_with("rewarp") || name.starts_with("rewind")
 }
 
 /// One line of the list.

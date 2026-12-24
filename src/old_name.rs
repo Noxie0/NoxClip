@@ -146,7 +146,7 @@ pub fn window_is_outdated(dir: &Path) -> bool {
     remove_replaced(dir);
     fs::read_dir(dir).into_iter().flatten().flatten().any(|file| {
         let name = file.file_name().to_string_lossy().to_ascii_lowercase();
-        name.starts_with("rewarp.exe.") && name.ends_with(REPLACED)
+        name.starts_with("noxclip.exe.") && name.ends_with(REPLACED)
     })
 }
 

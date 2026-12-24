@@ -1,3 +1,7 @@
+> **NoxClip** is a changed version of [Rewarp by reqonn](https://github.com/reqonn/Rewarp), made in December 2026.
+> It adds uploads to pic.noxie.xyz and an alarm when nothing is recorded, and leaves out the
+> updater, the reports and the Discord status. Below is the README of the original.
+
 <div align="center">
 
 <p><img src="docs/images/banner.png" alt="Rewarp: clip your games, cut them, share them" width="100%" /></p>

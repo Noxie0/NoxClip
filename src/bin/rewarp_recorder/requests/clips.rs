@@ -109,7 +109,7 @@ pub(super) fn import(core: &Core, folders: Vec<String>, move_files: bool) -> Ans
     } else if skipped > 0 {
         format!("Imported {imported} clip(s) ({skipped} already present)")
     } else {
-        format!("Imported {imported} clip(s) into Rewarp")
+        format!("Imported {imported} clip(s) into NoxClip")
     };
     done(&mut g, message)
 }

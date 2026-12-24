@@ -4,70 +4,49 @@ use std::io::Cursor;
 
 use image::{ImageFormat, RgbaImage};
 
-// Accumulate the exact horizontal overlap of a span with each pixel.
-fn add_span(row: &mut [f32], left: f32, right: f32) {
-    let scale = row.len() as f32 / 64.0;
-    let (left, right) = (left * scale, right * scale);
-    let start = left.floor() as usize;
-    for (i, coverage) in row[start..right.ceil() as usize].iter_mut().enumerate() {
-        let x = (start + i) as f32;
-        *coverage += right.min(x + 1.0) - left.max(x);
-    }
+const TILE: [f32; 3] = [17.0, 17.0, 27.0];
+const MAUVE: [f32; 3] = [203.0, 166.0, 247.0];
+const BLUE: [f32; 3] = [137.0, 180.0, 250.0];
+
+/// How far a point is from the line between two others.
+fn from_line(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (along, to) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+    let t = (to[0] * along[0] + to[1] * along[1]) / (along[0] * along[0] + along[1] * along[1]);
+    let t = t.clamp(0.0, 1.0);
+    (to[0] - along[0] * t).hypot(to[1] - along[1] * t)
 }
 
-// Cross sections of assets/logo/rewarp-mark.svg in its 64-unit viewBox.
-fn add_mark(row: &mut [f32], y: f32) {
-    if !(12.0..52.0).contains(&y) {
-        return;
-    }
-    let shift = (y - 32.0).abs() * 0.75;
-    add_span(row, 4.0 + shift, 16.0 + shift);
-
-    // The second chevron shares its upper stroke with the bowl of the R.
-    // The outer arc meets the diagonal leg at x = 48.
-    let dy = y - 26.0;
-    let join = (14.0_f32.powi(2) - 4.0_f32.powi(2)).sqrt();
-    let right = if dy <= join {
-        44.0 + (14.0 * 14.0 - dy * dy).sqrt()
-    } else {
-        48.0 + (dy - join) * 0.75
-    };
-    if dy.abs() < 5.0 {
-        add_span(row, 22.0 + shift, 33.25 + (31.0 - y) * 0.75);
-        add_span(row, 44.0 + (25.0 - dy * dy).sqrt(), right);
-    } else {
-        add_span(row, 22.0 + shift, right);
-    }
+/// How far a point is outside a box with round corners; negative inside.
+fn from_box(p: [f32; 2], middle: [f32; 2], half: [f32; 2], round: f32) -> f32 {
+    let x = (p[0] - middle[0]).abs() - half[0] + round;
+    let y = (p[1] - middle[1]).abs() - half[1] + round;
+    x.max(0.0).hypot(y.max(0.0)) + x.max(y).min(0.0) - round
 }
 
-/// The logo on its dark tile, `size` pixels wide, as RGBA.
+/// The logo on its dark tile, `size` pixels wide, as RGBA: a prompt and its
+/// block. Drawn in a square of 64 by 64.
 pub fn render_icon_rgba(size: u32) -> Vec<u8> {
-    const SAMPLES: usize = 16;
-    let size = size.max(1) as usize;
-    let mut rgba = Vec::with_capacity(size * size * 4);
-    let mut tile = vec![0.0; size];
-    let mut mark = vec![0.0; size];
-    for row in 0..size {
-        tile.fill(0.0);
-        mark.fill(0.0);
-        for sample in 0..SAMPLES {
-            let y = (row as f32 + (sample as f32 + 0.5) / SAMPLES as f32) * 64.0 / size as f32;
-            let dy = ((y - 32.0).abs() - 18.0).max(0.0);
-            let inset = 14.0 - (14.0 * 14.0 - dy * dy).sqrt();
-            add_span(&mut tile, inset, 64.0 - inset);
-            add_mark(&mut mark, y);
-        }
-        for (&alpha, &ink) in tile.iter().zip(&mark) {
-            let t = if alpha > 0.0 { ink / alpha } else { 0.0 };
-            let rg = (12.0 + 224.0 * t).round() as u8;
-            let b = (13.0 + 226.0 * t).round() as u8;
-            let a = (255.0 * alpha / SAMPLES as f32).round() as u8;
-            rgba.extend_from_slice(&[rg, rg, b, a]);
+    let size = size.max(1);
+    let scale = size as f32 / 64.0;
+    let covers = |outside: f32| (0.5 - outside * scale).clamp(0.0, 1.0);
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let p = [(x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale];
+            let tile = covers(from_box(p, [32.0, 32.0], [32.0, 32.0], 14.0));
+            let chevron = from_line(p, [16.0, 17.0], [34.0, 32.0]).min(from_line(p, [34.0, 32.0], [16.0, 47.0])) - 4.5;
+            let block = from_box(p, [47.0, 46.0], [7.0, 5.0], 1.5);
+            let mark = covers(chevron.min(block));
+            let across = ((p[0] + p[1]) / 128.0).clamp(0.0, 1.0);
+            for c in 0..3 {
+                let ink = MAUVE[c] + (BLUE[c] - MAUVE[c]) * across;
+                rgba.push((TILE[c] + (ink - TILE[c]) * mark).round() as u8);
+            }
+            rgba.push((255.0 * tile).round() as u8);
         }
     }
     rgba
 }
-
 /// The logo with a small light in the upper right corner, for the tray.
 pub fn render_icon_with_light(size: u32, light: Option<[u8; 3]>) -> Vec<u8> {
     let mut rgba = render_icon_rgba(size);
@@ -116,16 +95,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn small_icon_preserves_the_chevrons_and_counter() {
-        let icon = RgbaImage::from_raw(16, 16, render_icon_rgba(16)).unwrap();
-        assert_eq!(icon[(0, 0)][3], 0);
-        assert_eq!(icon[(2, 7)].0, [236, 236, 239, 255]);
-        // The narrow diagonal gap includes partial coverage at 16px.
-        assert!(icon[(5, 7)][0] < 64);
-        assert_eq!(icon[(7, 7)].0, [236, 236, 239, 255]);
-        assert_eq!(icon[(10, 6)].0, [12, 12, 13, 255]);
+    fn the_logo_is_there_at_every_size() {
+        for size in [16, 32, 64, 256] {
+            let icon = RgbaImage::from_raw(size, size, render_icon_rgba(size)).unwrap();
+            let at = |x: u32, y: u32| icon[(x * size / 64, y * size / 64)].0;
+            assert_eq!(at(0, 0)[3], 0, "round corners at {size}");
+            assert!(at(33, 32)[2] > 200, "the tip of the chevron at {size}");
+            assert!(at(47, 46)[2] > 200, "the block at {size}");
+            assert_eq!(at(50, 24), [17, 17, 27, 255], "the tile at {size}");
+        }
     }
-
     #[test]
     fn the_light_is_seen_in_its_corner() {
         let icon = RgbaImage::from_raw(64, 64, render_icon_with_light(64, Some([255, 77, 77]))).unwrap();
@@ -151,6 +130,8 @@ mod tests {
         for (size, path) in [
             (256, "target/logo-preview.png"),
             (32, "target/logo-preview-32.png"),
+            // The one the programs carry.
+            (256, "assets/icon.png"),
         ] {
             let rgba = render_icon_rgba(size);
             RgbaImage::from_raw(size, size, rgba)

@@ -152,7 +152,7 @@ fn closing_asks_and_remembers_the_switch() {
     let output = frame_with_close(&ctx, &mut state);
     assert_eq!(commands(&output), [ViewportCommand::CancelClose]);
     let shown = texts(&frame(&ctx, &mut state, vec![]));
-    assert!(shown.iter().any(|t| t == "Rewarp is still recording"));
+    assert!(shown.iter().any(|t| t == "NoxClip is still recording"));
 
     click(&ctx, &mut state, "Cancel");
     assert!(!state.frame.close_notice && !state.frame.may_close);
@@ -206,14 +206,14 @@ fn start_overlay_comes_and_goes() {
     state.link.answered = false;
     frame(&ctx, &mut state, vec![]);
     let shown = texts(&frame(&ctx, &mut state, vec![]));
-    assert!(shown.iter().any(|t| t == "Starting Rewarp"));
+    assert!(shown.iter().any(|t| t == "Starting NoxClip"));
     state.link.answered = true;
     for _ in 0..30 {
         frame(&ctx, &mut state, vec![]);
     }
     assert_eq!(state.link.waiting_since, None);
     let shown = texts(&frame(&ctx, &mut state, vec![]));
-    assert!(!shown.iter().any(|t| t == "Starting Rewarp"));
+    assert!(!shown.iter().any(|t| t == "Starting NoxClip"));
 }
 
 #[test]

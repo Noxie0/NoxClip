@@ -23,7 +23,7 @@ pub fn paint_game_badge(
         return;
     }
     let logo = state.pictures.app_icon.as_ref();
-    if let Some(logo) = logo.filter(|_| game_name.eq_ignore_ascii_case("Rewarp")) {
+    if let Some(logo) = logo.filter(|_| game_name.eq_ignore_ascii_case("NoxClip")) {
         let place = Rect::from_center_size(rect.center(), vec2(side, side));
         paint_picture(painter, logo.id(), place, 0.22);
         return;

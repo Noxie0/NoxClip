@@ -14,7 +14,7 @@ use rewarp::{standby, win_ffi};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-pub const TITLE: &str = "Rewarp";
+pub const TITLE: &str = "NoxClip";
 /// Another one than the app's, which is looked for by its title.
 pub const PHOTO_TITLE: &str = rewarp::photo::WINDOW_TITLE;
 const PHOTO_SIZE: [f32; 2] = [1320.0, 840.0];

@@ -1,24 +1,15 @@
-//! Prepares the files the installer embeds and gives every Windows binary its
-//! icon, application manifest and version info.
+//! Gives every Windows binary its icon, application manifest and version info.
 
 use std::env;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const COPYRIGHT: &str = "Copyright 2026 reqonn and contributors. Parts by BioBuch. GPL-3.0-only";
+const COPYRIGHT: &str = "Changed version of Rewarp. Copyright 2026 reqonn and contributors. Parts by BioBuch. GPL-3.0-only";
 const COMMENTS: &str = "Open-source game clipper (GPL-3.0)";
 
-/// The programs the installer carries inside itself.
-const EMBEDDED_PROGRAMS: [&str; 2] = ["rewarp.exe", "rewarp-recorder.exe"];
-
 /// Each binary with the description Windows shows for it.
-const BINARIES: [(&str, &str); 3] = [
-    ("rewarp", "Rewarp"),
-    ("rewarp-recorder", "Rewarp"),
-    ("Rewarp-Setup", "Rewarp Setup"),
-];
+const BINARIES: [(&str, &str); 2] = [("noxclip", "NoxClip"), ("noxclip-recorder", "NoxClip")];
 
 const DEFAULT_PROGRAM_FILES: &str = r"C:\Program Files (x86)";
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -27,10 +18,6 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let project = env_path("CARGO_MANIFEST_DIR");
     let out = env_path("OUT_DIR");
-
-    for name in EMBEDDED_PROGRAMS {
-        stage_program(&project.join("dist").join(name), &out.join(name));
-    }
 
     // Ask about the target, not the machine running this script: only Windows
     // programs can carry these resources.
@@ -52,21 +39,6 @@ fn env_path(name: &str) -> PathBuf {
 
 fn watch(path: &Path) {
     println!("cargo:rerun-if-changed={}", path.display());
-}
-
-/// Puts a program where the installer's `include_bytes!` looks for it.
-fn stage_program(source: &Path, target: &Path) {
-    watch(source);
-    let bytes = match fs::read(source) {
-        Ok(bytes) => bytes,
-        // The programs come from this same package, so on a first build they do
-        // not exist yet. An empty stand-in lets the installer compile anyway.
-        Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
-        // Any other error must stop the build, or a locked file would quietly
-        // produce an installer with nothing in it.
-        Err(error) => panic!("cannot read {}: {error}", source.display()),
-    };
-    write(target, &bytes).unwrap_or_else(|error| panic!("{error}"));
 }
 
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -181,8 +153,8 @@ fn manifest_xml(version: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="reqonn.Rewarp" version="{version}"/>
-  <description>Rewarp</description>
+  <assemblyIdentity type="win32" name="NoxClip" version="{version}"/>
+  <description>NoxClip</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
@@ -230,8 +202,8 @@ fn quoted(path: &Path) -> String {
 fn version_info(binary: &str, description: &str, version: &str) -> String {
     let numbers = version.replace('.', ",");
     let values: String = [
-        ("CompanyName", "reqonn"),
-        ("ProductName", "Rewarp"),
+        ("CompanyName", "NoxClip"),
+        ("ProductName", "NoxClip"),
         ("FileDescription", description),
         ("FileVersion", version),
         ("ProductVersion", version),

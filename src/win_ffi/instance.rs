@@ -12,9 +12,9 @@ use windows::core::w;
 use super::*;
 
 /// Held by the window as long as it is open.
-const WINDOW_OPEN: PCWSTR = w!("Local\\RewarpUiSingleInstance");
+const WINDOW_OPEN: PCWSTR = w!("Local\\NoxClipUiSingleInstance");
 /// Set when the whole app is to end.
-const QUIT: PCWSTR = w!("Local\\RewarpUiQuit");
+const QUIT: PCWSTR = w!("Local\\NoxClipUiQuit");
 
 /// Whether the window is open.
 pub fn is_rewarp_ui_open() -> bool {
@@ -42,8 +42,8 @@ pub fn become_the_window() -> bool {
             return true;
         }
         let _ = CloseHandle(held);
-        if let Ok(other) = FindWindowW(PCWSTR::null(), w!("Rewarp")) {
-            if is_hwnd_process_exe(other, "rewarp.exe") {
+        if let Ok(other) = FindWindowW(PCWSTR::null(), w!("NoxClip")) {
+            if is_hwnd_process_exe(other, "noxclip.exe") {
                 let _ = ShowWindow(other, SW_RESTORE);
                 let _ = SetForegroundWindow(other);
             }

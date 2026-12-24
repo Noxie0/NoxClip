@@ -64,7 +64,7 @@ pub(in crate::ui) fn render(ctx: &egui::Context, state: &mut RewarpUiState, now:
     let (close, dismissed) = rewarp::ui_kit::modal(ctx, Id::new("send_logs"), 440.0, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let (title, under, icon) = if dialog.crash {
-            ("Rewarp closed unexpectedly", "Sorry about that. Your log can help us fix it.", icons::WARNING)
+            ("NoxClip closed unexpectedly", "Sorry about that. Your log can help us fix it.", icons::WARNING)
         } else {
             ("Report a problem", "Tell us what went wrong and we'll take a look.", icons::CHAT)
         };

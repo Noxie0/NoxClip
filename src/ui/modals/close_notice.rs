@@ -41,13 +41,13 @@ pub fn render(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) {
 fn content(ui: &mut Ui, recording: bool, never_again: &mut bool) -> Choice {
     let (title, body) = if recording {
         (
-            tr_ui("Rewarp is still recording"),
+            tr_ui("NoxClip is still recording"),
             tr_ui("Closing the window keeps the recording going in the tray. Stop it with your hotkey or from the tray icon."),
         )
     } else {
         (
-            tr_ui("Rewarp keeps running"),
-            tr_ui("Closing the window keeps Rewarp in the tray, so your hotkeys still work. Open it again from the tray icon."),
+            tr_ui("NoxClip keeps running"),
+            tr_ui("Closing the window keeps NoxClip in the tray, so your hotkeys still work. Open it again from the tray icon."),
         )
     };
     ui.spacing_mut().item_spacing = egui::vec2(space::SM, 0.0);

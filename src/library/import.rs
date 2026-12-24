@@ -61,7 +61,7 @@ fn is_general_folder(name: &str) -> bool {
     let recorder = matches!(
         name,
         "medal" | "nvidia" | "outplayed" | "steelseries" | "obs" | "obs studio"
-            | "rewarp" | "rewarpclips" | "rewind" | "rewindclips"
+            | "noxclip" | "rewarp" | "rewarpclips" | "rewind" | "rewindclips"
     );
     let sorting = matches!(
         name,

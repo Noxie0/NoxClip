@@ -114,14 +114,14 @@ impl Status {
         vec![
             Row::Header { status: self.text.clone(), light: self.light },
             Row::Line,
-            item(Action::Open, Sign::Font('\u{E8A7}'), "Open Rewarp", "", true, None),
+            item(Action::Open, Sign::Font('\u{E8A7}'), "Open NoxClip", "", true, None),
             item(Action::Folder, Sign::Font('\u{E8B7}'), "Open clips folder", "", true, None),
             Row::Line,
             item(Action::SaveClip, Sign::Font('\u{E74E}'), "Save clip", &self.save_key, self.replay, None),
             item(Action::Record, Sign::Dot(color::RECORD), record, &self.record_key, true, None),
             item(Action::Replay, Sign::Font('\u{E81C}'), "Instant replay", "", true, Some(self.replay)),
             Row::Line,
-            item(Action::Quit, Sign::Font('\u{E7E8}'), "Quit Rewarp", "", true, None),
+            item(Action::Quit, Sign::Font('\u{E7E8}'), "Quit NoxClip", "", true, None),
         ]
     }
 }
@@ -345,7 +345,7 @@ impl Look {
                 p.image(&self.logo, self.logo_size, self.px(12.0), top);
                 let x = self.px(12.0 + 11.0) + self.logo_size;
                 let middle = h / 2;
-                p.text("Rewarp", self.fonts.name, [x, middle - self.px(18.0), w, middle + self.px(1.0)], color::TEXT_BRIGHT, false);
+                p.text("NoxClip", self.fonts.name, [x, middle - self.px(18.0), w, middle + self.px(1.0)], color::TEXT_BRIGHT, false);
                 let (cy, r) = (middle as f32 + 8.5 * s, 3.0 * s);
                 let cx = x as f32 + r;
                 p.fill([cx - r, cy - r, cx + r, cy + r], r, *light);

@@ -24,7 +24,7 @@ pub const PATIENCE: Duration = Duration::from_secs(20);
 
 fn event_name() -> Vec<u16> {
     // Tests must not wake a real window.
-    if cfg!(test) { "Local\\RewarpUiShowTest\0" } else { "Local\\RewarpUiShow\0" }.encode_utf16().collect()
+    if cfg!(test) { "Local\\NoxClipUiShowTest\0" } else { "Local\\NoxClipUiShow\0" }.encode_utf16().collect()
 }
 
 /// Shows the waiting window. False when there is none.

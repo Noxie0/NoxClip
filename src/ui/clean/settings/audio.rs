@@ -24,7 +24,7 @@ fn device_name(name: &str) -> &str {
 
 pub(super) fn output_device_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     let dev = state.snapshot.config.sound.output.clone();
-    row(ui, "Output device", tr_ui("The device Rewarp records."), |ui| {
+    row(ui, "Output device", tr_ui("The device NoxClip records."), |ui| {
         kit::dropdown(ui, "game_audio", device_name(&dev), DEVICE_DD_W, 300.0, |ui| {
             let mut picked = false;
             for d in state.snapshot.sound.outputs.clone() {
@@ -149,7 +149,7 @@ pub(super) fn sound_effects(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
                     divider(ui);
                 }
                 let own = own_sound(state, sound).map(|o| o.name.clone());
-                let from = own.map_or_else(|| tr_ui("Rewarp's sound").to_owned(), |name| widgets::fit(ui, &name, kit::desc_font(), 220.0));
+                let from = own.map_or_else(|| tr_ui("NoxClip's sound").to_owned(), |name| widgets::fit(ui, &name, kit::desc_font(), 220.0));
                 row(ui, sound.label(), &from, |ui| one_sound(ui, state, sound, now));
             }
         });
@@ -212,7 +212,7 @@ fn one_sound(ui: &mut Ui, state: &mut RewarpUiState, sound: UiSound, now: f64) {
     let own = own_sound(state, sound).cloned();
     if own.is_some() {
         let back = icon_button(ui, icons::RESTORE, 30.0, 14.0, color::TEXT_MUTED);
-        if back.on_hover_text(tr_ui("Back to Rewarp's sound")).clicked() {
+        if back.on_hover_text(tr_ui("Back to NoxClip's sound")).clicked() {
             state.snapshot.config.app.own_sounds.retain(|o| o.sound != sound);
             changed_own(state, now);
         }

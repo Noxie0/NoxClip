@@ -268,7 +268,7 @@ fn render_nav(ui: &mut Ui, state: &mut RewarpUiState) {
             ui.add_space(space::MD);
             ui.label(
                 RichText::new(format!(
-                    "Rewarp v{}  ·  {:.0} MB",
+                    "NoxClip v{}  ·  {:.0} MB",
                     rewarp::updater::CURRENT_VERSION,
                     state.snapshot.recorder.ram_mb
                 ))

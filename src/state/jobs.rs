@@ -174,7 +174,7 @@ impl RewarpUiState {
             return Some("Waits until your recording is stopped.");
         }
         let changed = self.photo.as_ref().is_some_and(|photo| photo.is_changed());
-        (changed || photo_window_is_open()).then_some("Waits until the screenshot editor is closed. Keep Rewarp open.")
+        (changed || photo_window_is_open()).then_some("Waits until the screenshot editor is closed. Keep NoxClip open.")
     }
 
     /// True when the installer runs and this program has to go.

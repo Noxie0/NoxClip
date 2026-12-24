@@ -66,7 +66,7 @@ impl Check {
     fn no_encoder() -> Self {
         Self::note(
             "Video encoder: none, uses the processor",
-            "Your graphics card can't encode video, so Rewarp uses the processor (up to 1080p, 60 fps).",
+            "Your graphics card can't encode video, so NoxClip uses the processor (up to 1080p, 60 fps).",
         )
     }
 
@@ -129,8 +129,8 @@ fn windows_build() -> Check {
         .unwrap_or(0);
     match build {
         22_000.. => Check::fine("Windows 11"),
-        19_041.. => Check::note("Windows 10", "Rewarp is made for Windows 11. It should work on Windows 10 too."),
-        _ => Check::problem("Windows: too old", "Rewarp needs Windows 10 (version 2004) or newer.", Some(UPDATE_WINDOWS)),
+        19_041.. => Check::note("Windows 10", "NoxClip is made for Windows 11. It should work on Windows 10 too."),
+        _ => Check::problem("Windows: too old", "NoxClip needs Windows 10 (version 2004) or newer.", Some(UPDATE_WINDOWS)),
     }
 }
 
@@ -154,7 +154,7 @@ fn graphics_card() -> Result<String, Check> {
     Err(if software_only {
         Check::problem("Graphics driver: missing", "No graphics driver found. Install the one for your graphics card.", None)
     } else {
-        Check::problem("Graphics card: no DirectX 11", "Rewarp needs a graphics card with DirectX 11.", None)
+        Check::problem("Graphics card: no DirectX 11", "NoxClip needs a graphics card with DirectX 11.", None)
     })
 }
 

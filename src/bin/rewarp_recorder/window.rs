@@ -14,7 +14,7 @@ use rewarp::standby;
 static READY: Mutex<Option<(Child, Instant)>> = Mutex::new(None);
 
 fn command() -> Option<Command> {
-    let exe = std::env::current_exe().ok()?.with_file_name("rewarp.exe");
+    let exe = std::env::current_exe().ok()?.with_file_name("noxclip.exe");
     exe.exists().then(|| Command::new(exe))
 }
 

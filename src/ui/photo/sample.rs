@@ -65,7 +65,7 @@ fn draw(mark: &Mark, [w, h]: [u32; 2]) -> RgbaImage {
         // Something for it to hide, or to shine through.
         let ink = if ground == LIGHT { [120; 3] } else { [150; 3] };
         let words = Mark::new(1, Kind::Text, vec![[w as f32 / 2.0, h as f32 / 2.0]], ink, h as f32 * 0.42);
-        photo.marks.push(Mark { text: "Rewarp".into(), ..words });
+        photo.marks.push(Mark { text: "NoxClip".into(), ..words });
     }
     photo.marks.push(mark.clone());
     photo::finish(&photo, &RgbaImage::from_pixel(w, h, Rgba(ground)))

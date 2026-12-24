@@ -198,7 +198,7 @@ impl Lines {
             let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
             for r in places {
                 let (w, h) = (r.right - r.left, r.bottom - r.top);
-                let hwnd = CreateWindowExW(style, class, w!("Rewarp"), WS_POPUP, r.left, r.top, w, h, None, None, instance, None)?;
+                let hwnd = CreateWindowExW(style, class, w!("NoxClip"), WS_POPUP, r.left, r.top, w, h, None, None, instance, None)?;
                 lines.0.push(hwnd);
                 let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
                 let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);

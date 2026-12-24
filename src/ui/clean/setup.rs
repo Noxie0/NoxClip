@@ -40,7 +40,7 @@ const STEPS: [Step; 6] = [
     Step {
         name: "Screenshots",
         title: "Screenshots too?",
-        hint: "Rewarp can take over from the snipping tool of Windows.",
+        hint: "NoxClip can take over from the snipping tool of Windows.",
         body: pages::screenshots,
     },
     Step {
@@ -52,7 +52,7 @@ const STEPS: [Step; 6] = [
     Step {
         name: "Ready",
         title: "Ready to play",
-        hint: "Rewarp runs quietly in the background while you play.",
+        hint: "NoxClip runs quietly in the background while you play.",
         body: pages::finish,
     },
 ];
@@ -153,7 +153,7 @@ fn progress(ui: &mut Ui, state: &mut RewarpUiState, step: usize) {
 fn footer(ui: &mut Ui, state: &mut RewarpUiState, step: usize, now_secs: f64) {
     ui.spacing_mut().item_spacing.x = space::SM;
     let last = step + 1 == STEPS.len();
-    if ui.add(Button::primary(tr_ui(if last { "Start using Rewarp" } else { "Continue" }))).clicked() {
+    if ui.add(Button::primary(tr_ui(if last { "Start using NoxClip" } else { "Continue" }))).clicked() {
         if last {
             finish(state, now_secs);
         } else {

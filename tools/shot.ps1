@@ -32,7 +32,7 @@ param(
     [int]$Wait = 6
 )
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
-$exe = Join-Path $root ($(if ($Release) { "target\release\rewarp.exe" } else { "target\debug\rewarp.exe" }))
+$exe = Join-Path $root ($(if ($Release) { "target\release\noxclip.exe" } else { "target\debug\noxclip.exe" }))
 if ($ExePath) { $exe = $ExePath }
 # A private copy: the daemon accepts this name from any folder, and the
 # user's own Rewarp window is left alone.

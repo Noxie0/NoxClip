@@ -88,9 +88,9 @@ impl TypedGame {
 }
 
 pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
-    card(ui, "", |ui| list(ui, state, now, GameList::Added, "Added games", "For games Rewarp doesn't find by itself."));
+    card(ui, "", |ui| list(ui, state, now, GameList::Added, "Added games", "For games NoxClip doesn't find by itself."));
     card(ui, "", |ui| list(ui, state, now, GameList::Ignored, "Ignored apps", "These are never recorded as a game."));
-    kit::caption(ui, tr_ui("Rewarp only looks at window names. It never touches the game itself."));
+    kit::caption(ui, tr_ui("NoxClip only looks at window names. It never touches the game itself."));
 }
 
 fn list(ui: &mut Ui, state: &mut RewarpUiState, now: f64, which: GameList, title: &str, desc: &str) {

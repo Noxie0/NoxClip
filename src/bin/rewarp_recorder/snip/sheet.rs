@@ -110,7 +110,7 @@ pub(super) fn open(class: PCWSTR, on_message: WNDPROC) -> windows::core::Result<
         // Fails if the class is there already, which is fine.
         RegisterClassW(&description);
         let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
-        let hwnd = CreateWindowExW(style, class, windows::core::w!("Rewarp"), WS_POPUP, 0, 0, 1, 1, None, HMENU::default(), instance, None)?;
+        let hwnd = CreateWindowExW(style, class, windows::core::w!("NoxClip"), WS_POPUP, 0, 0, 1, 1, None, HMENU::default(), instance, None)?;
         leave_taskbar(hwnd);
         let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);

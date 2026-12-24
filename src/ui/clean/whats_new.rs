@@ -67,7 +67,7 @@ const NEWS: [News; 19] = [
         version: "2.5.2",
         icon: icons::SETTINGS,
         title: "No admin rights needed",
-        text: "Windows no longer asks before Rewarp starts.",
+        text: "Windows no longer asks before NoxClip starts.",
         at: None,
     },
     News {
@@ -102,7 +102,7 @@ const NEWS: [News; 19] = [
         version: "2.3.0",
         icon: icons::QUALITY,
         title: "Performance settings",
-        text: "Choose how much memory and processor Rewarp may use.",
+        text: "Choose how much memory and processor NoxClip may use.",
         at: None,
     },
     News {
@@ -165,7 +165,7 @@ const NEWS: [News; 19] = [
         version: "2.1.1",
         icon: icons::RESTORE,
         title: "Updates in one click",
-        text: "Rewarp installs them and opens again by itself.",
+        text: "NoxClip installs them and opens again by itself.",
         at: None,
     },
     News {
@@ -371,7 +371,7 @@ fn rest(ui: &mut Ui, state: &RewarpUiState, since: &str) -> Option<NavTab> {
     }
     let p = ui.painter();
     p.text(Pos2::new(x, head.top() + 3.0), Align2::LEFT_TOP, tr_ui("What's new"), text::heading(), color::TEXT);
-    p.text(Pos2::new(x, head.bottom() - 2.0), Align2::LEFT_BOTTOM, format!("Rewarp {CURRENT_VERSION}"), text::body(), color::TEXT_MUTED);
+    p.text(Pos2::new(x, head.bottom() - 2.0), Align2::LEFT_BOTTOM, format!("NoxClip {CURRENT_VERSION}"), text::body(), color::TEXT_MUTED);
     ui.add_space(space::LG);
     let mut go = None;
     egui::Frame::none().fill(color::INSET).rounding(Rounding::same(radius::MD)).show(ui, |ui| {

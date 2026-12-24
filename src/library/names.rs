@@ -164,7 +164,7 @@ pub fn sanitize_filename(name: &str) -> String {
     // file would then not be found under the name we remember.
     let clean = allowed.trim_matches(|c: char| c == '.' || c.is_whitespace());
     if clean.is_empty() {
-        return "Rewarp_Clip".to_string();
+        return "NoxClip_Clip".to_string();
     }
     if is_device_name(clean) {
         return format!("{clean}_clip");
@@ -357,8 +357,8 @@ mod tests {
             ("  ..x.. ", "x"),
             ("x .", "x"),
             ("x . . ", "x"),
-            ("", "Rewarp_Clip"),
-            (" ... ", "Rewarp_Clip"),
+            ("", "NoxClip_Clip"),
+            (" ... ", "NoxClip_Clip"),
             ("???", "___"),
             ("a\tb", "a_b"),
             ("con", "con_clip"),
@@ -398,7 +398,7 @@ mod tests {
         let root = p(r"C:\Clips");
         for (collection, game, expected) in [
             (Some("Aces/Best"), "x", r"C:\Clips\Aces\Best"),
-            (Some("Aces/ /../b?"), "x", r"C:\Clips\Aces\Rewarp_Clip\b_"),
+            (Some("Aces/ /../b?"), "x", r"C:\Clips\Aces\NoxClip_Clip\b_"),
             (None, "Valorant", r"C:\Clips\Valorant"),
             (None, " ", r"C:\Clips\Desktop"),
         ] {

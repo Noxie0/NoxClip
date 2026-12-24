@@ -2,13 +2,13 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools/screenshot.ps1 -Out shot.png
 #
-# -ProcessPath picks which rewarp.exe to capture (defaults to this repo's
+# -ProcessPath picks which noxclip.exe to capture (defaults to this repo's
 # debug build). Works even if the window is behind other windows.
 param(
     [Parameter(Mandatory = $true)][string]$Out,
     [string]$ProcessPath = ""
 )
-if (-not $ProcessPath) { $ProcessPath = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "..\target\debug\rewarp.exe" }
+if (-not $ProcessPath) { $ProcessPath = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "..\target\debug\noxclip.exe" }
 
 Add-Type -AssemblyName System.Drawing
 Add-Type @"

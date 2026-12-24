@@ -26,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_MAXIMIZE,
 };
 
-const MAIN_TITLE: &str = "Rewarp";
+const MAIN_TITLE: &str = "NoxClip";
 
 /// Exists while fullscreen is on, so the next start notices a crash in it.
 const FULLSCREEN_MARKER: &str = ".fullscreen_active";

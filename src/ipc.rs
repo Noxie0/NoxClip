@@ -22,10 +22,10 @@ use serde::{Deserialize, Serialize};
 use crate::config::AppConfig;
 use crate::library::ExternalClipSource;
 
-pub const RECORDER_EXE: &str = "rewarp-recorder.exe";
+pub const RECORDER_EXE: &str = "noxclip-recorder.exe";
 
-const LIVE_PIPE: &str = r"\\.\pipe\RewarpCaptureDaemonPipe";
-const DEV_PIPE: &str = r"\\.\pipe\RewarpCaptureDaemonPipe-Dev";
+const LIVE_PIPE: &str = r"\\.\pipe\NoxClipRecorderPipe";
+const DEV_PIPE: &str = r"\\.\pipe\NoxClipRecorderPipe-Dev";
 
 /// The pipe of the installed recorder, or a separate one for a scripted run
 /// so that it never talks to the user's own recorder.

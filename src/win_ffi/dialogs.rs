@@ -36,17 +36,17 @@ enum Choice {
 
 /// Asks where clips should be stored.
 pub fn pick_folder_dialog(initial_dir: &str) -> Option<String> {
-    pick("Select Rewarp Clips Folder", Choice::Folder, initial_dir)
+    pick("Select NoxClip Clips Folder", Choice::Folder, initial_dir)
 }
 
 /// Asks where the installer should put Rewarp.
 pub fn pick_install_folder_dialog(initial_dir: &str) -> Option<String> {
-    pick("Select Rewarp Install Folder", Choice::Folder, initial_dir)
+    pick("Select NoxClip Install Folder", Choice::Folder, initial_dir)
 }
 
 /// Asks for a backup of settings and library to restore.
 pub fn pick_backup_file_dialog(initial_dir: &str) -> Option<String> {
-    pick("Choose a Rewarp backup", Choice::File(None), initial_dir)
+    pick("Choose a NoxClip backup", Choice::File(None), initial_dir)
 }
 
 /// Asks where the selected clips should be copied to.

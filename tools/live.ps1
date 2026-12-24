@@ -8,16 +8,16 @@ $ErrorActionPreference = 'Stop'
 $env:CARGO_PROFILE_RELEASE_LTO = 'off'
 $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16'
 $env:CARGO_TARGET_DIR = "$PWD\target\quick"
-cargo build --release --locked --bin rewarp-recorder
+cargo build --release --locked --bin noxclip-recorder
 if ($LASTEXITCODE) { exit 1 }
 $built = cargo test --release --locked --lib --no-run --message-format=json | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.executable -and $_.profile.test }
 if (-not $built) { Write-Error 'the test was not built' }
 
 $dir = Join-Path $env:TEMP "rewarp-live-$PID"
 New-Item -ItemType Directory -Force "$dir\data", "$dir\clips" | Out-Null
-Copy-Item "$env:CARGO_TARGET_DIR\release\rewarp-recorder.exe" $dir
+Copy-Item "$env:CARGO_TARGET_DIR\release\noxclip-recorder.exe" $dir
 # The recorder only listens to the program with this name.
-Copy-Item $built.executable "$dir\rewarp.exe"
+Copy-Item $built.executable "$dir\noxclip.exe"
 New-Item "$dir\portable.flag" | Out-Null
 $settings = @"
 clips_folder = '$dir\clips'
@@ -34,9 +34,9 @@ $( 'save_clip', 'toggle_mic', 'add_bookmark', 'toggle_recording', 'toggle_replay
 [IO.File]::WriteAllText("$dir\data\config.toml", $settings)
 $env:REWARP_DEV = '1'
 $env:REWARP_DEV_ALONE = '1'
-$recorder = Start-Process "$dir\rewarp-recorder.exe" -WindowStyle Hidden -PassThru
+$recorder = Start-Process "$dir\noxclip-recorder.exe" -WindowStyle Hidden -PassThru
 try {
-    & "$dir\rewarp.exe" --ignored --nocapture --exact ipc::live::records_and_saves
+    & "$dir\noxclip.exe" --ignored --nocapture --exact ipc::live::records_and_saves
     $failed = $LASTEXITCODE
     if (-not $recorder.WaitForExit(15000)) { Write-Host 'The recorder did not end.'; $failed = 1 }
     elseif ($recorder.ExitCode) { Write-Host "The recorder crashed: $($recorder.ExitCode)"; $failed = 1 }

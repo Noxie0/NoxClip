@@ -32,7 +32,7 @@ fn data_dir(program_dir: Option<&Path>, app_data: Option<OsString>) -> PathBuf {
         return dir.join("data");
     }
     match app_data {
-        Some(base) => Path::new(&base).join("Rewarp"),
+        Some(base) => Path::new(&base).join("NoxClip"),
         None => PathBuf::from(".rewarp"),
     }
 }
@@ -45,7 +45,7 @@ fn clips_folder_in(profile: Option<OsString>) -> String {
     match profile {
         Some(home) => Path::new(&home)
             .join("Videos")
-            .join("Rewarp")
+            .join("NoxClip")
             .to_string_lossy()
             .into_owned(),
         None => "RewarpClips".to_owned(),
@@ -61,7 +61,7 @@ mod tests {
     fn tests_have_a_folder_of_their_own() {
         assert!(AppConfig::app_data_dir().starts_with(std::env::temp_dir()));
         assert!(is_of_tests(&std::env::current_exe().unwrap()));
-        assert!(!is_of_tests(Path::new(r"C:\Programs\Rewarp\rewarp-recorder.exe")));
+        assert!(!is_of_tests(Path::new(r"C:\Programs\NoxClip\rewarp-recorder.exe")));
     }
 
     #[test]
@@ -70,7 +70,7 @@ mod tests {
         let roaming = || Some(OsString::from(r"C:\Roaming"));
         assert_eq!(
             data_dir(Some(&dir), roaming()),
-            PathBuf::from(r"C:\Roaming\Rewarp")
+            PathBuf::from(r"C:\Roaming\NoxClip")
         );
         std::fs::write(dir.join("portable.flag"), "").unwrap();
         assert_eq!(data_dir(Some(&dir), roaming()), dir.join("data"));
@@ -83,7 +83,7 @@ mod tests {
         assert_eq!(clips_folder_in(None), "RewarpClips");
         assert_eq!(
             clips_folder_in(Some(r"C:\Users\x".into())),
-            r"C:\Users\x\Videos\Rewarp"
+            r"C:\Users\x\Videos\NoxClip"
         );
     }
 }

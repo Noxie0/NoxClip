@@ -2,24 +2,21 @@
 name = "rewarp"
 version = "2.5.2"
 edition = "2021"
+autobins = false
 license = "GPL-3.0-only"
-description = "Lightweight Windows 11 native instant-replay capture daemon and ephemeral UI host"
+description = "NoxClip: instant replay for Windows, a changed version of Rewarp"
 
 [lib]
 name = "rewarp"
 path = "src/lib.rs"
 
 [[bin]]
-name = "rewarp"
+name = "noxclip"
 path = "src/main.rs"
 
 [[bin]]
-name = "rewarp-recorder"
+name = "noxclip-recorder"
 path = "src/bin/rewarp_recorder/main.rs"
-
-[[bin]]
-name = "Rewarp-Setup"
-path = "src/bin/rewarp_installer/main.rs"
 
 [dependencies]
 ab_glyph = "0.2"

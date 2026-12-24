@@ -104,7 +104,7 @@ fn main() {
     }
     let Some(_only_one) = OnlyOne::claim(scripted, restarted) else { return };
 
-    rewarp::log::install_panic_hook("rewarp-recorder");
+    rewarp::log::install_panic_hook("noxclip-recorder");
     rewarp::log::starting();
     if elevated {
         rewarp::log::info("daemon", "running as administrator, which it does not need");
@@ -128,7 +128,7 @@ fn main() {
     }
     drop(hook);
     shut_down(&core, &stop, threads);
-    rewarp::log::info("daemon", "rewarp-recorder exited cleanly");
+    rewarp::log::info("daemon", "noxclip-recorder exited cleanly");
 }
 
 /// Up to 2.5.1 a task started the recorder as administrator. Registered hotkeys
@@ -157,9 +157,9 @@ impl OnlyOne {
     /// seconds to go.
     fn claim(scripted: bool, restarted: bool) -> Option<Self> {
         let name = if scripted {
-            r"Local\RewarpCaptureDaemonSingleton-Dev"
+            r"Local\NoxClipRecorderSingleton-Dev"
         } else {
-            r"Local\RewarpCaptureDaemonSingleton"
+            r"Local\NoxClipRecorderSingleton"
         };
         let tries = if restarted { 100 } else { 1 };
         for n in 0..tries {
@@ -244,9 +244,8 @@ impl Threads {
         }
         if !scripted {
             others.push(once("startup", keep_startup));
-            // Not waited for: neither knows about the stop.
+            // Not waited for: it does not know about the stop.
             spawn("scan", window::have_it_scanned);
-            spawn("old name", rewarp::old_name::clean_up);
         }
         let (shared, stopping) = (core.clone(), stop.clone());
         others.push(spawn("recovery", move || {

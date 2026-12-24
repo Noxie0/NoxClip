@@ -116,7 +116,7 @@ fn create_window() -> windows::core::Result<HWND> {
         };
         // Fails if the class is there already, which is fine.
         RegisterClassW(&description);
-        let title = w!("Rewarp Recorder");
+        let title = w!("NoxClip Recorder");
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             class,
@@ -214,10 +214,10 @@ fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
         ..Default::default()
     };
     put(&mut data.szTip, match health() {
-        Health::Waiting => "Rewarp",
-        Health::Off => "Rewarp: replay is off",
-        Health::Good => "Rewarp: ready to clip",
-        Health::Broken => "Rewarp: NOT RECORDING",
+        Health::Waiting => "NoxClip",
+        Health::Off => "NoxClip: replay is off",
+        Health::Good => "NoxClip: ready to clip",
+        Health::Broken => "NoxClip: NOT RECORDING",
     });
     data
 }
@@ -385,7 +385,7 @@ mod tests {
     #[test]
     fn the_icon_has_its_tooltip() {
         let data = icon_data(HWND::default());
-        assert_eq!(String::from_utf16_lossy(&data.szTip[..7]), "Rewarp\0");
+        assert_eq!(String::from_utf16_lossy(&data.szTip[..8]), "NoxClip\0");
         assert_eq!((data.uID, data.uCallbackMessage), (TRAY_ICON_ID, WM_APP + 1));
     }
 }

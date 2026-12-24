@@ -272,7 +272,7 @@ fn forget_quit() {
 
 /// Where a new one is written: beside the clips, or somewhere for the moment.
 pub(super) fn folder_for(config: &rewarp::config::AppConfig) -> PathBuf {
-    if config.screenshots.save { Path::new(&config.library.folder).join("Screenshots") } else { std::env::temp_dir().join("Rewarp") }
+    if config.screenshots.save { Path::new(&config.library.folder).join("Screenshots") } else { std::env::temp_dir().join("NoxClip") }
 }
 
 fn kept_in(core: &Core) -> PathBuf {

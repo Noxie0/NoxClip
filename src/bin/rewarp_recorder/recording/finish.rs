@@ -19,7 +19,7 @@ use crate::saving::{enforce_quota, write_part, ClipJob, Kind, Written};
 const RECOVERED_TITLE: &str = "Recovered recording";
 
 fn failed(e: &str) -> String {
-    format!("Recording failed: {e}. It is kept, and saved when Rewarp starts next")
+    format!("Recording failed: {e}. It is kept, and saved when NoxClip starts next")
 }
 
 pub(crate) fn finish_in_background(core: &Core, spooler: RecordingSpooler) {
@@ -191,7 +191,7 @@ mod tests {
         assert_eq!(read_spool_meta(&spool).unwrap().parts_saved, 0);
         let event = &core.events()[0];
         assert!(event.starts_with("Recording failed: create folder: "), "{event}");
-        assert!(event.ends_with("It is kept, and saved when Rewarp starts next"), "{event}");
+        assert!(event.ends_with("It is kept, and saved when NoxClip starts next"), "{event}");
     }
 
     #[test]

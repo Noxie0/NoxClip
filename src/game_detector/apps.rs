@@ -58,7 +58,8 @@ fn described(file: &Path) -> Option<String> {
 const STORE_APPS: &str = "applicationframehost.exe";
 
 /// Parts of Windows, drivers and launchers, and Rewarp itself.
-const NOT_OFFERED: [&str; 18] = [
+const NOT_OFFERED: [&str; 19] = [
+    "noxclip.exe",
     "rewarp.exe",
     "rewind.exe",
     crate::ipc::RECORDER_EXE,

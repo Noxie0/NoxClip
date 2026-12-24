@@ -55,15 +55,15 @@ fn update_box(ui: &mut Ui, state: &mut RewarpUiState) {
     popout_heading(ui, "Updates");
     let current = rewarp::updater::CURRENT_VERSION;
     let (title, sub) = match &state.settings.update {
-        UpdateStatus::Available(info) => (format!("{} {}", tr_ui("Rewarp"), info.version), tr_ui("A new version is ready to install.").to_owned()),
+        UpdateStatus::Available(info) => (format!("{} {}", tr_ui("NoxClip"), info.version), tr_ui("A new version is ready to install.").to_owned()),
         UpdateStatus::Downloading(info) => {
-            let about = state.update_waits_for().unwrap_or("Rewarp restarts when it's done.");
+            let about = state.update_waits_for().unwrap_or("NoxClip restarts when it's done.");
             (format!("{} {}", tr_ui("Installing"), info.version), tr_ui(about).to_owned())
         }
         UpdateStatus::Checking => (tr_ui("Checking for updates…").to_owned(), format!("{} {current}", tr_ui("You have"))),
         UpdateStatus::Error(info, e) => (format!("{} {}", tr_ui("Couldn't install"), info.version), e.clone()),
         UpdateStatus::CheckFailed(e) => (tr_ui("Couldn't check for updates").to_owned(), e.clone()),
-        _ => (tr_ui("You're up to date").to_owned(), format!("Rewarp {current}")),
+        _ => (tr_ui("You're up to date").to_owned(), format!("NoxClip {current}")),
     };
     egui::Frame::none()
         .fill(color::INSET)

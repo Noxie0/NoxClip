@@ -50,7 +50,7 @@ fn paint_column(painter: &Painter, column: Rect, logo: Option<&TextureHandle>, w
         paint_rounded_image(painter, logo.id(), place, Rounding::same(6.6), whole, tint);
     }
     y += 30.0 + space::MD;
-    let title = tr_ui("Starting Rewarp");
+    let title = tr_ui("Starting NoxClip");
     let drawn =
         painter.text(pos2(middle, y), Align2::CENTER_TOP, title, text::label(), color::TEXT);
     y = drawn.bottom() + space::XS;

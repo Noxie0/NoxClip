@@ -329,7 +329,7 @@ fn show(origin: POINT, size: RECT) -> windows::core::Result<()> {
         // Fails if the class is there already, which is fine.
         RegisterClassW(&description);
         let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED;
-        let hwnd = CreateWindowExW(style, class, w!("Rewarp"), WS_POPUP, origin.x, origin.y, size.right, size.bottom, None, None, instance, None)?;
+        let hwnd = CreateWindowExW(style, class, w!("NoxClip"), WS_POPUP, origin.x, origin.y, size.right, size.bottom, None, None, instance, None)?;
         super::sheet::leave_taskbar(hwnd);
         // It looks like the screen itself, so this fades in the dimming.
         let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA);

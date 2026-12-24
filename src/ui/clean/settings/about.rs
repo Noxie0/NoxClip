@@ -40,7 +40,7 @@ pub(super) fn updates(ui: &mut Ui, state: &mut RewarpUiState) {
             UpdateStatus::Available(info) | UpdateStatus::Error(info, _) => Some(info.clone()),
             _ => None,
         };
-        let title = format!("Rewarp v{CURRENT_VERSION}");
+        let title = format!("NoxClip v{CURRENT_VERSION}");
         row(ui, &title, &status, |ui| {
             let label = if matches!(state.settings.update, UpdateStatus::Checking) { "Checking…" } else { "Check now" };
             let btn = Button::secondary(tr_ui(label));
@@ -51,7 +51,7 @@ pub(super) fn updates(ui: &mut Ui, state: &mut RewarpUiState) {
         if let Some(info) = offer {
             divider(ui);
             let label = format!("{} {}", tr_ui("Update to"), info.tag);
-            row(ui, &label, tr_ui("Downloads the installer and restarts Rewarp."), |ui| {
+            row(ui, &label, tr_ui("Downloads the installer and restarts NoxClip."), |ui| {
                 if ui.add(Button::primary(tr_ui("Update now"))).clicked() {
                     state.start_update_install(info.clone());
                 }
@@ -70,7 +70,7 @@ pub(super) fn links(ui: &mut Ui) {
     card(ui, "Community", |ui| {
         link(ui, "Discord", "Get help, share clips and ideas.", "Join", DISCORD);
         divider(ui);
-        link(ui, "Like Rewarp?", "A star helps others find it.", "Star on GitHub", HOME_PAGE_URL);
+        link(ui, "Like NoxClip?", "A star helps others find it.", "Star on GitHub", HOME_PAGE_URL);
     });
 }
 

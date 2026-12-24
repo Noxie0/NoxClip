@@ -19,7 +19,7 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Where Windows notes what is on and off in its own list.
 const SWITCHED_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 /// Our entry, and the task of older versions.
-pub const STARTUP_NAME: &str = "RewarpCaptureDaemon";
+pub const STARTUP_NAME: &str = "NoxClipRecorder";
 
 fn entry() -> Option<String> {
     reg_string(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME)
@@ -104,7 +104,7 @@ pub fn keep_start_with_windows(exe: &Path) -> Result<(), String> {
         reg_delete_value(HKEY_CURRENT_USER, SWITCHED_KEY, STARTUP_NAME);
     }
     if !reg_set_string(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME, &entry_for(exe)) {
-        return Err("Couldn't set Rewarp to start with Windows".to_owned());
+        return Err("Couldn't set NoxClip to start with Windows".to_owned());
     }
     crate::log::info("startup", if known.is_some() { "startup entry repaired" } else { "startup entry made" });
     Ok(())
