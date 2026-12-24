@@ -13,11 +13,7 @@ $to = Join-Path $env:LOCALAPPDATA 'Programs\NoxClip'
 $programs = 'noxclip.exe', 'noxclip-recorder.exe'
 
 if (-not $NoBuild) {
-    Push-Location $root
-    try {
-        cargo build --release --locked --bin noxclip --bin noxclip-recorder
-        if ($LASTEXITCODE -ne 0) { throw 'The build failed; nothing was changed.' }
-    } finally { Pop-Location }
+    & (Join-Path $PSScriptRoot 'build.ps1')
 }
 $built = $programs | ForEach-Object { Join-Path $root "target\release\$_" }
 foreach ($file in $built) { if (-not (Test-Path $file)) { throw "Missing: $file" } }

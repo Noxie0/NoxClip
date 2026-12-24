@@ -39,7 +39,7 @@ if ($line.Matches($before).Count -ne 1) { throw 'src/fork.rs has no line for BUI
 [IO.File]::WriteAllText($fork, $line.Replace($before, "pub const BUILD: u32 = $($version -replace '^.*\.', '');"))
 try {
     Invoke-Native 'cargo test' { cargo test --workspace --locked --quiet }
-    Invoke-Native 'Release build' { cargo build --release --locked --bin noxclip --bin noxclip-recorder }
+    Invoke-Native 'Release build' { & (Join-Path $PSScriptRoot 'build.ps1') }
 } catch {
     [IO.File]::WriteAllText($fork, $before)
     throw
