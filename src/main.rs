@@ -8,7 +8,7 @@ mod state;
 mod ui;
 mod window_place;
 
-use rewarp::{standby, win_ffi};
+use rewarp::{self_update, standby, win_ffi};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
@@ -16,6 +16,10 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if has(&args, standby::SCAN_ARG) {
         return;
+    }
+    if let Some(dir) = value_of(&args, self_update::ARG) {
+        rewarp::log::install_panic_hook("updater");
+        return self_update::run(&PathBuf::from(dir));
     }
     dev::boot_mark("main");
     let scripted = dev::window_pos().is_some();
@@ -39,6 +43,11 @@ fn has(args: &[String], wanted: &str) -> bool {
     args.iter().any(|a| a == wanted)
 }
 
+/// What follows this argument.
+fn value_of<'a>(args: &'a [String], wanted: &str) -> Option<&'a String> {
+    args.get(args.iter().position(|a| a == wanted)? + 1)
+}
+
 /// What this process is for.
 pub(crate) enum Role {
     /// Shows its window right away.
@@ -51,8 +60,7 @@ pub(crate) enum Role {
 
 /// `--photo <file>`, from the card after a screenshot.
 fn photo_to_edit(args: &[String]) -> Option<PathBuf> {
-    let at = args.iter().position(|a| a == standby::PHOTO_ARG)?;
-    args.get(at + 1).map(PathBuf::from).filter(|path| path.is_file())
+    value_of(args, standby::PHOTO_ARG).map(PathBuf::from).filter(|path| path.is_file())
 }
 
 /// `None` means another process already does the job and this one ends.

@@ -77,16 +77,21 @@ fn our_own_versions_are_compared() {
 }
 
 #[test]
-fn a_program_in_our_release_is_never_an_installer() {
+fn a_release_is_installed_only_with_both_programs() {
     let page = "https://github.com/Noxie0/NoxClip/releases/tag/v2.5.2-noxclip.3";
-    let json = json!({ "tag_name": "v2.5.2-noxclip.3", "html_url": page, "assets": [
-        asset("noxclip.exe", "github.com"),
-        asset("Rewarp-Setup-x64.exe", "github.com"),
-    ]});
-    let json = json.to_string();
-    let newer = newer_release(json.as_bytes(), "2.5.2-noxclip.2").unwrap().unwrap();
-    assert_eq!((newer.page.as_str(), newer.installer), (page, None));
-    assert_eq!(newer_release(json.as_bytes(), "2.5.2-noxclip.3"), Ok(None));
+    let release = |second: &str| {
+        let assets = [asset("noxclip.exe", "github.com"), asset(second, "github.com")];
+        json!({ "tag_name": "v2.5.2-noxclip.3", "html_url": page, "assets": assets }).to_string()
+    };
+    let newer = |json: &str| newer_release(json.as_bytes(), "2.5.2-noxclip.2").unwrap().unwrap();
+    let both = release("noxclip-recorder.exe");
+    let found = newer(&both);
+    assert_eq!(found.page, page);
+    assert_eq!(found.recorder.unwrap().url, "https://github.com/noxclip-recorder.exe");
+    assert!(found.installer.is_some());
+    let one = newer(&release("other.exe"));
+    assert_eq!((one.installer, one.recorder), (None, None));
+    assert_eq!(newer_release(both.as_bytes(), "2.5.2-noxclip.3"), Ok(None));
 }
 
 #[test]
@@ -130,13 +135,13 @@ fn only_githubs_addresses_are_trusted() {
 
 #[test]
 fn a_release_is_read() {
-    let mut setup = asset("Rewarp-Setup-x64.exe", "github.com");
+    let mut setup = asset("noxclip.exe", "github.com");
     setup["digest"] = format!("SHA256:{}", "AB".repeat(32)).into();
     let release = parsed(json!({ "tag_name": "v3.0.0", "assets": [
         asset("checksums.txt", "github.com"),
         setup,
-        asset("Rewarp-Setup-x64.exe.sha256", "github.com"),
-        asset("Rewarp-Portable.exe", "github.com"),
+        asset("noxclip.exe.sha256", "github.com"),
+        asset("noxclip-recorder.exe", "github.com"),
     ]}));
     assert_eq!(
         (release.tag.as_str(), release.version.as_str()),
@@ -144,9 +149,9 @@ fn a_release_is_read() {
     );
     assert_eq!(release.page, RELEASES_PAGE_URL);
     let installer = Installer {
-        url: "https://github.com/Rewarp-Setup-x64.exe".to_owned(),
+        url: "https://github.com/noxclip.exe".to_owned(),
         sha256: Some("ab".repeat(32)),
-        checksums: Some("https://github.com/Rewarp-Setup-x64.exe.sha256".to_owned()),
+        checksums: Some("https://github.com/noxclip.exe.sha256".to_owned()),
     };
     assert_eq!(release.installer, Some(installer));
 }
@@ -155,17 +160,11 @@ fn a_release_is_read() {
 fn strange_releases_do_no_harm() {
     let release = parsed(
         json!({ "tag_name": "v3", "html_url": "https://evil.example/", "assets": [
-            asset("Rewarp-Setup-x64.exe", "github.com.evil.example"), 5, {},
+            asset("noxclip.exe", "github.com.evil.example"), asset("noxclip-recorder.exe", "github.com"), 5, {},
         ]}),
     );
     assert_eq!(release.page, RELEASES_PAGE_URL);
     assert_eq!(release.installer, None);
-    let assets = json!([asset("a.exe", "github.com"), asset("b.EXE", "github.com")]);
-    let release = parsed(json!({ "tag_name": "v3", "assets": assets }));
-    assert_eq!(
-        release.installer.map(|installer| installer.url).as_deref(),
-        Some("https://github.com/b.EXE")
-    );
     assert_eq!(parse_release(b"{}"), Ok(None));
     assert_eq!(parse_release(b"[1]"), Ok(None));
     assert!(parse_release(b"<html>")
@@ -239,7 +238,9 @@ fn an_untrusted_installer_is_not_even_fetched() {
     let mut info = ReleaseInfo::default();
     assert_eq!(install(&info, &updates), Err(NO_INSTALLER.to_owned()));
     let url = "https://github.com.evil.example/x.exe".to_owned();
-    info.installer = Some(Installer { url, ..Installer::default() });
+    // Also when only one of the two is wrong.
+    info.installer = Some(Installer { url: GOOD_URL.to_owned(), ..Installer::default() });
+    info.recorder = Some(Installer { url, ..Installer::default() });
     assert_eq!(
         install(&info, &updates),
         Err("Untrusted installer download URL".to_owned())

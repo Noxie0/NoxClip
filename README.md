@@ -27,7 +27,7 @@ is being recorded, and has its own look.
 | **Restarts** | The recorder starts again after a crash, however often that happens. |
 | **Discord** | A status with the game you clip, shown only while a game runs. On by default, with a switch in the settings. |
 | **Look** | [Catppuccin](https://catppuccin.com) Mocha with mauve. |
-| **Updates** | Looks for new releases of NoxClip here and opens their page. It installs nothing by itself. |
+| **Updates** | Finds new releases of NoxClip here. One click downloads, checks and installs them. |
 | **Left out** | Rewarp's own updates and its problem reports. |
 
 <img src="docs/images/noxclip-card.png" alt="The corner card saying Not recording, with the reason below" width="420" />
@@ -72,8 +72,8 @@ These are the defaults. Change them in **Settings → Hotkeys**.
 
 There is no account and no tracking. Your clips and settings stay on your PC. Only these go out:
 
-- **Updates** asks GitHub for the latest release at the start and every four hours. While this
-  repository is private, it asks through [GitHub CLI](https://cli.github.com), which has to be logged in.
+- **Updates** asks GitHub for the latest release at the start and every four hours. It downloads
+  nothing until you click.
 - **Upload** sends that one file to pic.noxie.xyz. Anyone with the link can open it.
 - **More languages for Copy text** downloads the reading models from Hugging Face, once.
 - **Show activity on Discord** tells the Discord app on your PC which game you are playing, and

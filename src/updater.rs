@@ -6,7 +6,8 @@
 
 use crate::config::AppConfig;
 use crate::https::{self, Fail, Patience};
-use crate::{fork, log, win_ffi};
+use crate::ipc::RECORDER_EXE;
+use crate::{fork, log, self_update, win_ffi};
 use serde_json::Value;
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
@@ -38,15 +39,16 @@ const TRUSTED_HOSTS: [&str; 4] = [
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
 ];
-const INSTALLER_NAME: &str = "Rewarp-Setup-x64.exe";
-/// How the names of all downloaded installers begin.
+/// How the names of all downloaded programs begin. The recorder listens to a
+/// program outside its folder only if it is called so.
 const DOWNLOAD_PREFIX: &str = "Rewarp-Setup-";
 /// Anything smaller is an error page or a broken download.
 const MIN_INSTALLER_BYTES: usize = 100_000;
 /// Others may read an open file, but not write, rename or delete it.
 const FILE_SHARE_READ: u32 = 1;
 
-const NO_INSTALLER: &str = "No installer .exe found on release";
+const NO_INSTALLER: &str = "This release cannot be installed from here";
+const NEEDS_ADMIN: &str = "Only an administrator can change the folder of NoxClip. Download the new version by hand.";
 
 /// A published version and where to get it.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -56,11 +58,14 @@ pub struct ReleaseInfo {
     pub version: String,
     /// Its page on GitHub.
     pub page: String,
+    /// The new `noxclip.exe`, which installs itself, see `self_update`. Only
+    /// there together with the recorder.
     pub installer: Option<Installer>,
+    pub recorder: Option<Installer>,
     pub notes: String,
 }
 
-/// The installer of a release, and what its file is checked against.
+/// A program of a release, and what its file is checked against.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Installer {
     pub url: String,
@@ -97,21 +102,20 @@ fn is_newer_build(remote_tag: &str, current: &str) -> bool {
 pub fn check_latest_release() -> Result<Option<ReleaseInfo>, String> {
     let accept = "Accept: application/vnd.github+json";
     let json = match https::get(LATEST_RELEASE_API, accept, Patience { secs: 8, retries: 0 }) {
-        Ok(json) => json,
+        Ok(json) => return newer_release(&json, &fork::version()),
         // GitHub says this about a private repository to anyone not logged in.
         Err(Fail::Status(404)) => {
             ask_github_cli().ok_or("NoxClip's releases are private. Log in with GitHub CLI (gh auth login).")?
         }
         Err(_) => return Err("Unable to reach GitHub Releases".to_owned()),
     };
-    newer_release(&json, &fork::version())
+    // Its files need a login as well, so they are left to the browser.
+    let found = newer_release(&json, &fork::version())?;
+    Ok(found.map(|release| ReleaseInfo { installer: None, recorder: None, ..release }))
 }
 
 fn newer_release(json: &[u8], current: &str) -> Result<Option<ReleaseInfo>, String> {
-    let release = parse_release(json)?.filter(|release| is_newer_build(&release.tag, current));
-    // NoxClip comes as a zip. Whatever program is in a release, it is not an
-    // installer and must not be started as one.
-    Ok(release.map(|release| ReleaseInfo { installer: None, ..release }))
+    Ok(parse_release(json)?.filter(|release| is_newer_build(&release.tag, current)))
 }
 
 /// Asks through GitHub CLI, if it is installed and logged in. The login stays
@@ -134,12 +138,13 @@ pub fn remove_old_downloads() {
     remove_downloads_in(&updates_dir());
 }
 
-/// An installer that was downloaded and checked. The file is held open until it
-/// is started, so nobody can change it in between.
+/// A new version that was downloaded and checked. Its files are held open until
+/// it is started, so nobody can change them in between.
 #[derive(Debug)]
 pub struct CheckedInstaller {
     path: PathBuf,
     file: File,
+    recorder: File,
 }
 
 /// The open file cannot be compared, and the path says enough.
@@ -150,26 +155,29 @@ impl PartialEq for CheckedInstaller {
 }
 
 impl CheckedInstaller {
-    /// Starts it. It then closes and reopens Rewarp by itself, so nothing may
+    /// Starts it. It then closes and reopens NoxClip by itself, so nothing may
     /// be under way that would be lost.
     pub fn start(self) -> Result<(), String> {
-        let Self { path, file } = self;
+        let Self { path, file, recorder } = self;
         let started = launch(&path, file);
+        drop(recorder);
         if let Err(why) = &started {
             log::warn("updater", why);
             let _ = fs::remove_file(&path);
+            let _ = fs::remove_file(self_update::recorder_beside(&path));
         }
         started
     }
 }
 
-/// Downloads the installer of `info` and checks it. Blocks until that is done.
+/// Downloads the programs of `info` and checks them. Blocks until that is done.
 pub fn download_installer(info: &ReleaseInfo) -> Result<CheckedInstaller, String> {
     if info.installer.is_none() {
         open_url(page_or_default(Some(&info.page)));
         return Err(format!("{NO_INSTALLER}; opened Releases page."));
     }
-    let result = install(info, &updates_dir());
+    let folder = own_folder();
+    let result = if needs_admin(&folder) { Err(NEEDS_ADMIN.to_owned()) } else { install(info, &updates_dir()) };
     if let Err(why) = &result {
         log::warn("updater", why);
     }
@@ -281,16 +289,21 @@ fn parse_release(json: &[u8]) -> Result<Option<ReleaseInfo>, String> {
         return Ok(None);
     };
     let assets = trusted_assets(&release["assets"]);
-    let installer = find_installer(&assets).map(|asset| Installer {
-        url: asset.url.to_owned(),
-        sha256: asset.digest.and_then(sha256_from_digest),
-        checksums: find_checksum_list(&assets, asset.name),
-    });
+    let program = |name: &str| {
+        find_named(&assets, name).map(|asset| Installer {
+            url: asset.url.to_owned(),
+            sha256: asset.digest.and_then(sha256_from_digest),
+            checksums: find_checksum_list(&assets, asset.name),
+        })
+    };
+    // One without the other would leave two versions that do not fit.
+    let (installer, recorder) = program(self_update::APP_EXE).zip(program(RECORDER_EXE)).unzip();
     Ok(Some(ReleaseInfo {
         tag: tag.to_owned(),
         version: tag.trim_start_matches(['v', 'V']).to_owned(),
         page: page_or_default(release["html_url"].as_str()).to_owned(),
         installer,
+        recorder,
         notes: release["body"].as_str().unwrap_or_default().to_owned(),
     }))
 }
@@ -317,11 +330,6 @@ fn find_named<'a, 'b>(assets: &'b [Asset<'a>], name: &str) -> Option<&'b Asset<'
     assets
         .iter()
         .find(|asset| asset.name.eq_ignore_ascii_case(name))
-}
-
-fn find_installer<'a, 'b>(assets: &'b [Asset<'a>]) -> Option<&'b Asset<'a>> {
-    let is_exe = |asset: &&Asset| asset.name.to_ascii_lowercase().ends_with(".exe");
-    find_named(assets, INSTALLER_NAME).or_else(|| assets.iter().rfind(is_exe))
 }
 
 fn find_checksum_list(assets: &[Asset], installer: &str) -> Option<String> {
@@ -404,24 +412,32 @@ fn download_name(version: &str) -> String {
     format!("{DOWNLOAD_PREFIX}{version}-{}.exe", std::process::id())
 }
 
-/// Downloads into `folder` and checks; on any error the file goes.
+/// Downloads both programs into `folder` and checks them; on any error the
+/// files go.
 fn install(info: &ReleaseInfo, folder: &Path) -> Result<CheckedInstaller, String> {
-    let installer = info.installer.as_ref().ok_or(NO_INSTALLER)?;
-    let url = &installer.url;
-    if !is_trusted(url) {
+    let (app, recorder) = info.installer.as_ref().zip(info.recorder.as_ref()).ok_or(NO_INSTALLER)?;
+    if !is_trusted(&app.url) || !is_trusted(&recorder.url) {
         return Err("Untrusted installer download URL".to_owned());
     }
-    let name = download_name(&info.version);
-    let path = folder.join(&name);
-    let result = download(url, folder, &name)
-        .and_then(|()| open_checked(&path, installer, fetch_checksum_list));
-    match result {
-        Ok(file) => Ok(CheckedInstaller { path, file }),
+    let path = folder.join(download_name(&info.version));
+    let beside = self_update::recorder_beside(&path);
+    let file = fetch(app, &path)?;
+    match fetch(recorder, &beside) {
+        Ok(recorder) => Ok(CheckedInstaller { path, file, recorder }),
         Err(why) => {
+            drop(file);
             let _ = fs::remove_file(&path);
             Err(why)
         }
     }
+}
+
+fn fetch(program: &Installer, to: &Path) -> Result<File, String> {
+    let result = download(&program.url, to).and_then(|()| open_checked(to, program, fetch_checksum_list));
+    if result.is_err() {
+        let _ = fs::remove_file(to);
+    }
+    result
 }
 
 /// A slow connection may take as long as it needs, up to an hour.
@@ -430,17 +446,16 @@ fn install(info: &ReleaseInfo, folder: &Path) -> Result<CheckedInstaller, String
 /// now and then; the checksum decides about the installer.
 const DOWNLOAD: Patience = Patience { secs: 3600, retries: 3 };
 
-fn download(url: &str, folder: &Path, name: &str) -> Result<(), String> {
+fn download(url: &str, file: &Path) -> Result<(), String> {
     let failed = |why: String| {
         format!("Installer download failed. {why}")
             .trim_end()
             .to_owned()
     };
-    fs::create_dir_all(folder).map_err(|why| failed(why.to_string()))?;
+    fs::create_dir_all(file.parent().unwrap_or(Path::new(""))).map_err(|why| failed(why.to_string()))?;
     // Removed rather than overwritten, in case it is a link to elsewhere.
-    let file = folder.join(name);
-    let _ = fs::remove_file(&file);
-    https::download(url, &file, DOWNLOAD).map_err(|why| failed(why.to_string()))
+    let _ = fs::remove_file(file);
+    https::download(url, file, DOWNLOAD).map_err(|why| failed(why.to_string()))
 }
 
 /// Fetches a file that has to have this fingerprint. It gets its name only
@@ -532,22 +547,23 @@ fn sha256(data: &[u8]) -> Result<String, String> {
     Ok(hash.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// Starts the checked installer for the folder this program runs from.
+/// Starts the checked program for the folder this one runs from.
 /// `checked` is only let go once Windows has loaded the file.
 fn launch(path: &Path, checked: File) -> Result<(), String> {
     let failed = |why: std::io::Error| format!("Failed to launch installer: {why}");
-    let program = std::env::current_exe().map_err(failed)?;
-    let folder = program.parent().unwrap_or(Path::new(""));
-    if !needs_admin(folder) {
-        Command::new(path)
-            .args([OsStr::new("--dir"), folder.as_os_str()])
-            .spawn()
-            .map_err(failed)?;
-    } else if !win_ffi::can_be_admin() || !win_ffi::start_as_admin(path, &format!("--dir \"{}\"", folder.display())) {
-        return Err("the folder of Rewarp needs admin rights".to_owned());
-    }
+    let folder = own_folder();
+    Command::new(path)
+        .args([OsStr::new(self_update::ARG), folder.as_os_str()])
+        .spawn()
+        .map_err(failed)?;
     drop(checked);
     Ok(())
+}
+
+/// Where this program runs from.
+fn own_folder() -> PathBuf {
+    let program = std::env::current_exe().unwrap_or_default();
+    program.parent().unwrap_or(Path::new("")).to_owned()
 }
 
 /// Whether only an administrator may change files in the folder, as under

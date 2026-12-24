@@ -3,7 +3,8 @@
 use super::*;
 
 pub(super) fn bell_button(ui: &mut Ui, state: &mut RewarpUiState) -> Rect {
-    let has_update = matches!(state.settings.update, UpdateStatus::Available(_));
+    let update = if let UpdateStatus::Available(info) = &state.settings.update { Some(ready_text(info)) } else { None };
+    let has_update = update.is_some();
     let open = state.clean.updates_open;
     let (rect, resp) = icon_chip(ui, icons::NOTIFICATIONS, if open { color::TEXT } else { color::TEXT_MUTED }, open);
     if has_update {
@@ -12,7 +13,7 @@ pub(super) fn bell_button(ui: &mut Ui, state: &mut RewarpUiState) -> Rect {
         ui.painter().circle_filled(at, 5.5, if open || resp.hovered() { color::SURFACE } else { color::SIDE });
         ui.painter().circle_filled(at, 3.5, color::DANGER);
     }
-    let tip = if has_update { "A new version is on GitHub." } else if rewarp::fork::UPDATES { "Updates and activity" } else { "Recent activity" };
+    let tip = update.unwrap_or(if rewarp::fork::UPDATES { "Updates and activity" } else { "Recent activity" });
     if resp.on_hover_text(tr_ui(tip)).clicked() {
         let was = state.clean.updates_open;
         close_all(state);
@@ -51,11 +52,16 @@ pub(super) fn updates_popout(ctx: &egui::Context, state: &mut RewarpUiState, anc
     }
 }
 
+/// Without programs to install, its page is opened.
+fn ready_text(info: &rewarp::updater::ReleaseInfo) -> &'static str {
+    if info.installer.is_some() { "A new version is ready to install." } else { "A new version is on GitHub." }
+}
+
 fn update_box(ui: &mut Ui, state: &mut RewarpUiState) {
     popout_heading(ui, "Updates");
     let current = rewarp::fork::version();
     let (title, sub) = match &state.settings.update {
-        UpdateStatus::Available(info) => (format!("{} {}", tr_ui("NoxClip"), info.version), tr_ui("A new version is on GitHub.").to_owned()),
+        UpdateStatus::Available(info) => (format!("{} {}", tr_ui("NoxClip"), info.version), tr_ui(ready_text(info)).to_owned()),
         UpdateStatus::Downloading(info) => {
             let about = state.update_waits_for().unwrap_or("NoxClip restarts when it's done.");
             (format!("{} {}", tr_ui("Installing"), info.version), tr_ui(about).to_owned())
@@ -76,7 +82,8 @@ fn update_box(ui: &mut Ui, state: &mut RewarpUiState) {
             ui.add_space(space::XS);
             match state.settings.update.clone() {
                 UpdateStatus::Available(info) | UpdateStatus::Error(info, _) => {
-                    if ui.add(Button::accent(tr_ui("Download")).small()).clicked() {
+                    let label = if info.installer.is_some() { "Install update" } else { "Download" };
+                    if ui.add(Button::accent(tr_ui(label)).small()).clicked() {
                         state.start_update_install(info);
                     }
                 }

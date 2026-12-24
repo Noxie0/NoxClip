@@ -52,8 +52,13 @@ pub(super) fn updates(ui: &mut Ui, state: &mut RewarpUiState) {
         if let Some(info) = offer {
             divider(ui);
             let label = format!("{} {}", tr_ui("Update to"), info.tag);
-            row(ui, &label, tr_ui("Opens its page on GitHub."), |ui| {
-                if ui.add(Button::primary(tr_ui("Download"))).clicked() {
+            let (about, button) = if info.installer.is_some() {
+                ("Downloads it and restarts NoxClip.", "Update now")
+            } else {
+                ("Opens its page on GitHub.", "Download")
+            };
+            row(ui, &label, tr_ui(about), |ui| {
+                if ui.add(Button::primary(tr_ui(button))).clicked() {
                     state.start_update_install(info.clone());
                 }
             });

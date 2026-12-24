@@ -40,6 +40,7 @@ pub mod shot_small;
 pub mod shot_trash;
 pub mod screen_text;
 pub mod scripted;
+pub mod self_update;
 pub mod standby;
 #[cfg(test)]
 mod test_dir;

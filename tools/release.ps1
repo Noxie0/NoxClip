@@ -53,7 +53,9 @@ Copy-Item target\release\noxclip.exe, target\release\noxclip-recorder.exe, LICEN
 $zip = Join-Path $out "NoxClip-$version-x64.zip"
 Compress-Archive -Path $folder -DestinationPath $zip
 $sums = Join-Path $out 'SHA256SUMS.txt'
-"$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $(Split-Path -Leaf $zip)" | Set-Content $sums
+# By themselves too: the update in the program takes these two.
+$programs = 'noxclip.exe', 'noxclip-recorder.exe' | ForEach-Object { Join-Path $folder $_ }
+@($zip) + $programs | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $(Split-Path -Leaf $_)" } | Set-Content $sums
 
 if (-not $Notes) {
     $Notes = Join-Path $out 'notes.md'
@@ -70,5 +72,5 @@ Invoke-Native "Tag $tag" {
     if ($LASTEXITCODE -eq 0) { git push --quiet origin "refs/tags/$tag" }
 }
 Invoke-Native 'GitHub release' {
-    gh release create $tag $zip $sums --repo $repo --verify-tag --latest --title "NoxClip $version" --notes-file $Notes
+    gh release create $tag $zip $sums @programs --repo $repo --verify-tag --latest --title "NoxClip $version" --notes-file $Notes
 }
