@@ -12,7 +12,7 @@ const GAP: f32 = 8.0;
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 pub(super) enum Step {
     Words,
-    /// Compress and Delete are only their icons.
+    /// Compress, Upload and Delete are only their icons.
     ShortEnds,
     /// Copy, Edit and Reset too.
     Icons,
@@ -24,6 +24,7 @@ pub(super) struct Widths {
     pub copy: f32,
     pub edit: f32,
     pub compress: f32,
+    pub upload: f32,
     pub reset: f32,
     pub replace: f32,
     pub save: f32,
@@ -34,12 +35,12 @@ pub(super) struct Widths {
 impl Widths {
     /// Counts every button, shown or not, so none changes when edits appear.
     pub(super) fn step(&self, room: f32) -> Step {
-        let gaps = 6.0 * GAP + 16.0;
+        let gaps = 7.0 * GAP + 16.0;
         let always = self.replace + self.save + gaps;
         let middle = self.copy + self.edit + self.reset;
-        if always + middle + self.compress + self.delete <= room {
+        if always + middle + self.compress + self.upload + self.delete <= room {
             Step::Words
-        } else if always + middle + 2.0 * self.icon <= room {
+        } else if always + middle + 3.0 * self.icon <= room {
             Step::ShortEnds
         } else {
             Step::Icons
@@ -64,6 +65,7 @@ impl Widths {
             copy: width(Button::secondary(tr_ui("Copy")).icon(icons::COPY)),
             edit: width(Button::secondary(tr_ui("Edit")).icon(icons::TRIM)),
             compress: width(Button::secondary(&format!("{} 100%", tr_ui(BUSY))).icon(icons::COPY)),
+            upload: width(Button::secondary(tr_ui("Upload")).icon(icons::UPLOAD)),
             reset: width(Button::ghost(tr_ui("Reset"))),
             replace: width(Button::secondary(tr_ui("Replace original"))),
             save: width(Button::accent(tr_ui("Save as new clip"))),
@@ -120,7 +122,31 @@ fn clip_buttons(
     let edit = ui.add(Button::secondary(word("Edit")).icon(icons::TRIM));
     let edit = edit.on_hover_text(tr_ui("Cut, add text and music"));
     compress::button(ui, state, f, step > Step::Words);
+    upload_button(ui, state, f, step > Step::Words);
     edit.clicked().then_some(Action::Edit)
+}
+
+/// Sends the clip to pic.noxie.xyz. While it works a click stops it.
+fn upload_button(ui: &mut Ui, state: &mut RewarpUiState, f: &ViewerFrame, short: bool) {
+    let busy = state.waiting.upload.is_some();
+    // The file on the drive is what goes out, so never with edits that are not in it.
+    let ready = busy || !f.has_unsaved_edits;
+    let word = if short { "" } else { tr_ui("Upload") };
+    let button = Button::secondary(word).icon(if busy { icons::CLOSE } else { icons::UPLOAD }).enabled(ready);
+    let tip = if busy {
+        tr_ui("Click to stop")
+    } else if ready {
+        tr_ui("Upload to pic.noxie.xyz and copy the link")
+    } else {
+        tr_ui("Save your changes first")
+    };
+    if ui.add(button).on_hover_text(tip).clicked() && ready {
+        if busy {
+            state.cancel_upload(f.now_secs);
+        } else {
+            state.start_upload(f.clip, f.now_secs);
+        }
+    }
 }
 
 /// Delete, and with unsaved edits what to do with them. From right to left.

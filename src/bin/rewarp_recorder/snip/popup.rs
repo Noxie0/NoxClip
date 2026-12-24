@@ -22,11 +22,13 @@ const LEAST_W: f32 = 150.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Choice {
     Edit,
+    Upload,
     Folder,
     Delete,
 }
 
-const ROWS: [(Choice, &str); 3] = [(Choice::Edit, "Open"), (Choice::Folder, "Show in File Explorer"), (Choice::Delete, "Delete")];
+const ROWS: [(Choice, &str); 4] =
+    [(Choice::Edit, "Open"), (Choice::Upload, "Upload"), (Choice::Folder, "Show in File Explorer"), (Choice::Delete, "Delete")];
 
 pub(super) struct Popup {
     pub(super) hwnd: HWND,

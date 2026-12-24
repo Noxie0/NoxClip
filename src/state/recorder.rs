@@ -228,6 +228,7 @@ impl RewarpUiState {
         self.poll_updates();
         self.take_edited_copy(now_secs);
         self.take_compressed(now_secs);
+        self.take_uploaded(now_secs);
         self.ask_for_news(ctx, now_secs);
     }
 

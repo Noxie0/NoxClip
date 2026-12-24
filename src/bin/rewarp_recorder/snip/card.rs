@@ -4,7 +4,9 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rewarp::canvas::{Canvas, Font, Rgb};
@@ -13,7 +15,7 @@ use rewarp::i18n::tr;
 use rewarp::screenshot::RawFrame;
 use rewarp::ui_kit::icons;
 use rewarp::shot_trash;
-use rewarp::win_ffi::reveal_in_explorer;
+use rewarp::win_ffi::{copy_text_to_clipboard, reveal_in_explorer};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{DT_CENTER, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER};
@@ -83,6 +85,39 @@ const MINIMAL: Layout = Layout {
     close: [212.0, 15.0, 244.0, 47.0],
 };
 
+/// The picture on its way to pic.noxie.xyz. It gets there even when the card is
+/// closed meanwhile; only deleting the picture stops it.
+struct Upload {
+    cancel: Arc<AtomicBool>,
+    /// What the card says then.
+    told: Receiver<&'static str>,
+}
+
+impl Upload {
+    fn start(file: PathBuf) -> Self {
+        let cancel = Arc::<AtomicBool>::default();
+        let (tell, told) = channel();
+        let stop = cancel.clone();
+        std::thread::spawn(move || {
+            let says = match rewarp::upload::upload(&file, &AtomicU32::new(0), &stop) {
+                Ok(_) if stop.load(Ordering::Relaxed) => return,
+                Ok(url) if copy_text_to_clipboard(&url) => "Link copied",
+                Ok(url) => {
+                    rewarp::log::warn("screenshot", &format!("uploaded, but the link was not copied: {url}"));
+                    "The clipboard is in use"
+                }
+                Err(e) => {
+                    rewarp::log::warn("screenshot", &format!("not uploaded: {e}"));
+                    "Upload failed"
+                }
+            };
+            // The card may be gone.
+            let _ = tell.send(says);
+        });
+        Self { cancel, told }
+    }
+}
+
 pub(super) struct Card {
     layout: &'static Layout,
     canvas: Canvas,
@@ -105,6 +140,8 @@ pub(super) struct Card {
     ends: Instant,
     /// The file is only for now; it goes there when it is wanted.
     keep_in: Option<PathBuf>,
+    /// Running: the card stays.
+    upload: Option<Upload>,
     motion: Motion,
     /// The window, and the place of the card on screen.
     hwnd: HWND,
@@ -155,6 +192,7 @@ impl Card {
             popup: None,
             ends: Instant::now() + STAYS,
             keep_in: None,
+            upload: None,
             motion: Motion::new(),
             hwnd: HWND::default(),
             corner: POINT::default(),
@@ -289,11 +327,20 @@ impl Card {
     fn act(&mut self, choice: Choice) {
         if choice != Choice::Delete {
             self.keep();
+        } else if let Some(upload) = self.upload.take() {
+            upload.cancel.store(true, Ordering::Relaxed);
         }
         let done = match choice {
             Choice::Edit => {
                 edit(&self.file);
                 true
+            }
+            Choice::Upload => {
+                if self.upload.is_none() {
+                    self.upload = Some(Upload::start(self.file.clone()));
+                    self.said = "Uploading";
+                }
+                false
             }
             Choice::Folder => {
                 let file = self.file.to_string_lossy().into_owned();
@@ -365,8 +412,25 @@ impl Card {
         moves
     }
 
+    /// Tells how the upload went, once it is over.
+    fn take_upload(&mut self) {
+        let Some(upload) = &self.upload else { return };
+        self.said = match upload.told.try_recv() {
+            Ok(says) => says,
+            Err(TryRecvError::Empty) => {
+                self.ends = self.ends.max(Instant::now() + STAYS_AFTER);
+                return;
+            }
+            Err(TryRecvError::Disconnected) => "Upload failed",
+        };
+        self.upload = None;
+        self.ends = self.ends.max(Instant::now() + STAYS_AFTER);
+        self.redraw();
+    }
+
     /// Some twenty times a second: what is under the pointer, and the end.
     fn tick(&mut self) {
+        self.take_upload();
         let mut at = POINT::default();
         // SAFETY: the out parameter outlives the call; the other only asks.
         let down = unsafe {
@@ -680,6 +744,21 @@ mod tests {
         let mut c = card(ScreenshotCard::Minimal, 10, 10);
         c.held = Some((0, false));
         assert!(c.let_go() && !c.motion.is_leaving(), "a click");
+    }
+
+    #[test]
+    fn it_stays_until_the_upload_is_over() {
+        let mut c = card(ScreenshotCard::Minimal, 10, 10);
+        let (tell, told) = channel();
+        c.upload = Some(Upload { cancel: Arc::default(), told });
+        c.said = "Uploading";
+        c.ends = Instant::now();
+        c.take_upload();
+        assert!(c.upload.is_some() && c.ends > Instant::now());
+        tell.send("Link copied").unwrap();
+        c.take_upload();
+        assert!(c.upload.is_none());
+        assert_eq!(c.said, "Link copied");
     }
 
     #[test]

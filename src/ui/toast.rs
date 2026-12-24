@@ -22,6 +22,8 @@ enum Kind {
     Working(u32),
     /// An edit becomes a clip, percent.
     Saving(u32),
+    /// A clip is being uploaded, percent.
+    Uploading(u32),
     /// A recording is about to start.
     Counting,
 }
@@ -56,6 +58,11 @@ fn current(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) -> Option<T
         let pct = job.progress.load(std::sync::atomic::Ordering::Acquire).min(100);
         ctx.request_repaint_after(std::time::Duration::from_millis(80));
         return Some(Toast { text: tr_ui("Saving your edit").to_owned(), kind: Kind::Saving(pct), undo: None });
+    }
+    if let Some(job) = &state.waiting.upload {
+        let pct = job.progress.load(std::sync::atomic::Ordering::Acquire).min(100);
+        ctx.request_repaint_after(std::time::Duration::from_millis(80));
+        return Some(Toast { text: tr_ui("Uploading").to_owned(), kind: Kind::Uploading(pct), undo: None });
     }
     let left = state.snapshot.recording.countdown;
     if left > 0 && !state.snapshot.recording.on {
@@ -105,7 +112,7 @@ pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState
     let ease = 1.0 - (1.0 - shown) * (1.0 - shown);
     let label = ctx.fonts(|f| f.layout_no_wrap(toast.text.clone(), text::label(), color::TEXT));
     let action = match toast.kind {
-        Kind::Working(_) | Kind::Saving(_) => Some(tr_ui("Stop")),
+        Kind::Working(_) | Kind::Saving(_) | Kind::Uploading(_) => Some(tr_ui("Stop")),
         Kind::Counting => Some(tr_ui("Cancel")),
         _ if toast.undo.is_some() => Some(tr_ui("Undo")),
         _ => None,
@@ -113,10 +120,10 @@ pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState
     let action_g = action.map(|a| ctx.fonts(|f| f.layout_no_wrap(a.to_owned(), text::label(), color::TEXT)));
     // "100%" so the card keeps its width while counting.
     let pct_w = ctx.fonts(|f| f.layout_no_wrap("100%".to_owned(), text::label(), color::TEXT)).size().x;
-    let pct_room = if matches!(toast.kind, Kind::Working(_) | Kind::Saving(_)) { space::SM + pct_w } else { 0.0 };
+    let pct_room = if matches!(toast.kind, Kind::Working(_) | Kind::Saving(_) | Kind::Uploading(_)) { space::SM + pct_w } else { 0.0 };
     let action_w = action_g.as_ref().map_or(0.0, |g| space::MD + 1.0 + space::SM + g.size().x + space::MD * 2.0);
     let pad = space::LG;
-    let close_w = if matches!(toast.kind, Kind::Working(_) | Kind::Saving(_) | Kind::Counting) { 0.0 } else { space::XS + BTN_H };
+    let close_w = if matches!(toast.kind, Kind::Working(_) | Kind::Saving(_) | Kind::Uploading(_) | Kind::Counting) { 0.0 } else { space::XS + BTN_H };
     let w = pad + ICON + space::SM + label.size().x + pct_room + action_w + close_w + if close_w > 0.0 || action_w > 0.0 { space::SM } else { space::LG };
     let w = w.min(screen.width() - space::XL * 2.0);
     let mid_x = state.editor.as_ref().and_then(|_| ctx.data(|d| d.get_temp::<f32>(Id::new(MIDDLE_X)))).unwrap_or(screen.center().x);
@@ -139,7 +146,7 @@ pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState
         };
         p.add(shadow.as_shape(rect, round));
         p.rect_filled(rect, round, color::MENU);
-        if let Kind::Working(pct) | Kind::Saving(pct) = toast.kind {
+        if let Kind::Working(pct) | Kind::Saving(pct) | Kind::Uploading(pct) = toast.kind {
             // The card fills up from the left as it gets there.
             let done = Rect::from_min_size(rect.min, Vec2::new(rect.width() * pct as f32 / 100.0, H));
             p.with_clip_rect(done).rect_filled(rect, round, color::ACCENT_SOFT);
@@ -153,13 +160,14 @@ pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState
             Kind::Counting => (icons::RECORDING, color::DANGER),
             Kind::Saving(_) => (icons::CLIPS, color::ACCENT_DEFAULT),
             Kind::Working(_) => (icons::COMPRESS, color::ACCENT_DEFAULT),
+            Kind::Uploading(_) => (icons::UPLOAD, color::ACCENT_DEFAULT),
         };
         icons::paint(&p, Pos2::new(rect.left() + pad + ICON / 2.0, mid), icon, ICON, fg);
         let x = rect.left() + pad + ICON + space::SM;
         let text_end = x + label.size().x + pct_room;
         let room = Rect::from_min_max(Pos2::new(x, rect.top()), Pos2::new(rect.right() - action_w - close_w - space::SM, rect.bottom()));
         p.with_clip_rect(room).galley(Pos2::new(x, mid - label.size().y / 2.0), label, color::TEXT);
-        if let Kind::Working(pct) | Kind::Saving(pct) = toast.kind {
+        if let Kind::Working(pct) | Kind::Saving(pct) | Kind::Uploading(pct) = toast.kind {
             p.text(Pos2::new(text_end, mid), egui::Align2::RIGHT_CENTER, format!("{pct}%"), text::label(), color::TEXT_MUTED);
         }
 
@@ -185,6 +193,7 @@ pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState
             if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() && live.is_some() {
                 match toast.kind {
                     Kind::Working(_) => state.cancel_export(now),
+                    Kind::Uploading(_) => state.cancel_upload(now),
                     Kind::Saving(_) => {
                         if let Some(job) = &state.editor_save {
                             job.stop();

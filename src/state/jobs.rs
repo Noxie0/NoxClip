@@ -12,6 +12,7 @@ use rewarp::remuxer::ClipEditSpec;
 use rewarp::transcoder::CompressOptions;
 use rewarp::updater::ReleaseInfo;
 
+use super::parts::Uploading;
 use super::{RewarpUiState, UpdateStatus};
 
 const LOOK_FOR_UPDATES_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
@@ -161,6 +162,9 @@ impl RewarpUiState {
         self.updates.ready.as_ref()?;
         if self.editor_save.is_some() || self.waiting.compress.is_some() {
             return Some("Waits until your video is saved.");
+        }
+        if self.waiting.upload.is_some() {
+            return Some("Waits until your upload is done.");
         }
         let recording = &self.snapshot.recording;
         if recording.on || recording.countdown > 0 {
@@ -394,6 +398,55 @@ impl RewarpUiState {
             Err(error) => (format!("Could not compress: {error}"), 2.0),
         };
         self.show_banner(text, now_secs + extra_secs);
+    }
+}
+
+impl RewarpUiState {
+    /// Uploads the file of the clip as it is on the drive.
+    pub fn start_upload(&mut self, clip: &ClipRecord, now_secs: f64) {
+        self.start_upload_of(PathBuf::from(&clip.file), now_secs);
+    }
+
+    /// The same for any file, such as a screenshot.
+    pub fn start_upload_of(&mut self, file: PathBuf, now_secs: f64) {
+        if self.waiting.upload.is_some() {
+            self.show_banner("Already uploading", now_secs);
+            return;
+        }
+        let (progress, cancel) = (Arc::<AtomicU32>::default(), Arc::<AtomicBool>::default());
+        let (tx, result) = channel();
+        let (percent, stop, waker) = (progress.clone(), cancel.clone(), self.waker.clone());
+        thread::spawn(move || {
+            let link = rewarp::upload::upload(&file, &percent, &stop).map(|url| {
+                // After "Stop" the clipboard of the user is none of our business.
+                let copied = !stop.load(Ordering::Relaxed) && rewarp::win_ffi::copy_text_to_clipboard(&url);
+                (url, copied)
+            });
+            let _ = tx.send(link);
+            waker.wake();
+        });
+        self.waiting.upload = Some(Uploading { progress, cancel, result });
+    }
+
+    /// The thread ends by itself; nobody waits for its result.
+    pub fn cancel_upload(&mut self, now_secs: f64) {
+        if let Some(job) = self.waiting.upload.take() {
+            job.cancel.store(true, Ordering::Relaxed);
+            self.show_banner("Stopped", now_secs);
+        }
+    }
+
+    pub(super) fn take_uploaded(&mut self, now_secs: f64) {
+        let Some(result) = self.waiting.upload.as_ref().and_then(|job| finished(&job.result)) else {
+            return;
+        };
+        self.waiting.upload = None;
+        let text = match result {
+            Ok((_, true)) => "Uploaded, link copied. Paste it with Ctrl+V".to_owned(),
+            Ok((url, false)) => format!("Uploaded: {url}"),
+            Err(error) => format!("Could not upload: {error}"),
+        };
+        self.show_banner(text, now_secs + 2.5);
     }
 }
 

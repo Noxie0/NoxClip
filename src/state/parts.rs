@@ -141,6 +141,15 @@ pub struct RenameDialog {
     pub just_opened: bool,
 }
 
+/// A clip on its way to pic.noxie.xyz.
+pub struct Uploading {
+    /// Percent.
+    pub progress: Arc<AtomicU32>,
+    pub cancel: Arc<AtomicBool>,
+    /// The link, and whether it is on the clipboard.
+    pub result: Receiver<Result<(String, bool), String>>,
+}
+
 /// Work in the background that something on screen waits for.
 #[derive(Default)]
 pub struct Waiting {
@@ -149,6 +158,7 @@ pub struct Waiting {
     pub copy: Option<Receiver<Result<(), String>>>,
     /// Percent of a running compress job.
     pub compress: Option<Arc<AtomicU32>>,
+    pub upload: Option<Uploading>,
 }
 
 /// Pictures that stay on the graphics card.

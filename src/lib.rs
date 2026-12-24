@@ -46,5 +46,6 @@ pub mod threads;
 pub mod transcoder;
 pub mod ui_kit;
 pub mod updater;
+pub mod upload;
 pub mod video_out;
 pub mod win_ffi;

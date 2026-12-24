@@ -105,6 +105,7 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
         Copy,
         Reveal,
         Compress(u32),
+        Upload,
         Details,
         Favorite,
         MoveTo(String),
@@ -141,6 +142,10 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
                 act = Some(Act::Copy);
             }
             exp_at = menu_submenu(ui, "export", "Compress");
+            // The viewer has a button for it, which knows about unsaved edits.
+            if !viewing && menu_item(ui, "Upload", ItemKind::Normal, None) {
+                act = Some(Act::Upload);
+            }
         }
         menu_divider(ui);
         let fav = !many && clip.favorite;
@@ -211,6 +216,7 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
                 let o = crate::ui::compress_options(state, mb);
                 state.start_compress(&clip, o, None, now_secs)
             },
+            Act::Upload => state.start_upload(&clip, now_secs),
             Act::Details => state.clean.details = Some(clip.id),
             Act::Favorite => {
                 star_clips(state, &targets, many || !clip.favorite, now_secs);

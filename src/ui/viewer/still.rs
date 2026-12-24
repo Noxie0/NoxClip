@@ -45,6 +45,7 @@ pub(crate) enum Wish {
     /// The one before (-1) or after it.
     Step(isize),
     Copy,
+    Upload,
     Edit,
     Delete,
     Reveal,
@@ -254,11 +255,14 @@ fn buttons(ui: &mut Ui, row: Rect) -> Option<Wish> {
     let mut right = side("still_right", Layout::right_to_left(Align::Center));
     let copy = left.add(Button::secondary(tr_ui("Copy")).icon(icons::COPY)).on_hover_text(tr_ui("Copy the picture, ready to paste"));
     let edit = left.add(Button::secondary(tr_ui("Edit")).icon(icons::EDIT)).on_hover_text(tr_ui("Crop it, draw on it, add text"));
+    let upload = left.add(Button::secondary(tr_ui("Upload")).icon(icons::UPLOAD)).on_hover_text(tr_ui("Upload to pic.noxie.xyz and copy the link"));
     let delete = right.add(Button::danger(tr_ui("Delete")).icon(icons::TRASH));
     if copy.clicked() {
         Some(Wish::Copy)
     } else if edit.clicked() {
         Some(Wish::Edit)
+    } else if upload.clicked() {
+        Some(Wish::Upload)
     } else {
         delete.clicked().then_some(Wish::Delete)
     }
@@ -277,6 +281,7 @@ pub(crate) fn menu_items(ui: &mut Ui, favorite: bool) -> Option<Wish> {
     item(ui, "Show in File Explorer", ItemKind::Normal, Wish::Reveal);
     widgets::menu_divider(ui);
     item(ui, "Copy to clipboard", ItemKind::Normal, Wish::Copy);
+    item(ui, "Upload", ItemKind::Normal, Wish::Upload);
     widgets::menu_divider(ui);
     if widgets::menu_star_item(ui, if favorite { "Unfavorite" } else { "Favorite" }, favorite) {
         wish = Some(Wish::Favorite);

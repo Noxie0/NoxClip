@@ -129,7 +129,7 @@ fn split(url: &str) -> Option<(&str, &str)> {
     fine.then_some((host, if path.is_empty() { "/" } else { path }))
 }
 
-struct Handle(*mut c_void);
+pub(crate) struct Handle(pub(crate) *mut c_void);
 
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -138,14 +138,14 @@ impl Drop for Handle {
     }
 }
 
-fn handle(raw: *mut c_void) -> Result<Handle, Fail> {
+pub(crate) fn handle(raw: *mut c_void) -> Result<Handle, Fail> {
     if raw.is_null() { Err(windows::core::Error::from_win32().into()) } else { Ok(Handle(raw)) }
 }
 
-struct Server<'a> {
-    host: &'a str,
-    port: u16,
-    flags: WINHTTP_OPEN_REQUEST_FLAGS,
+pub(crate) struct Server<'a> {
+    pub(crate) host: &'a str,
+    pub(crate) port: u16,
+    pub(crate) flags: WINHTTP_OPEN_REQUEST_FLAGS,
 }
 
 type Take<'a> = &'a mut dyn FnMut(&[u8]) -> Result<(), Fail>;

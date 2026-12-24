@@ -124,17 +124,18 @@ fn buttons_lose_their_words_in_two_steps() {
         copy: 80.0,
         edit: 80.0,
         compress: 160.0,
+        upload: 90.0,
         reset: 60.0,
         replace: 130.0,
         save: 130.0,
         delete: 90.0,
         icon: 40.0,
     };
-    // 730 of buttons and 64 of gaps; 624 with the two short ones.
-    assert_eq!(w.step(794.0), Step::Words);
-    assert_eq!(w.step(793.0), Step::ShortEnds);
-    assert_eq!(w.step(624.0), Step::ShortEnds);
-    assert_eq!(w.step(623.0), Step::Icons);
+    // 820 of buttons and 72 of gaps; 672 with the three short ones.
+    assert_eq!(w.step(892.0), Step::Words);
+    assert_eq!(w.step(891.0), Step::ShortEnds);
+    assert_eq!(w.step(672.0), Step::ShortEnds);
+    assert_eq!(w.step(671.0), Step::Icons);
 }
 
 #[test]

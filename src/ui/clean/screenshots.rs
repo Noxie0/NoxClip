@@ -617,6 +617,7 @@ fn fulfil(ctx: &egui::Context, state: &mut RewarpUiState, shot: &Shot, wish: Wis
             }
         }
         Wish::Copy => page.ask(Job::Copy(path)),
+        Wish::Upload => state.start_upload_of(path, ctx.input(|i| i.time)),
         Wish::Delete => page.to_delete = vec![path],
         Wish::Reveal => reveal(path),
         Wish::Favorite => page.star(&path),
