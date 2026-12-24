@@ -27,11 +27,16 @@ pub(super) enum Choice {
     Delete,
 }
 
-const ROWS: [(Choice, &str); 4] =
-    [(Choice::Edit, "Open"), (Choice::Upload, "Upload"), (Choice::Folder, "Show in File Explorer"), (Choice::Delete, "Delete")];
+pub(super) type Rows = &'static [(Choice, &'static str)];
+
+pub(super) const ROWS: Rows =
+    &[(Choice::Edit, "Open"), (Choice::Upload, "Upload"), (Choice::Folder, "Show in File Explorer"), (Choice::Delete, "Delete")];
+/// A clip is deleted in the library, where that can be undone.
+pub(super) const CLIP_ROWS: Rows = &[(Choice::Edit, "Open"), (Choice::Upload, "Upload"), (Choice::Folder, "Show in File Explorer")];
 
 pub(super) struct Popup {
     pub(super) hwnd: HWND,
+    rows: Rows,
     canvas: Canvas,
     sheet: Sheet,
     font: Font,
@@ -45,9 +50,9 @@ pub(super) struct Popup {
 
 impl Popup {
     /// `corner` is where its lower right corner goes.
-    pub(super) fn open(corner: POINT, lang: AppLanguage, scale: f32, on_message: WNDPROC) -> Result<Self, String> {
+    pub(super) fn open(rows: Rows, corner: POINT, lang: AppLanguage, scale: f32, on_message: WNDPROC) -> Result<Self, String> {
         let hwnd = sheet::open(w!("RewarpSnipMenu"), on_message).map_err(|e| e.to_string())?;
-        let made = Self::make(hwnd, corner, lang, scale);
+        let made = Self::make(rows, hwnd, corner, lang, scale);
         if made.is_err() {
             // SAFETY: made above, on this thread.
             let _ = unsafe { DestroyWindow(hwnd) };
@@ -55,14 +60,15 @@ impl Popup {
         made
     }
 
-    fn make(hwnd: HWND, corner: POINT, lang: AppLanguage, scale: f32) -> Result<Self, String> {
+    fn make(rows: Rows, hwnd: HWND, corner: POINT, lang: AppLanguage, scale: f32) -> Result<Self, String> {
         let px = |points: f32| (points * scale).round() as i32;
         let font = Font::thin(px(13.0));
         let measure = Canvas::new(1, 1)?;
-        let widest = ROWS.iter().map(|(_, words)| measure.measure(tr(lang, words), &font).0).max().unwrap_or(0);
+        let widest = rows.iter().map(|(_, words)| measure.measure(tr(lang, words), &font).0).max().unwrap_or(0);
         let width = (widest + px(EDGE * 2.0 + 28.0)).max(px(LEAST_W));
-        let height = px(ROW_H) * ROWS.len() as i32 + px(EDGE) * 2;
+        let height = px(ROW_H) * rows.len() as i32 + px(EDGE) * 2;
         let mut popup = Self {
+            rows,
             hwnd,
             canvas: Canvas::new(width, height)?,
             sheet: Sheet::new(width, height, 10.0 * scale, scale)?,
@@ -86,7 +92,7 @@ impl Popup {
     fn compose(&mut self) {
         let whole = self.canvas.whole();
         self.canvas.fill(whole, 0.0, BACK, 1.0);
-        for (n, (choice, words)) in ROWS.into_iter().enumerate() {
+        for (n, &(choice, words)) in self.rows.iter().enumerate() {
             let row = self.row(n);
             if self.under == Some(choice) {
                 self.canvas.fill(row, 7.0 * self.scale, HOVER, 1.0);
@@ -101,10 +107,10 @@ impl Popup {
     /// The row at a place on the screen.
     pub(super) fn choice_at(&self, p: POINT) -> Option<Choice> {
         let (x, y) = (p.x - self.at.x, p.y - self.at.y);
-        (0..ROWS.len()).find(|n| {
+        (0..self.rows.len()).find(|n| {
             let r = self.row(*n);
             (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y)
-        }).map(|n| ROWS[n].0)
+        }).map(|n| self.rows[n].0)
     }
 
     pub(super) fn covers(&self, p: POINT) -> bool {
@@ -143,7 +149,7 @@ mod tests {
     #[test]
     #[ignore = "needs REWARP_DUMP_DIR"]
     fn menu_looks() {
-        let mut popup = Popup::make(HWND::default(), POINT { x: 500, y: 500 }, AppLanguage::English, 1.5).unwrap();
+        let mut popup = Popup::make(ROWS, HWND::default(), POINT { x: 500, y: 500 }, AppLanguage::English, 1.5).unwrap();
         popup.under = Some(Choice::Folder);
         popup.compose();
         let (all, pixels) = popup.sheet.pixels();
@@ -155,9 +161,9 @@ mod tests {
 
     #[test]
     fn every_language_fits_and_rows_are_found() {
-        for lang in [AppLanguage::English, AppLanguage::Deutsch, AppLanguage::Greek] {
-            let popup = Popup::make(HWND::default(), POINT { x: 500, y: 500 }, lang, 1.5).unwrap();
-            for (n, (choice, words)) in ROWS.into_iter().enumerate() {
+        for (lang, rows) in [AppLanguage::English, AppLanguage::Deutsch, AppLanguage::Greek].into_iter().flat_map(|lang| [(lang, ROWS), (lang, CLIP_ROWS)]) {
+            let popup = Popup::make(rows, HWND::default(), POINT { x: 500, y: 500 }, lang, 1.5).unwrap();
+            for (n, &(choice, words)) in rows.iter().enumerate() {
                 let r = popup.row(n);
                 assert!(popup.canvas.measure(tr(lang, words), &popup.font).0 < r.right - r.left - 18, "{words}");
                 let inside = POINT { x: popup.at.x + r.left + 2, y: popup.at.y + r.top + 2 };

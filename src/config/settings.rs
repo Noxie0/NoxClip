@@ -96,6 +96,8 @@ group! {
         bookmark_lead_secs: u32 = 3,
         /// Before a full recording starts.
         countdown_secs: u32 = 3,
+        /// A card in the corner after a clip was saved, or could not be.
+        saved_card: bool = true,
     }
 }
 

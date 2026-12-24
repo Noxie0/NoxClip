@@ -25,7 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_CAPTURECHANGED, WM_CLOSE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER,
 };
 
-use super::popup::{Choice, Popup};
+use super::popup::{Choice, Popup, Rows, CLIP_ROWS, ROWS};
 use super::sheet::{self, Motion, Sheet};
 
 const STAYS: Duration = Duration::from_secs(5);
@@ -85,6 +85,18 @@ const MINIMAL: Layout = Layout {
     close: [212.0, 15.0, 244.0, 47.0],
 };
 
+/// Two lines of words with a sign in front.
+const NOTICE: Layout = Layout {
+    size: (400.0, 62.0),
+    picture: [12.0, 13.0, 48.0, 49.0],
+    round: 7.0,
+    words: [58.0, 0.0, 356.0, 62.0],
+    more: [324.0, 15.0, 356.0, 47.0],
+    close: [360.0, 15.0, 392.0, 47.0],
+};
+const STAYS_AS_NOTICE: u32 = 8;
+const ALARM: Rgb = [255, 77, 77];
+
 /// The picture on its way to pic.noxie.xyz. It gets there even when the card is
 /// closed meanwhile; only deleting the picture stops it.
 struct Upload {
@@ -129,6 +141,10 @@ pub(super) struct Card {
     /// for as long as the card stays.
     small: RawFrame,
     file: PathBuf,
+    /// What can be done with it.
+    rows: Rows,
+    /// Something went wrong: a sign instead of a picture.
+    notice: bool,
     lang: AppLanguage,
     scale: f32,
     said: &'static str,
@@ -170,12 +186,17 @@ impl Card {
             ScreenshotCard::Minimal => &MINIMAL,
             ScreenshotCard::Off => return Ok(None),
         };
+        let said = if copied { "Copied" } else { "Saved" };
+        Self::with(layout, frame, file, said, lang, scale).map(Some)
+    }
+
+    fn with(layout: &'static Layout, frame: RawFrame, file: PathBuf, said: &'static str, lang: AppLanguage, scale: f32) -> Result<Self, String> {
         let px = |points: f32| (points * scale).round() as i32;
         let (width, height) = (px(layout.size.0), px(layout.size.1));
         let [left, top, right, bottom] = layout.picture.map(px);
         let small = made_small(&frame, (right - left, bottom - top));
         drop(frame);
-        Ok(Some(Self {
+        Ok(Self {
             layout,
             canvas: Canvas::new(width, height)?,
             sheet: Sheet::new(width, height, ROUND * scale, scale)?,
@@ -184,9 +205,11 @@ impl Card {
             signs: Font::bold_icons(px(16.0)),
             small,
             file,
+            rows: ROWS,
+            notice: false,
             lang,
             scale,
-            said: if copied { "Copied" } else { "Saved" },
+            said,
             words: None,
             under: None,
             popup: None,
@@ -200,7 +223,19 @@ impl Card {
             held: None,
             pushed: 0.0,
             returns: None,
-        }))
+        })
+    }
+
+    /// Says that a clip was saved. `frame` is a picture out of it.
+    pub(super) fn for_clip(frame: RawFrame, file: PathBuf, lang: AppLanguage, scale: f32) -> Result<Self, String> {
+        Ok(Self { rows: CLIP_ROWS, ..Self::with(&MINIMAL, frame, file, "Clip saved", lang, scale)? })
+    }
+
+    /// Tells that something went wrong, and what.
+    pub(super) fn for_trouble(said: &'static str, why: &str, lang: AppLanguage, scale: f32) -> Result<Self, String> {
+        let nothing = RawFrame { width: 1, height: 1, bgra: vec![0; 4] };
+        let card = Self::with(&NOTICE, nothing, PathBuf::new(), said, lang, scale)?;
+        Ok(Self { notice: true, words: Some(why.to_owned()), ..card }.stays(STAYS_AS_NOTICE))
     }
 
     /// Tells which words were read. There is no file and nothing to edit.
@@ -285,9 +320,13 @@ impl Card {
         let whole = self.canvas.whole();
         self.canvas.fill(whole, 0.0, BACK, 1.0);
         let picture = self.area(Part::Picture);
-        self.canvas.fill(picture, self.layout.round * self.scale, INSET, 1.0);
-        self.small_picture(picture);
         let line = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
+        self.canvas.fill(picture, self.layout.round * self.scale, INSET, 1.0);
+        if self.notice {
+            self.canvas.write(icons::WARNING, &self.signs, picture, line | DT_CENTER, ALARM);
+        } else {
+            self.small_picture(picture);
+        }
         let said = tr(self.lang, self.said);
         if let Some(words) = &self.words {
             // Two lines: what happened, and what was read.
@@ -331,6 +370,10 @@ impl Card {
             upload.cancel.store(true, Ordering::Relaxed);
         }
         let done = match choice {
+            Choice::Edit if self.rows == CLIP_ROWS => {
+                crate::window::open();
+                true
+            }
             Choice::Edit => {
                 edit(&self.file);
                 true
@@ -482,7 +525,7 @@ impl Card {
         if let Some(popup) = &mut self.popup {
             return popup.motion.leave();
         }
-        match Popup::open(corner, self.lang, self.scale, Some(on_menu_message)) {
+        match Popup::open(self.rows, corner, self.lang, self.scale, Some(on_menu_message)) {
             Ok(popup) => self.popup = Some(popup),
             Err(e) => rewarp::log::warn("screenshot", &format!("no menu: {e}")),
         }
@@ -759,6 +802,27 @@ mod tests {
         c.take_upload();
         assert!(c.upload.is_none());
         assert_eq!(c.said, "Link copied");
+    }
+
+    #[test]
+    fn a_clip_can_be_uploaded_but_not_deleted_there() {
+        let frame = RawFrame { width: 40, height: 20, bgra: vec![200; 40 * 20 * 4] };
+        let mut c = Card::for_clip(frame, PathBuf::from("a.mp4"), AppLanguage::English, 1.0).unwrap();
+        c.compose();
+        assert!(c.rows.iter().any(|(choice, _)| *choice == Choice::Upload));
+        assert!(!c.rows.iter().any(|(choice, _)| *choice == Choice::Delete));
+    }
+
+    #[test]
+    fn trouble_is_drawn_and_goes_with_a_click() {
+        let mut c = Card::for_trouble("Not recording", "no pictures arrive", AppLanguage::English, 1.5).unwrap();
+        c.compose();
+        let words = c.place([60.0, 20.0, 61.0, 21.0]);
+        c.click(POINT { x: words.left, y: words.top });
+        assert!(!c.motion.is_leaving(), "beside its parts nothing happens");
+        let close = c.area(Part::Close);
+        c.click(POINT { x: close.left + 1, y: close.top + 1 });
+        assert!(c.motion.is_leaving());
     }
 
     #[test]

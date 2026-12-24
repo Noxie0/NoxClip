@@ -112,6 +112,52 @@ fn show_after(core: &Core, picture: RawFrame, path: PathBuf) {
     }
 }
 
+/// Shows in the corner that a clip was saved. Returns at once.
+pub(super) fn show_saved_clip(core: &Core, file: PathBuf, picture: PathBuf) {
+    show_card(core, move |lang, scale| {
+        let frame = image::open(&picture).map(image::DynamicImage::into_rgba8).map_or_else(
+            |_| RawFrame { width: 1, height: 1, bgra: vec![0, 0, 0, 255] },
+            |mut picture| {
+                picture.pixels_mut().for_each(|p| p.0.swap(0, 2));
+                RawFrame { width: picture.width(), height: picture.height(), bgra: picture.into_raw() }
+            },
+        );
+        card::Card::for_clip(frame, file, lang, scale)
+    });
+}
+
+/// Shows in the corner that something went wrong. Returns at once.
+pub(super) fn show_trouble(core: &Core, said: &'static str, why: &str) {
+    let why = why.to_owned();
+    show_card(core, move |lang, scale| card::Card::for_trouble(said, &why, lang, scale));
+}
+
+fn show_card(core: &Core, make: impl FnOnce(rewarp::config::AppLanguage, f32) -> Result<card::Card, String> + Send + 'static) {
+    // Nothing on the screen of whoever runs the tests, nor over the screenshot bar.
+    if cfg!(test) || bar_is_open() || has_screen_to_itself() {
+        return;
+    }
+    let shared = core.clone();
+    let spawned = thread::Builder::new().name("card".into()).spawn(move || {
+        let lang = hold(&shared).config.app.language;
+        let mut at = POINT::default();
+        // SAFETY: the out parameter outlives the call.
+        let _ = unsafe { GetCursorPos(&mut at) };
+        let (scale, room) = scale_at(at);
+        card::close();
+        let shown = catching(|| {
+            card::show(make(lang, scale)?, room);
+            Ok(())
+        });
+        if let Err(e) = shown {
+            rewarp::log::warn("card", &format!("not shown: {e}"));
+        }
+    });
+    if let Err(e) = spawned {
+        rewarp::log::warn("card", &format!("no thread: {e}"));
+    }
+}
+
 /// Exclusive full screen: a window on top would throw the game out of it.
 fn has_screen_to_itself() -> bool {
     // SAFETY: only asks.
@@ -443,6 +489,19 @@ mod tests {
             save_png(&dir.join(format!("card_{look:?}_{scale}.png")), card.picture()).unwrap();
             save_png(&dir.join(format!("sheet_{look:?}_{scale}.png")), on_grey(card.sheet_picture())).unwrap();
         }
+    }
+
+    /// Dev aid: the cards after a clip, in `REWARP_DUMP_DIR`.
+    #[test]
+    #[ignore = "needs REWARP_DUMP_DIR"]
+    fn clip_cards_look() {
+        let dir = PathBuf::from(std::env::var("REWARP_DUMP_DIR").unwrap());
+        let bgra = (0..320 * 180).flat_map(|i| [(i % 320 / 2) as u8, 90, (i / 320) as u8, 255]).collect();
+        let frame = RawFrame { width: 320, height: 180, bgra };
+        let mut saved = card::Card::for_clip(frame, PathBuf::new(), AppLanguage::English, 1.5).unwrap();
+        save_png(&dir.join("clip_saved.png"), on_grey(saved.sheet_picture())).unwrap();
+        let mut trouble = card::Card::for_trouble("Not recording", "the encoder of the graphics card is not available", AppLanguage::English, 1.5).unwrap();
+        save_png(&dir.join("clip_trouble.png"), on_grey(trouble.sheet_picture())).unwrap();
     }
 
     #[test]

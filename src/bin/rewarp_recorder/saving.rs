@@ -17,6 +17,7 @@ use rewarp::win_ffi::unix_now_secs;
 
 use super::core::{hold, with_library, Core, DaemonCore, PacketSink, TICKS_PER_SEC};
 use super::lifecycle::in_background;
+use super::snip;
 
 pub(super) use names::next_number;
 pub(super) use write::{free_space_near, write_part, ClipJob, Kind, Written};
@@ -65,9 +66,22 @@ impl Wanted {
     }
 }
 
+const BUSY: &str = "Save already in progress";
+
+/// Shows that there is no clip. Pressing the key twice is no reason to.
+fn show_not_saved(core: &Core, why: &str) {
+    if why != BUSY && hold(core).config.replay.saved_card {
+        snip::show_trouble(core, "Clip not saved", why);
+    }
+}
+
 /// The save key: answers at once, the rest happens in the background.
 pub(super) fn trigger_save_clip(core: &Core) -> Result<String, String> {
-    let claim = SaveInFlightGuard::claim().ok_or("Save already in progress")?;
+    begin_save(core).inspect_err(|e| show_not_saved(core, e))
+}
+
+fn begin_save(core: &Core) -> Result<String, String> {
+    let claim = SaveInFlightGuard::claim().ok_or(BUSY)?;
     let (extra_secs, mut wanted, sink) = {
         let mut c = hold(core);
         if !c.config.replay.on {
@@ -93,7 +107,7 @@ pub(super) fn trigger_save_clip(core: &Core) -> Result<String, String> {
             hold(core).push_event(format!("Capturing {extra_secs}s post-clip..."));
             wait_for_more(core, Duration::from_secs(extra_secs.into()));
         }
-        save_wanted(core, wanted, None)
+        save_wanted(core, wanted, None).inspect_err(|e| show_not_saved(core, e))
     });
     Ok(if extra_secs > 0 {
         format!("Saving clip in {extra_secs}s...")
@@ -180,18 +194,32 @@ fn write_clip(core: &Core, job: &ClipJob, parts: &[FootagePart], now: i64) {
     let newest_end = parts.iter().map(|part| part.end_100ns).max().unwrap_or(0);
     let mut newest_clip = None;
     let mut written = 0;
+    let mut last_file = None;
+    let mut failed = None;
     for part in parts {
         let created = now - (newest_end - part.end_100ns) / TICKS_PER_SEC;
         match write_part(core, job, part, created) {
             Ok(clip) => {
                 written += 1;
                 newest_clip = clip.id.or(newest_clip);
+                last_file = Some(clip.file);
                 if clip.id.is_some() {
                     hold(core).push_event(format!("Saved clip: {}", clip.title));
                 }
             }
-            Err(e) => hold(core).push_event(format!("Clip save failed: {e}")),
+            Err(e) => {
+                hold(core).push_event(format!("Clip save failed: {e}"));
+                failed = Some(e);
+            }
         }
+    }
+    match (last_file, failed) {
+        (_, Some(e)) => show_not_saved(core, &e),
+        (Some(file), None) if hold(core).config.replay.saved_card => {
+            let picture = rewarp::library::thumb_path_for(&job.root, &file);
+            snip::show_saved_clip(core, file, picture);
+        }
+        _ => {}
     }
     if written > 1 {
         hold(core).push_event(format!(

@@ -58,7 +58,7 @@ pub(super) fn opened(trouble: Trouble) {
 fn why() -> &'static str {
     match TROUBLE.load(Ordering::Acquire) {
         n if n == Trouble::NoSource as u8 => "the picture of the game cannot be opened",
-        n if n == Trouble::NoEncoder as u8 => "the video encoder of the graphics card is not available",
+        n if n == Trouble::NoEncoder as u8 => "the encoder of the graphics card is not available",
         _ => "no pictures arrive",
     }
 }
@@ -149,6 +149,7 @@ pub(super) fn run_health(core: &Core, stop: &AtomicBool) {
                 rewarp::log::error("health", &format!("not recording for {PATIENCE} s: {why}"));
                 hold(core).push_event(format!("Not recording: {why}"));
                 play(Chime::Problem);
+                snip::show_trouble(core, "Not recording", why);
                 tray::tell("Not recording", &format!("Clips cannot be saved now: {why}. Trying again."));
             }
             Some(News::Back(secs)) => {

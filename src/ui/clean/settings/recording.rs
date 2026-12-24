@@ -355,6 +355,12 @@ pub(super) fn clips(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
                 picked
             });
         });
+        divider(ui);
+        row(ui, "Show when a clip is saved", tr_ui("A small card in the corner of your screen."), |ui| {
+            if ui.add(Toggle::new(&mut state.snapshot.config.replay.saved_card, color::ACCENT_DEFAULT)).changed() {
+                commit(state, now);
+            }
+        });
     });
 }
 
