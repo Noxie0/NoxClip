@@ -33,12 +33,14 @@ if ($LASTEXITCODE -eq 0) { "Up to date: $release is already in NoxClip."; exit 0
 if ($LASTEXITCODE -ne 1) { throw "Could not compare with $release." }
 
 "New release: $release, $(git rev-list --count "HEAD..$release") new commits."
+# What NoxClip has removed stays removed, also when Rewarp still works on it.
+$removed = @(git diff --no-renames --diff-filter=D --name-only (git merge-base HEAD $release) HEAD)
 $trial = @(git merge-tree --write-tree --name-only --no-messages HEAD $release)
-$result = $LASTEXITCODE
-if ($result -gt 1) { throw 'The trial merge failed.' }
-if ($result -eq 1) {
+if ($LASTEXITCODE -gt 1) { throw 'The trial merge failed.' }
+$clashes = @($trial | Select-Object -Skip 1 | Where-Object { $_ -and $_ -notin $removed })
+if ($clashes) {
     Write-Host 'Both sides changed the same lines. Nothing was changed. Files to merge by hand:' -ForegroundColor Yellow
-    $trial | Select-Object -Skip 1 | ForEach-Object { "  $_" }
+    $clashes | ForEach-Object { "  $_" }
     exit 2
 }
 'It merges without conflicts.'
@@ -54,7 +56,13 @@ if ($LASTEXITCODE -eq 0) {
 try {
     Invoke-Native "Merging on $branch" {
         git switch --quiet -c $branch
-        if ($LASTEXITCODE -eq 0) { git merge --no-ff --no-edit $release }
+        if ($LASTEXITCODE -ne 0) { return }
+        git merge --no-ff --no-edit $release
+        if ($LASTEXITCODE -eq 0) { return }
+        $open = @(git diff --name-only --diff-filter=U)
+        if (-not $open -or ($open | Where-Object { $_ -notin $removed })) { throw 'The merge has conflicts.' }
+        git rm --quiet -- $open
+        git commit --quiet --no-edit
     }
     Invoke-Native 'cargo check' { cargo check --workspace --all-targets --locked }
     Invoke-Native 'cargo test' { cargo test --workspace --locked }

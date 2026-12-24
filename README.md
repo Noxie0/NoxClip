@@ -100,8 +100,8 @@ git remote add upstream https://github.com/reqonn/Rewarp.git
 
 Our own changes live on the branch `noxclip`. Versions are the Rewarp version and a number of our
 own, such as `2.5.2-noxclip.2`. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) shows how the parts fit
-together, and [AGENTS.md](AGENTS.md) has the rules for code and design. The other files in `docs` are
-Rewarp's and describe the original.
+together, and [AGENTS.md](AGENTS.md) has the rules for code and design. Both come from Rewarp and
+still use its name.
 
 ## License
 

@@ -6,7 +6,6 @@ Rewarp is three Windows executables built from one Cargo package.
 |---|---|---|
 | `rewarp.exe` | `src/main.rs`, `src/ui.rs` + `src/ui/`, `src/state.rs` + `src/state/` | The window: library, player, editor, settings. |
 | `rewarp-recorder.exe` | `src/bin/rewarp_recorder/main.rs` | Windowless background service: capture, replay buffer, saving clips, the clip database. |
-| `Rewarp-Setup.exe` | `src/bin/rewarp_installer/` | Installer (`main` is its window, `install` does the work). Never touches clips. |
 
 The UI and the daemon talk over a named pipe using the types in `src/ipc.rs`
 (`IpcRequest` → daemon, `IpcResponse` with a state snapshot ← daemon). The UI
