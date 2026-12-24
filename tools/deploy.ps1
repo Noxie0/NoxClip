@@ -22,9 +22,18 @@ if (-not $NoBuild) {
 $built = $programs | ForEach-Object { Join-Path $root "target\release\$_" }
 foreach ($file in $built) { if (-not (Test-Path $file)) { throw "Missing: $file" } }
 
+Add-Type -Namespace NoxClip -Name Window -MemberDefinition @"
+[DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr window);
+[DllImport("user32.dll")] public static extern bool ShowWindowAsync(System.IntPtr window, int how);
+"@
 # The window first, or it would start the recorder again.
 foreach ($name in 'noxclip', 'noxclip-recorder') {
     foreach ($p in @(Get-Process $name -ErrorAction Ignore | Where-Object { $_.Path -and (Split-Path $_.Path) -eq $to })) {
+        # A minimised window does not notice that it should close.
+        $window = $p.MainWindowHandle
+        if ($window -ne 0 -and [NoxClip.Window]::IsIconic($window)) {
+            [void][NoxClip.Window]::ShowWindowAsync($window, 4) # SW_SHOWNOACTIVATE
+        }
         taskkill /PID $p.Id 2>&1 | Out-Null
         # The recorder may still be writing a clip.
         if (-not $p.WaitForExit(130000)) { throw "$name does not close. Quit it from the tray icon, then try again." }
