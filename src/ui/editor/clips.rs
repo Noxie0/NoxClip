@@ -82,7 +82,7 @@ fn tile(ui: &mut Ui, e: &mut Editor, state: &mut RewarpUiState, i: usize, m: &Me
             let x = Rect::from_center_size(at.right_top() + Vec2::new(-12.0, 12.0), Vec2::splat(20.0));
             let x_resp = ui.interact(x, Id::new(("editor_media_x", &m.path)), Sense::click());
             p.circle_filled(x.center(), 9.0, if x_resp.hovered() { color::DANGER } else { Color32::from_black_alpha(190) });
-            icons::paint(&p, x.center(), icons::CLOSE, 10.0, color::TEXT_BRIGHT);
+            icons::paint(&p, x.center(), icons::CLOSE, 10.0, if x_resp.hovered() { color::ON_PRIMARY } else { color::TEXT_BRIGHT });
             if x_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 e.h.edit("forget", |p| p.forget_media(i));
                 e.h.settle();

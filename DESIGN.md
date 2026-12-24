@@ -3,24 +3,24 @@ name: Rewarp
 description: Local-only Windows 11 instant-replay clipper and gameplay recorder
 source-of-truth: src/ui_kit/theme.rs
 colors:
-  bg: "#0a0a0b"
-  side: "#0e0e10"
-  surface: "#141416"
-  raised: "#1b1b1e"
-  hover: "#232327"
-  popover: "#19191c"
-  line: "#25252a"
-  line-soft: "#1b1b1e"
-  text: "#ececef"
-  text-muted: "#a0a0a8"
-  text-dim: "#66666e"
-  primary: "#ececef"
-  on-primary: "#0c0c0d"
-  danger: "#ff8589"
-  danger-bg: "rgba(242,85,90,0.12)"
-  success: "#3ecf8e"
-  favorite: "#ffd166"
-  accent-default: "#b6f03c"
+  bg: "#181825"
+  side: "#11111b"
+  surface: "#1e1e2e"
+  raised: "#313244"
+  hover: "#3b3d4f"
+  popover: "#1e1e2e"
+  line: "#313244"
+  line-soft: "#2a2b3c"
+  text: "#cdd6f4"
+  text-muted: "#a6adc8"
+  text-dim: "#7f849c"
+  primary: "#cdd6f4"
+  on-primary: "#11111b"
+  danger: "#f38ba8"
+  danger-bg: "rgba(243,139,168,0.16)"
+  success: "#a6e3a1"
+  favorite: "#f9e2af"
+  accent-default: "#cba6f7"
 typography:
   caption: "Segoe UI 12 regular"
   body: "Segoe UI 13 regular"
@@ -56,9 +56,9 @@ wins; update this file in the same change.
 1. **Tone, not outlines.** Panels are told apart by background shade
    (`bg` → `side` → `surface` → `raised`). Borders are only used on floating
    layers: dialogs, menus, popovers.
-2. **Greyscale chrome, colourful content.** Navigation, buttons and icons are
-   grey or white. Colour comes from clip thumbnails and game art.
-3. **One accent, used sparingly.** Lime green (`#b6f03c`, Medal-like) marks
+2. **Quiet chrome, colourful content.** Navigation, buttons and icons use the
+   surface and text shades of Catppuccin Mocha. Colour comes from clip thumbnails and game art.
+3. **One accent, used sparingly.** Catppuccin Mocha mauve (`#cba6f7`) marks
    what is on or chosen (switches, ticks, the picked tile or filter, the open
    tool) and the main action of a screen. Sliders and handles are white, other
    buttons white or grey. The editor's tracks have a hue each, see

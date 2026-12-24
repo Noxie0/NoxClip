@@ -3,6 +3,7 @@
 use rewarp::canvas::{Canvas, Font, Rgb};
 use rewarp::config::AppLanguage;
 use rewarp::i18n::tr;
+use rewarp::ui_kit::theme::{color, rgb};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER};
@@ -10,10 +11,10 @@ use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, WNDPROC};
 
 use super::sheet::{self, Motion, Sheet};
 
-const BACK: Rgb = [36, 36, 40];
-const HOVER: Rgb = [58, 58, 64];
-const TEXT: Rgb = [236, 236, 239];
-const RED: Rgb = [255, 92, 92];
+const BACK: Rgb = rgb(color::POPOVER);
+const HOVER: Rgb = rgb(color::GREY_BUTTON);
+const TEXT: Rgb = rgb(color::TEXT);
+const RED: Rgb = rgb(color::DANGER);
 
 const ROW_H: f32 = 34.0;
 const EDGE: f32 = 5.0;

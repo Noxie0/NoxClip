@@ -23,80 +23,107 @@ pub fn grey_button(ui: &egui::Ui) -> (Color32, Color32) {
     }
 }
 
+/// Catppuccin Mocha, the palette everything below is made of:
+/// <https://catppuccin.com/palette>
+mod mocha {
+    use egui::Color32;
+
+    pub const MAUVE: Color32 = Color32::from_rgb(203, 166, 247);
+    pub const RED: Color32 = Color32::from_rgb(243, 139, 168);
+    pub const PEACH: Color32 = Color32::from_rgb(250, 179, 135);
+    pub const YELLOW: Color32 = Color32::from_rgb(249, 226, 175);
+    pub const GREEN: Color32 = Color32::from_rgb(166, 227, 161);
+    pub const TEXT: Color32 = Color32::from_rgb(205, 214, 244);
+    pub const SUBTEXT0: Color32 = Color32::from_rgb(166, 173, 200);
+    pub const OVERLAY1: Color32 = Color32::from_rgb(127, 132, 156);
+    pub const SURFACE2: Color32 = Color32::from_rgb(88, 91, 112);
+    pub const SURFACE1: Color32 = Color32::from_rgb(69, 71, 90);
+    pub const SURFACE0: Color32 = Color32::from_rgb(49, 50, 68);
+    pub const BASE: Color32 = Color32::from_rgb(30, 30, 46);
+    pub const MANTLE: Color32 = Color32::from_rgb(24, 24, 37);
+    pub const CRUST: Color32 = Color32::from_rgb(17, 17, 27);
+}
+
+/// The same colour for what is drawn without egui.
+pub const fn rgb(c: Color32) -> [u8; 3] {
+    [c.r(), c.g(), c.b()]
+}
+
 /// Surface and text colours, darkest to lightest.
 pub mod color {
+    use super::mocha;
     use egui::Color32;
 
     /// Content frame (the rounded panel inset in the window).
-    pub const BG: Color32 = Color32::from_rgb(11, 11, 12);
+    pub const BG: Color32 = mocha::MANTLE;
     /// Window background: behind the rail, library panel and frame.
-    pub const SIDE: Color32 = Color32::from_rgb(0, 0, 0);
+    pub const SIDE: Color32 = mocha::CRUST;
     /// The line around the picture in the editor: shows where it ends on black.
-    pub const PICTURE_EDGE: Color32 = Color32::from_rgb(74, 74, 80);
+    pub const PICTURE_EDGE: Color32 = mocha::SURFACE1;
     /// Cards, inputs, grouped setting blocks.
-    pub const SURFACE: Color32 = Color32::from_rgb(20, 20, 21);
+    pub const SURFACE: Color32 = mocha::BASE;
     /// Secondary buttons, selected rows, dropdowns.
-    pub const RAISED: Color32 = Color32::from_rgb(29, 29, 31);
+    pub const RAISED: Color32 = mocha::SURFACE0;
     /// Hover state for anything on `RAISED` or `SURFACE`.
-    pub const HOVER: Color32 = Color32::from_rgb(38, 38, 41);
+    pub const HOVER: Color32 = Color32::from_rgb(59, 61, 79);
     /// Back of a button without one of its own (icon buttons, Cancel) under the
     /// pointer. Let through, so it is lighter than whatever it lies on.
-    pub const HOVER_VEIL: Color32 = Color32::from_rgba_premultiplied(24, 24, 26, 24);
+    pub const HOVER_VEIL: Color32 = Color32::from_rgba_premultiplied(24, 25, 28, 29);
     /// Dialogs, menus, popovers.
-    pub const POPOVER: Color32 = Color32::from_rgb(30, 30, 33);
+    pub const POPOVER: Color32 = mocha::BASE;
     /// Right-click menus and dropdown lists: darker than pop-outs, with a
     /// visible edge and dividers, and brighter text.
-    pub const MENU: Color32 = Color32::from_rgb(17, 17, 19);
-    pub const MENU_EDGE: Color32 = Color32::from_rgb(46, 46, 51);
-    pub const MENU_DIVIDER: Color32 = Color32::from_rgb(50, 50, 55);
-    pub const MENU_HOVER: Color32 = Color32::from_rgb(36, 36, 40);
-    pub const TEXT_BRIGHT: Color32 = Color32::from_rgb(250, 250, 252);
+    pub const MENU: Color32 = mocha::MANTLE;
+    pub const MENU_EDGE: Color32 = mocha::SURFACE1;
+    pub const MENU_DIVIDER: Color32 = mocha::SURFACE0;
+    pub const MENU_HOVER: Color32 = mocha::SURFACE0;
+    pub const TEXT_BRIGHT: Color32 = Color32::from_rgb(232, 236, 252);
     /// Inset box inside a pop-out (status area, hotkey field).
-    pub const INSET: Color32 = Color32::from_rgb(8, 8, 9);
+    pub const INSET: Color32 = mocha::CRUST;
     /// Border for floating layers only.
-    pub const LINE: Color32 = Color32::from_rgb(42, 42, 45);
+    pub const LINE: Color32 = mocha::SURFACE0;
     /// Edge of the content frame and of cards: dark, never white.
-    pub const FRAME_LINE: Color32 = Color32::from_rgb(29, 29, 33);
+    pub const FRAME_LINE: Color32 = mocha::SURFACE0;
     /// Hairline divider inside a surface (e.g. between setting rows).
-    pub const LINE_SOFT: Color32 = Color32::from_rgb(27, 27, 30);
+    pub const LINE_SOFT: Color32 = Color32::from_rgb(42, 43, 60);
     /// Thin edge around a hovered clip card.
-    pub const CARD_EDGE_HOVER: Color32 = Color32::from_rgb(72, 72, 78);
+    pub const CARD_EDGE_HOVER: Color32 = mocha::SURFACE2;
     /// Grey buttons on dialogs and pop-outs, where `RAISED` would not be seen,
     /// and their hover.
-    pub const GREY_BUTTON: Color32 = Color32::from_rgb(48, 48, 53);
-    pub const GREY_BUTTON_HOVER: Color32 = Color32::from_rgb(60, 60, 66);
+    pub const GREY_BUTTON: Color32 = mocha::SURFACE1;
+    pub const GREY_BUTTON_HOVER: Color32 = mocha::SURFACE2;
     /// Key caps in the top bar and settings.
-    pub const KEYCAP: Color32 = Color32::from_rgb(40, 40, 43);
+    pub const KEYCAP: Color32 = mocha::SURFACE0;
     /// Full-screen dimming behind a dialog.
     pub const SCRIM: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 150);
 
-    pub const TEXT: Color32 = Color32::from_rgb(236, 236, 239);
-    pub const TEXT_MUTED: Color32 = Color32::from_rgb(160, 160, 168);
-    pub const TEXT_DIM: Color32 = Color32::from_rgb(102, 102, 110);
+    pub const TEXT: Color32 = mocha::TEXT;
+    pub const TEXT_MUTED: Color32 = mocha::SUBTEXT0;
+    pub const TEXT_DIM: Color32 = mocha::OVERLAY1;
     /// Text drawn on a white (primary) button.
-    pub const ON_PRIMARY: Color32 = Color32::from_rgb(12, 12, 13);
+    pub const ON_PRIMARY: Color32 = mocha::CRUST;
     /// Primary (white) button and its hover.
-    pub const PRIMARY: Color32 = Color32::from_rgb(236, 236, 239);
-    pub const PRIMARY_HOVER: Color32 = Color32::from_rgb(255, 255, 255);
+    pub const PRIMARY: Color32 = mocha::TEXT;
+    pub const PRIMARY_HOVER: Color32 = TEXT_BRIGHT;
 
-    pub const DANGER: Color32 = Color32::from_rgb(255, 77, 77);
-    pub const DANGER_BG: Color32 = Color32::from_rgba_premultiplied(41, 8, 8, 41);
-    pub const DANGER_BG_HOVER: Color32 = Color32::from_rgba_premultiplied(61, 12, 12, 61);
-    /// Fill of the "Start recording" button and its hover.
-    pub const RECORD: Color32 = Color32::from_rgb(226, 52, 60);
-    pub const RECORD_HOVER: Color32 = Color32::from_rgb(240, 68, 76);
-    pub const WARNING: Color32 = Color32::from_rgb(245, 166, 35);
-    pub const SUCCESS: Color32 = Color32::from_rgb(62, 207, 142);
-    pub const FAVORITE: Color32 = Color32::from_rgb(255, 209, 102);
+    pub const DANGER: Color32 = mocha::RED;
+    pub const DANGER_BG: Color32 = Color32::from_rgba_premultiplied(39, 22, 27, 41);
+    pub const DANGER_BG_HOVER: Color32 = Color32::from_rgba_premultiplied(58, 33, 40, 61);
+    /// Fill of the "Stop recording" button and its hover, with `ON_PRIMARY` on it.
+    pub const RECORD: Color32 = mocha::RED;
+    pub const RECORD_HOVER: Color32 = Color32::from_rgb(247, 165, 188);
+    pub const WARNING: Color32 = mocha::PEACH;
+    pub const SUCCESS: Color32 = mocha::GREEN;
+    pub const FAVORITE: Color32 = mocha::YELLOW;
 
     /// Accent, used sparingly: switches that are on, ticks, small dots, the
     /// playhead and the button that saves your work. Selections and sliders
     /// are white or grey.
-    pub const ACCENT_DEFAULT: Color32 = Color32::from_rgb(182, 240, 60);
-    /// The lime main button (saving your work) under the pointer.
-    pub const ACCENT_HOVER: Color32 = Color32::from_rgb(199, 250, 94);
+    pub const ACCENT_DEFAULT: Color32 = mocha::MAUVE;
+    /// The accent main button (saving your work) under the pointer.
+    pub const ACCENT_HOVER: Color32 = Color32::from_rgb(218, 190, 250);
     /// Soft accent tint behind a tick in a notification (premultiplied, ~14%).
-    pub const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(25, 34, 8, 36);
+    pub const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(29, 23, 35, 36);
 }
 
 /// Colours of the editor's tracks, so every kind is known at a glance: a deep
@@ -114,12 +141,12 @@ pub mod track {
         Tint { fill: Color32::from_rgb(fill.0, fill.1, fill.2), ink: Color32::from_rgb(ink.0, ink.1, ink.2) }
     }
 
-    pub const VIDEO: Tint = tint((36, 42, 56), (178, 196, 232));
-    pub const GAME: Tint = tint((14, 62, 56), (94, 214, 188));
-    pub const MIC: Tint = tint((58, 40, 98), (182, 158, 255));
-    pub const CHAT: Tint = tint((28, 54, 100), (128, 176, 255));
-    pub const MUSIC: Tint = tint((86, 32, 68), (246, 150, 204));
-    pub const TEXT: Tint = tint((92, 64, 18), (250, 206, 110));
+    pub const VIDEO: Tint = tint((43, 45, 72), (180, 190, 254));
+    pub const GAME: Tint = tint((28, 62, 62), (148, 226, 213));
+    pub const MIC: Tint = tint((62, 47, 88), (203, 166, 247));
+    pub const CHAT: Tint = tint((36, 53, 88), (137, 180, 250));
+    pub const MUSIC: Tint = tint((80, 48, 74), (245, 194, 231));
+    pub const TEXT: Tint = tint((84, 68, 38), (249, 226, 175));
 
     /// By the name of a clip's sound track.
     pub fn of_sound(name: &str) -> Tint {

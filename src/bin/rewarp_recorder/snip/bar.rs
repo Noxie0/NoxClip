@@ -6,21 +6,22 @@ use rewarp::canvas::{Canvas, Font, Rgb};
 use rewarp::config::AppLanguage;
 use rewarp::i18n::tr;
 use rewarp::ui_kit::icons;
+use rewarp::ui_kit::theme::{color, rgb};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::{DRAW_TEXT_FORMAT, DT_CENTER, DT_LEFT, DT_NOCLIP, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER};
 
 use super::choice::Shape;
 
-const BACK: Rgb = [30, 30, 33];
+const BACK: Rgb = rgb(color::POPOVER);
 /// Behind the buttons of which one is chosen.
-const GROOVE: Rgb = [18, 18, 20];
+const GROOVE: Rgb = rgb(color::INSET);
 /// A fine line around everything, so it stands out on dark pictures too.
-const RIM_INK: Rgb = [58, 58, 64];
-const LIT: Rgb = [48, 48, 53];
-const CHOSEN: Rgb = [62, 62, 69];
-const TEXT: Rgb = [236, 236, 239];
-const MUTED: Rgb = [168, 168, 176];
-const LIME: Rgb = [182, 240, 60];
+const RIM_INK: Rgb = rgb(color::GREY_BUTTON);
+const LIT: Rgb = rgb(color::RAISED);
+const CHOSEN: Rgb = rgb(color::GREY_BUTTON);
+const TEXT: Rgb = rgb(color::TEXT);
+const MUTED: Rgb = rgb(color::TEXT_MUTED);
+const ACCENT: Rgb = rgb(color::ACCENT_DEFAULT);
 
 /// In points.
 const HIGH: f32 = 36.0;
@@ -392,7 +393,7 @@ impl Bar {
         let (icon, font) = self.icon(button);
         let left = place.left + self.px(INSET);
         let there = RECT { left, right: left + self.px(ICON), ..place };
-        on.write(icon, font, there, DT_CENTER | HOW, if chosen { LIME } else { ink });
+        on.write(icon, font, there, DT_CENTER | HOW, if chosen { ACCENT } else { ink });
         let word = RECT { left: there.right + self.px(BESIDE), ..place };
         on.write(tr(self.lang, button.name()), &self.font, word, DT_LEFT | HOW, ink);
     }

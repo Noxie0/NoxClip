@@ -7,8 +7,6 @@ use eframe::egui::{
 };
 use rewarp::ui_kit::theme::{color, radius};
 
-const CLOSE_RED: Color32 = Color32::from_rgb(196, 43, 28);
-
 #[derive(Clone, Copy, PartialEq)]
 pub enum WindowButton {
     Minimize,
@@ -33,10 +31,14 @@ pub fn window_ctrl_button(ui: &mut Ui, kind: WindowButton) -> Response {
     }
     let hovered = response.hovered();
     if hovered {
-        let back = if kind == WindowButton::Close { CLOSE_RED } else { color::HOVER };
+        let back = if kind == WindowButton::Close { color::DANGER } else { color::HOVER };
         ui.painter().rect_filled(rect, radius::MD, back);
     }
-    let ink = if hovered { color::TEXT_BRIGHT } else { color::TEXT_MUTED };
+    let ink = match (hovered, kind) {
+        (true, WindowButton::Close) => color::ON_PRIMARY,
+        (true, _) => color::TEXT_BRIGHT,
+        (false, _) => color::TEXT_MUTED,
+    };
     let sign = Sign::new(rect.center(), ui.ctx().pixels_per_point());
     paint_sign(ui, kind, sign, ink);
     response

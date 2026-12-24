@@ -14,6 +14,7 @@ use rewarp::config::{AppLanguage, ScreenshotCard};
 use rewarp::i18n::tr;
 use rewarp::screenshot::RawFrame;
 use rewarp::ui_kit::icons;
+use rewarp::ui_kit::theme::{color, rgb};
 use rewarp::shot_trash;
 use rewarp::win_ffi::{copy_text_to_clipboard, reveal_in_explorer};
 use windows::core::w;
@@ -33,11 +34,11 @@ const STAYS_IN_GAME: Duration = Duration::from_secs(3);
 /// After a click, long enough to read what came of it.
 const STAYS_AFTER: Duration = Duration::from_secs(2);
 
-const BACK: Rgb = [30, 30, 33];
-const INSET: Rgb = [10, 10, 11];
-const HOVER: Rgb = [60, 60, 66];
-const TEXT: Rgb = [236, 236, 239];
-const MUTED: Rgb = [160, 160, 168];
+const BACK: Rgb = rgb(color::POPOVER);
+const INSET: Rgb = rgb(color::INSET);
+const HOVER: Rgb = rgb(color::GREY_BUTTON);
+const TEXT: Rgb = rgb(color::TEXT);
+const MUTED: Rgb = rgb(color::TEXT_MUTED);
 
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -95,7 +96,7 @@ const NOTICE: Layout = Layout {
     close: [360.0, 15.0, 392.0, 47.0],
 };
 const STAYS_AS_NOTICE: u32 = 8;
-const ALARM: Rgb = [255, 77, 77];
+const ALARM: Rgb = rgb(color::DANGER);
 
 /// The picture on its way to pic.noxie.xyz. It gets there even when the card is
 /// closed meanwhile; only deleting the picture stops it.

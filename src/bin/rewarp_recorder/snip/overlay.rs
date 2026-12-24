@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use rewarp::canvas::{Canvas, Font};
 use rewarp::config::AppLanguage;
 use rewarp::screenshot::RawFrame;
+use rewarp::ui_kit::theme::{color, rgb};
 use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -33,10 +34,10 @@ use super::choice::{overlap, Choice, Shape};
 /// Only a little: one has to see what one takes.
 const DIMMED: f32 = 0.6;
 const FADE_IN: Duration = Duration::from_millis(110);
-const FRAME: [u8; 3] = [214, 214, 219];
-const LIME: [u8; 3] = [182, 240, 60];
-const PILL: [u8; 3] = [30, 30, 33];
-const TEXT: [u8; 3] = [236, 236, 239];
+const FRAME: [u8; 3] = rgb(color::TEXT);
+const ACCENT: [u8; 3] = rgb(color::ACCENT_DEFAULT);
+const PILL: [u8; 3] = rgb(color::POPOVER);
+const TEXT: [u8; 3] = rgb(color::TEXT);
 
 /// What was chosen.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -203,7 +204,7 @@ impl Overlay {
                 // As it is, with everything else darker.
                 self.ready.copy(&self.bright, marked);
                 let edge = self.px(2.0);
-                self.outline(marked, edge, LIME);
+                self.outline(marked, edge, ACCENT);
             }
         }
         if !self.choice.is_drawing() {
@@ -524,7 +525,8 @@ mod tests {
         let whole = o.ready.whole();
         o.compose(whole);
         assert_eq!(shade(&mut o, 150, 140), [200; 3]);
-        assert_eq!(shade(&mut o, 100, 100), [219, 214, 214]);
+        let [r, g, b] = FRAME;
+        assert_eq!(shade(&mut o, 100, 100), [b, g, r]);
         assert_eq!(shade(&mut o, 50, 50), [120; 3]);
     }
 
