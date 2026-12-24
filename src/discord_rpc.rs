@@ -1,4 +1,4 @@
-//! Shows what Rewarp is doing as the user's Discord status, over Discord's
+//! Shows the game that NoxClip clips as the user's Discord status, over Discord's
 //! local pipe.
 
 use std::fs::{File, OpenOptions};
@@ -26,15 +26,9 @@ const MAX_ANSWER: usize = 256 * 1024;
 /// Discord refuses the whole status if one text is longer.
 const MAX_TEXT: usize = 128;
 
-const PICTURE: &str = "https://raw.githubusercontent.com/reqonn/Rewarp/main/assets/icon.png";
-const PICTURE_TEXT: &str = "Rewarp · free game clipper";
-const BUTTONS: [(&str, &str); 2] = [
-    (
-        "Download Rewarp",
-        "https://github.com/reqonn/Rewarp/releases/latest",
-    ),
-    ("Website", "https://rewarp.app"),
-];
+/// The name of the picture in our application at Discord.
+const PICTURE: &str = "logo";
+const PICTURE_TEXT: &str = "NoxClip";
 
 /// What the status says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,32 +41,25 @@ pub struct Activity {
 }
 
 impl Activity {
-    pub fn of(game: Option<&str>, replay_on: bool, since: i64) -> Self {
+    /// Nothing without a game: the recorder runs all day.
+    pub fn of(game: Option<&str>, replay_on: bool, since: i64) -> Option<Self> {
         let game = game
             .map(str::trim)
-            .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("desktop"));
-        let (title, details) = match game {
-            Some(name) => (format!("{name} with Rewarp"), format!("Clipping {name}")),
-            None => ("Rewarp".to_owned(), "Ready to clip".to_owned()),
-        };
+            .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("desktop"))?;
         let state = if replay_on {
             "Instant replay on"
         } else {
             "Instant replay paused"
         };
-        Self {
-            title,
-            details,
+        Some(Self {
+            title: format!("{game} with NoxClip"),
+            details: format!("Clipping {game}"),
             state,
             since,
-        }
+        })
     }
 
     fn to_json(&self) -> Value {
-        let buttons: Vec<Value> = BUTTONS
-            .iter()
-            .map(|(label, url)| json!({ "label": label, "url": url }))
-            .collect();
         json!({
             "name": shorten(&self.title),
             "details": shorten(&self.details),
@@ -80,7 +67,6 @@ impl Activity {
             "status_display_type": 0,
             "timestamps": { "start": self.since },
             "assets": { "large_image": PICTURE, "large_text": PICTURE_TEXT },
-            "buttons": buttons,
         })
     }
 }
@@ -290,37 +276,39 @@ mod tests {
     use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
     use windows::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, PIPE_TYPE_BYTE};
 
+    fn hades() -> Activity {
+        Activity::of(Some("Hades"), true, 7).unwrap()
+    }
+
     #[test]
     fn texts_name_the_game() {
-        let playing = Activity::of(Some("Hades"), true, 7);
-        assert_eq!(playing.title, "Hades with Rewarp");
+        let playing = hades();
+        assert_eq!(playing.title, "Hades with NoxClip");
         assert_eq!(playing.details, "Clipping Hades");
         assert_eq!(playing.state, "Instant replay on");
         assert_eq!(playing.since, 7);
-        for nothing in [None, Some("Desktop")] {
-            let idle = Activity::of(nothing, false, 0);
-            assert_eq!(idle.title, "Rewarp");
-            assert_eq!(idle.details, "Ready to clip");
-            assert_eq!(idle.state, "Instant replay paused");
+        assert_eq!(Activity::of(Some("Hades"), false, 7).unwrap().state, "Instant replay paused");
+    }
+
+    #[test]
+    fn without_a_game_there_is_no_status() {
+        for nothing in [None, Some(""), Some("Desktop")] {
+            assert_eq!(Activity::of(nothing, true, 0), None);
         }
     }
 
     #[test]
-    fn status_has_two_web_buttons() {
-        let json = Activity::of(Some("Hades"), true, 7).to_json();
-        let buttons = json["buttons"].as_array().unwrap();
-        assert_eq!(buttons.len(), 2);
-        for button in buttons {
-            assert!(button["url"].as_str().unwrap().starts_with("https://"));
-            assert!(button["label"].as_str().unwrap().chars().count() <= 32);
-        }
+    fn status_has_our_picture_and_no_links() {
+        let json = hades().to_json();
+        assert_eq!(json["assets"], json!({ "large_image": "logo", "large_text": "NoxClip" }));
         assert_eq!(json["timestamps"]["start"], 7);
-        assert_eq!(json["name"], "Hades with Rewarp");
+        assert_eq!(json["name"], "Hades with NoxClip");
+        assert!(!json.to_string().contains("http"));
     }
 
     #[test]
     fn long_names_are_cut() {
-        let json = Activity::of(Some(&"ä".repeat(300)), true, 0).to_json();
+        let json = Activity::of(Some(&"ä".repeat(300)), true, 0).unwrap().to_json();
         assert_eq!(json["details"].as_str().unwrap().chars().count(), 128);
     }
 
@@ -384,7 +372,7 @@ mod tests {
             vec![(1, r#"{"evt":"READY"}"#), (1, "{}"), (1, "{}")],
         );
         let mut client = DiscordRpcClient::default();
-        assert!(client.show_on(&prefix, "42", &Activity::of(None, true, 1)));
+        assert!(client.show_on(&prefix, "42", &hades()));
         assert!(client.is_connected_to("42"));
         assert!(!client.is_connected_to("43"));
         client.clear();
@@ -402,7 +390,7 @@ mod tests {
         let prefix = test_prefix("no");
         let discord = fake_discord(&prefix, vec![(1, "{}"), (1, r#"{"evt":"ERROR"}"#)]);
         let mut client = DiscordRpcClient::default();
-        assert!(!client.show_on(&prefix, "42", &Activity::of(None, true, 1)));
+        assert!(!client.show_on(&prefix, "42", &hades()));
         assert!(!client.is_connected_to("42"));
         discord.join().unwrap();
     }
@@ -413,7 +401,7 @@ mod tests {
         let discord = fake_discord(&prefix, Vec::new());
         let start = Instant::now();
         let mut client = DiscordRpcClient::default();
-        assert!(!client.show_on(&prefix, "42", &Activity::of(None, true, 1)));
+        assert!(!client.show_on(&prefix, "42", &hades()));
         assert!(start.elapsed() >= MAX_WAIT);
         assert!(start.elapsed() < Duration::from_secs(4));
         discord.join().unwrap();

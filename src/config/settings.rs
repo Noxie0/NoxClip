@@ -11,8 +11,8 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 
-/// Rewarp's own application at Discord, shown as "playing" there.
-pub const DEFAULT_DISCORD_APP_ID: &str = "1584129210803298368";
+/// NoxClip's own application at Discord. The number is public.
+pub const DEFAULT_DISCORD_APP_ID: &str = "1585700333991235676";
 pub(super) const DEFAULT_VOICE_APP: &str = "Discord.exe";
 pub(super) const DEFAULT_MUSIC_APP: &str = "Spotify.exe";
 /// How a hotkey that is not set is written.

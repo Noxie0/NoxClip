@@ -2,7 +2,7 @@
 > under the same [GPL v3](LICENSE) with [extra terms](NOTICE.md).
 >
 > **Added:** uploads of clips and screenshots to pic.noxie.xyz, a card when a clip was saved, an alarm when nothing
-> is recorded, and the Catppuccin Mocha look. **Left out:** the updater, the reports and the Discord status.
+> is recorded, the Catppuccin Mocha look, and a Discord status of its own. **Left out:** the updater and the reports.
 >
 > **Install:** download `NoxClip-…-x64.zip` from the releases of this repository, unpack it to a folder of its own and
 > start `noxclip.exe`. It needs Windows 11 and is not signed, so Windows may show a warning.

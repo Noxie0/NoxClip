@@ -10,7 +10,7 @@ const SEND_AGAIN: Duration = Duration::from_secs(15);
 
 pub(super) fn run_discord_rpc_loop(core: &Arc<Mutex<DaemonCore>>, stop: &AtomicBool) {
     let mut discord = DiscordRpcClient::default();
-    let mut source: Option<String> = None;
+    let mut game: Option<String> = None;
     let mut since = unix_now_secs();
     let mut shown: Option<(String, Activity, Instant)> = None;
 
@@ -18,15 +18,22 @@ pub(super) fn run_discord_rpc_loop(core: &Arc<Mutex<DaemonCore>>, stop: &AtomicB
         let wanted = core.lock().ok().map(|g| {
             let own_id = g.config.app.discord_id.trim();
             let app_id = if own_id.is_empty() { rewarp::config::DEFAULT_DISCORD_APP_ID } else { own_id };
-            let now = g.source_name().map(str::to_owned);
+            // Also while the whole desktop is recorded.
+            let now = g.active_game.clone();
             (g.config.app.discord, app_id.to_owned(), now, g.config.replay.on)
         });
         let on = matches!(wanted, Some((true, ..)));
         if let Some((true, app_id, now, replay_on)) = wanted {
-            if now != source {
-                (source, since) = (now, unix_now_secs());
+            if now != game {
+                (game, since) = (now, unix_now_secs());
             }
-            let activity = Activity::of(source.as_deref(), replay_on, since);
+            let Some(activity) = Activity::of(game.as_deref(), replay_on, since) else {
+                if shown.take().is_some() {
+                    discord.clear();
+                }
+                thread::sleep(Duration::from_secs(1));
+                continue;
+            };
             let up_to_date = discord.is_connected_to(&app_id)
                 && shown.as_ref().is_some_and(|(id, a, at)| *id == app_id && *a == activity && at.elapsed() < SEND_AGAIN);
             if !up_to_date {
