@@ -29,14 +29,28 @@ Add-Type -Namespace NoxClip -Name Window -MemberDefinition @"
 # The window first, or it would start the recorder again.
 foreach ($name in 'noxclip', 'noxclip-recorder') {
     foreach ($p in @(Get-Process $name -ErrorAction Ignore | Where-Object { $_.Path -and (Split-Path $_.Path) -eq $to })) {
-        # A minimised window does not notice that it should close.
-        $window = $p.MainWindowHandle
-        if ($window -ne 0 -and [NoxClip.Window]::IsIconic($window)) {
-            [void][NoxClip.Window]::ShowWindowAsync($window, 4) # SW_SHOWNOACTIVATE
+        if ($name -eq 'noxclip') {
+            # Its own signal to quit: it stays set, waits for unsaved work, and
+            # unlike a click on the x is not lost while the window is minimised.
+            try {
+                $quit = [Threading.EventWaitHandle]::OpenExisting('Local\NoxClipUiQuit')
+                [void]$quit.Set()
+                $quit.Dispose()
+            } catch [Threading.WaitHandleCannotBeOpenedException] { }
+        } else {
+            taskkill /PID $p.Id 2>&1 | Out-Null
         }
-        taskkill /PID $p.Id 2>&1 | Out-Null
         # The recorder may still be writing a clip.
-        if (-not $p.WaitForExit(130000)) { throw "$name does not close. Quit it from the tray icon, then try again." }
+        $until = (Get-Date).AddSeconds($(if ($name -eq 'noxclip') { 40 } else { 130 }))
+        while (-not $p.WaitForExit(1000)) {
+            if ((Get-Date) -gt $until) { throw "$name does not close. Quit it from the tray icon, then try again." }
+            # A minimised window draws nothing and so does not see the signal.
+            $p.Refresh()
+            $window = $p.MainWindowHandle
+            if ($window -ne [IntPtr]::Zero -and [NoxClip.Window]::IsIconic($window)) {
+                [void][NoxClip.Window]::ShowWindowAsync($window, 4) # SW_SHOWNOACTIVATE
+            }
+        }
     }
 }
 
