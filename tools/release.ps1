@@ -1,0 +1,62 @@
+# Publishes NoxClip on GitHub: tests, builds, packs, pushes, makes the release.
+#
+#   pwsh -File tools/release.ps1                    notes from the commits
+#   pwsh -File tools/release.ps1 -Notes notes.md    notes from a file
+#
+# Versions are the Rewarp version and a number of our own: v2.5.2-noxclip.1,
+# v2.5.2-noxclip.2 and so on. It is made on this computer, not by GitHub: the
+# workflows of the original build its installer, which NoxClip does not have.
+param([string]$Notes)
+$ErrorActionPreference = 'Stop'
+if ($Notes) { $Notes = (Resolve-Path $Notes).Path }
+Set-Location (Split-Path -Parent $PSScriptRoot)
+
+function Invoke-Native([string]$what, [scriptblock]$run) {
+    Write-Host "==> $what" -ForegroundColor Cyan
+    & $run | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Failed: $what" }
+}
+
+$branch = git branch --show-current
+if ($branch -ne 'noxclip') { throw "Releases are made from the branch noxclip (now: '$branch')." }
+if (git status --porcelain) { throw 'There are changes that are not committed. Commit them first.' }
+$url = git remote get-url origin
+if ($LASTEXITCODE -ne 0) { throw 'There is no remote called origin.' }
+if ($url -match 'reqonn/') { throw 'origin is the original Rewarp, not our repository.' }
+$repo = $url -replace '^.*github\.com[/:]', '' -replace '\.git$', ''
+
+Invoke-Native 'Looking for earlier releases' { git fetch --quiet --tags origin }
+$base = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+$numbers = git tag --list "v$base-noxclip.*" | ForEach-Object { [int]($_ -replace '^.*\.', '') }
+$version = "$base-noxclip.$(1 + ($numbers | Measure-Object -Maximum).Maximum)"
+$tag = "v$version"
+
+Invoke-Native 'cargo test' { cargo test --workspace --locked --quiet }
+Invoke-Native 'Release build' { cargo build --release --locked --bin noxclip --bin noxclip-recorder }
+
+$out = Join-Path $PWD "target\noxclip-release\$tag"
+$folder = Join-Path $out 'NoxClip'
+if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+New-Item -ItemType Directory -Force $folder | Out-Null
+Copy-Item target\release\noxclip.exe, target\release\noxclip-recorder.exe, LICENSE, NOTICE.md $folder
+$zip = Join-Path $out "NoxClip-$version-x64.zip"
+Compress-Archive -Path $folder -DestinationPath $zip
+$sums = Join-Path $out 'SHA256SUMS.txt'
+"$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $(Split-Path -Leaf $zip)" | Set-Content $sums
+
+if (-not $Notes) {
+    $Notes = Join-Path $out 'notes.md'
+    $last = git tag --list 'v*-noxclip.*' --merged HEAD --sort=-creatordate | Select-Object -First 1
+    $since = if ($last) { "$last..HEAD" } else { "v$base..HEAD" }
+    git log $since --no-merges --format='- %s' | Set-Content $Notes
+}
+
+if (git status --porcelain) { throw 'The build changed files. Nothing was published.' }
+Invoke-Native "Pushing $branch" { git push --quiet origin $branch }
+Invoke-Native "Tag $tag" {
+    git tag -a $tag -m "NoxClip $version"
+    if ($LASTEXITCODE -eq 0) { git push --quiet origin "refs/tags/$tag" }
+}
+Invoke-Native 'GitHub release' {
+    gh release create $tag $zip $sums --repo $repo --verify-tag --latest --title "NoxClip $version" --notes-file $Notes
+}

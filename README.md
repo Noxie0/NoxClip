@@ -1,7 +1,16 @@
-> **NoxClip** is a changed version of [Rewarp by reqonn](https://github.com/reqonn/Rewarp), made in December 2026.
-> It adds uploads to pic.noxie.xyz and an alarm when nothing is recorded, and leaves out the
-> updater, the reports and the Discord status. Below is the README of the original.
-
+> **NoxClip** is a changed version of [Rewarp by reqonn](https://github.com/reqonn/Rewarp), made in December 2026,
+> under the same [GPL v3](LICENSE) with [extra terms](NOTICE.md).
+>
+> **Added:** uploads of clips and screenshots to pic.noxie.xyz, a card when a clip was saved, an alarm when nothing
+> is recorded, and the Catppuccin Mocha look. **Left out:** the updater, the reports and the Discord status.
+>
+> **Install:** download `NoxClip-…-x64.zip` from the releases of this repository, unpack it to a folder of its own and
+> start `noxclip.exe`. It needs Windows 11 and is not signed, so Windows may show a warning.
+>
+> **From the source:** `tools/deploy.ps1` builds and installs, `tools/update.ps1` brings in a new Rewarp release,
+> `tools/release.ps1` publishes one of NoxClip.
+>
+> Below is the README of the original. Its download links lead to Rewarp, not to NoxClip.
 <div align="center">
 
 <p><img src="docs/images/banner.png" alt="Rewarp: clip your games, cut them, share them" width="100%" /></p>

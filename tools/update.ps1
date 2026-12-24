@@ -5,7 +5,8 @@
 #
 # Only finished releases (tags like v2.5.3) are taken. The merge is made on a
 # branch of its own. Our branch and the installed NoxClip change only after
-# every test and the build passed. Nothing is pushed.
+# every test and the build passed. Nothing is pushed: tools/release.ps1 does that.
+# The original is the remote "upstream", our own repository is "origin".
 param([switch]$Check)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
@@ -20,9 +21,9 @@ $ours = git branch --show-current
 if (-not $ours -or $ours -eq 'main' -or $ours -like 'update/*') {
     throw "Switch to the branch with the NoxClip changes first (now: '$ours')."
 }
-Invoke-Native 'Looking for a new Rewarp release' { git fetch --quiet --tags origin }
+Invoke-Native 'Looking for a new Rewarp release' { git fetch --quiet --tags upstream }
 
-$release = git tag --list 'v*' --merged origin/main --sort=-v:refname |
+$release = git tag --list 'v*' --merged upstream/main --sort=-v:refname |
     Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } | Select-Object -First 1
 if (-not $release) { throw 'No release found.' }
 git merge-base --is-ancestor $release HEAD
