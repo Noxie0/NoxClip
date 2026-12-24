@@ -269,7 +269,7 @@ fn render_nav(ui: &mut Ui, state: &mut RewarpUiState) {
             ui.label(
                 RichText::new(format!(
                     "NoxClip v{}  ·  {:.0} MB",
-                    rewarp::updater::CURRENT_VERSION,
+                    rewarp::fork::version(),
                     state.snapshot.recorder.ram_mb
                 ))
                 .font(text::caption())

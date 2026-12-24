@@ -31,8 +31,19 @@ $numbers = git tag --list "v$base-noxclip.*" | ForEach-Object { [int]($_ -replac
 $version = "$base-noxclip.$(1 + ($numbers | Measure-Object -Maximum).Maximum)"
 $tag = "v$version"
 
-Invoke-Native 'cargo test' { cargo test --workspace --locked --quiet }
-Invoke-Native 'Release build' { cargo build --release --locked --bin noxclip --bin noxclip-recorder }
+# The program has to know its number, or it would offer itself as an update.
+$fork = Join-Path $PWD 'src\fork.rs'
+$before = [IO.File]::ReadAllText($fork)
+$line = [regex]'(?m)^pub const BUILD: u32 = \d+;'
+if ($line.Matches($before).Count -ne 1) { throw 'src/fork.rs has no line for BUILD.' }
+[IO.File]::WriteAllText($fork, $line.Replace($before, "pub const BUILD: u32 = $($version -replace '^.*\.', '');"))
+try {
+    Invoke-Native 'cargo test' { cargo test --workspace --locked --quiet }
+    Invoke-Native 'Release build' { cargo build --release --locked --bin noxclip --bin noxclip-recorder }
+} catch {
+    [IO.File]::WriteAllText($fork, $before)
+    throw
+}
 
 $out = Join-Path $PWD "target\noxclip-release\$tag"
 $folder = Join-Path $out 'NoxClip'
@@ -51,7 +62,8 @@ if (-not $Notes) {
     git log $since --no-merges --format='- %s' | Set-Content $Notes
 }
 
-if (git status --porcelain) { throw 'The build changed files. Nothing was published.' }
+if (git status --porcelain -- . ':!src/fork.rs') { throw 'The build changed files. Nothing was published.' }
+if (git status --porcelain) { Invoke-Native "Version $version" { git commit --quiet -m "chore: NoxClip $version" -- src/fork.rs } }
 Invoke-Native "Pushing $branch" { git push --quiet origin $branch }
 Invoke-Native "Tag $tag" {
     git tag -a $tag -m "NoxClip $version"

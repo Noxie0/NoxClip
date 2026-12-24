@@ -12,7 +12,7 @@ pub(super) fn bell_button(ui: &mut Ui, state: &mut RewarpUiState) -> Rect {
         ui.painter().circle_filled(at, 5.5, if open || resp.hovered() { color::SURFACE } else { color::SIDE });
         ui.painter().circle_filled(at, 3.5, color::DANGER);
     }
-    let tip = if has_update { "A new version is ready to install." } else if rewarp::fork::UPDATES { "Updates and activity" } else { "Recent activity" };
+    let tip = if has_update { "A new version is on GitHub." } else if rewarp::fork::UPDATES { "Updates and activity" } else { "Recent activity" };
     if resp.on_hover_text(tr_ui(tip)).clicked() {
         let was = state.clean.updates_open;
         close_all(state);
@@ -53,9 +53,9 @@ pub(super) fn updates_popout(ctx: &egui::Context, state: &mut RewarpUiState, anc
 
 fn update_box(ui: &mut Ui, state: &mut RewarpUiState) {
     popout_heading(ui, "Updates");
-    let current = rewarp::updater::CURRENT_VERSION;
+    let current = rewarp::fork::version();
     let (title, sub) = match &state.settings.update {
-        UpdateStatus::Available(info) => (format!("{} {}", tr_ui("NoxClip"), info.version), tr_ui("A new version is ready to install.").to_owned()),
+        UpdateStatus::Available(info) => (format!("{} {}", tr_ui("NoxClip"), info.version), tr_ui("A new version is on GitHub.").to_owned()),
         UpdateStatus::Downloading(info) => {
             let about = state.update_waits_for().unwrap_or("NoxClip restarts when it's done.");
             (format!("{} {}", tr_ui("Installing"), info.version), tr_ui(about).to_owned())
@@ -76,7 +76,7 @@ fn update_box(ui: &mut Ui, state: &mut RewarpUiState) {
             ui.add_space(space::XS);
             match state.settings.update.clone() {
                 UpdateStatus::Available(info) | UpdateStatus::Error(info, _) => {
-                    if ui.add(Button::accent(tr_ui("Install update")).small()).clicked() {
+                    if ui.add(Button::accent(tr_ui("Download")).small()).clicked() {
                         state.start_update_install(info);
                     }
                 }
@@ -86,7 +86,7 @@ fn update_box(ui: &mut Ui, state: &mut RewarpUiState) {
                         if ui.add(Button::secondary(tr_ui("Check now")).small()).clicked() {
                             state.trigger_update_check(true);
                         }
-                        if ui.add(Button::ghost(tr_ui("What's new")).small()).clicked() {
+                        if rewarp::fork::NEWS && ui.add(Button::ghost(tr_ui("What's new")).small()).clicked() {
                             state.clean.whats_new = Some(crate::ui::clean::whats_new::WhatsNew::all());
                             state.clean.updates_open = false;
                         }

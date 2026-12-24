@@ -58,6 +58,45 @@ fn versions_are_compared() {
 }
 
 #[test]
+fn our_own_versions_are_compared() {
+    for (remote, current, newer) in [
+        ("v2.5.2-noxclip.3", "2.5.2-noxclip.2", true),
+        ("v2.5.2-noxclip.10", "2.5.2-noxclip.9", true),
+        ("v2.5.3-noxclip.1", "2.5.2-noxclip.9", true),
+        ("v2.5.2-noxclip.2", "2.5.2-noxclip.2", false),
+        ("v2.5.2-noxclip.1", "2.5.2-noxclip.2", false),
+        ("v2.5.2-noxclip.9", "2.5.3-noxclip.1", false),
+        ("v9.0.0", "2.5.2-noxclip.2", false),
+        ("v9.0.0-noxclip.x", "2.5.2-noxclip.2", false),
+        ("v9.0.0-noxclip.", "2.5.2-noxclip.2", false),
+    ] {
+        assert_eq!(is_newer_build(remote, current), newer, "{remote} / {current}");
+    }
+    let next = format!("v{CURRENT_VERSION}-noxclip.{}", fork::BUILD + 1);
+    assert!(is_newer_build(&next, &fork::version()));
+}
+
+#[test]
+fn a_program_in_our_release_is_never_an_installer() {
+    let page = "https://github.com/Noxie0/NoxClip/releases/tag/v2.5.2-noxclip.3";
+    let json = json!({ "tag_name": "v2.5.2-noxclip.3", "html_url": page, "assets": [
+        asset("noxclip.exe", "github.com"),
+        asset("Rewarp-Setup-x64.exe", "github.com"),
+    ]});
+    let json = json.to_string();
+    let newer = newer_release(json.as_bytes(), "2.5.2-noxclip.2").unwrap().unwrap();
+    assert_eq!((newer.page.as_str(), newer.installer), (page, None));
+    assert_eq!(newer_release(json.as_bytes(), "2.5.2-noxclip.3"), Ok(None));
+}
+
+#[test]
+#[ignore = "uses the internet"]
+fn github_tells_our_latest_release() {
+    let found = check_latest_release().unwrap();
+    println!("this is {}, newer: {:?}", fork::version(), found.map(|release| release.tag));
+}
+
+#[test]
 fn only_githubs_addresses_are_trusted() {
     for url in [
         GOOD_URL,

@@ -88,6 +88,11 @@ impl RewarpUiState {
         if !rewarp::fork::UPDATES || self.updates.install.is_some() || self.updates.ready.is_some() {
             return;
         }
+        // It stays on offer: whether it gets installed is up to the user.
+        if info.installer.is_none() {
+            rewarp::updater::open_url(&info.page);
+            return;
+        }
         let (tx, rx) = channel();
         let (wanted, waker) = (info.clone(), self.waker.clone());
         thread::spawn(move || {

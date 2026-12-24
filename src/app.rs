@@ -164,7 +164,7 @@ impl App {
         }
         if !scripted && photo.is_none() {
             let new_here = !state.snapshot.config.app.welcomed;
-            if rewarp::fork::UPDATES {
+            if rewarp::fork::NEWS {
                 state.clean.whats_new = WhatsNew::after_update(&AppConfig::app_data_dir(), new_here);
             }
             if rewarp::fork::REPORTS {

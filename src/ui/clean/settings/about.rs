@@ -19,8 +19,9 @@ fn version(ui: &mut Ui) {
 }
 
 pub(super) fn updates(ui: &mut Ui, state: &mut RewarpUiState) {
+    version(ui);
     if !rewarp::fork::UPDATES {
-        return version(ui);
+        return;
     }
     card(ui, "Updates", |ui| {
         let status = match &state.settings.update {
@@ -40,7 +41,7 @@ pub(super) fn updates(ui: &mut Ui, state: &mut RewarpUiState) {
             UpdateStatus::Available(info) | UpdateStatus::Error(info, _) => Some(info.clone()),
             _ => None,
         };
-        let title = format!("NoxClip v{CURRENT_VERSION}");
+        let title = format!("NoxClip v{}", rewarp::fork::version());
         row(ui, &title, &status, |ui| {
             let label = if matches!(state.settings.update, UpdateStatus::Checking) { "Checking…" } else { "Check now" };
             let btn = Button::secondary(tr_ui(label));
@@ -51,18 +52,20 @@ pub(super) fn updates(ui: &mut Ui, state: &mut RewarpUiState) {
         if let Some(info) = offer {
             divider(ui);
             let label = format!("{} {}", tr_ui("Update to"), info.tag);
-            row(ui, &label, tr_ui("Downloads the installer and restarts NoxClip."), |ui| {
-                if ui.add(Button::primary(tr_ui("Update now"))).clicked() {
+            row(ui, &label, tr_ui("Opens its page on GitHub."), |ui| {
+                if ui.add(Button::primary(tr_ui("Download"))).clicked() {
                     state.start_update_install(info.clone());
                 }
             });
         }
-        divider(ui);
-        row(ui, "What's new", tr_ui("The latest changes."), |ui| {
-            if ui.add(Button::secondary(tr_ui("Open"))).clicked() {
-                state.clean.whats_new = Some(WhatsNew::all());
-            }
-        });
+        if rewarp::fork::NEWS {
+            divider(ui);
+            row(ui, "What's new", tr_ui("The latest changes."), |ui| {
+                if ui.add(Button::secondary(tr_ui("Open"))).clicked() {
+                    state.clean.whats_new = Some(WhatsNew::all());
+                }
+            });
+        }
     });
 }
 

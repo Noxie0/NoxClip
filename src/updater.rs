@@ -5,28 +5,33 @@
 //! must be GitHub's, and no file is started without a matching SHA-256.
 
 use crate::config::AppConfig;
-use crate::https::{self, Patience};
-use crate::{log, win_ffi};
+use crate::https::{self, Fail, Patience};
+use crate::{fork, log, win_ffi};
 use serde_json::Value;
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-/// The version of this program.
+/// The Rewarp version this program was made from; its own is `fork::version`.
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// The project's page.
+/// The page of the original, for the credit.
 pub const HOME_PAGE_URL: &str = "https://github.com/reqonn/Rewarp";
-/// The page with all versions, for downloading by hand.
-pub const RELEASES_PAGE_URL: &str = "https://github.com/reqonn/Rewarp/releases";
+/// The page with all versions of NoxClip, for downloading by hand.
+pub const RELEASES_PAGE_URL: &str = "https://github.com/Noxie0/NoxClip/releases";
 
-const LATEST_RELEASE_API: &str = "https://api.github.com/repos/reqonn/Rewarp/releases/latest";
+const LATEST_RELEASE_API: &str = "https://api.github.com/repos/Noxie0/NoxClip/releases/latest";
+/// The same for GitHub's own command line program.
+const LATEST_RELEASE_PATH: &str = "repos/Noxie0/NoxClip/releases/latest";
+/// What stands between the Rewarp version and our number in a tag.
+const BUILD_MARK: &str = "-noxclip.";
 const TRUSTED_HOSTS: [&str; 4] = [
     "github.com",
     "api.github.com",
@@ -74,14 +79,53 @@ pub fn is_newer_version(remote_tag: &str, current: &str) -> bool {
     }
 }
 
-/// Asks GitHub for the latest release; `None` if this version is up to date.
-/// Blocks for up to 8 seconds.
+/// The same for versions of NoxClip, such as `v2.5.2-noxclip.3`. False for a
+/// tag without our number: that is not a release of ours.
+fn is_newer_build(remote_tag: &str, current: &str) -> bool {
+    let parse = |text: &str| {
+        let (base, build) = text.trim().split_once(BUILD_MARK)?;
+        Some((Version::parse(base)?, whole_number(build)?))
+    };
+    match (parse(remote_tag), parse(current)) {
+        (Some(remote), Some(current)) => remote > current,
+        _ => false,
+    }
+}
+
+/// Asks GitHub for the latest release of NoxClip; `None` if this version is up
+/// to date. Blocks for some seconds.
 pub fn check_latest_release() -> Result<Option<ReleaseInfo>, String> {
     let accept = "Accept: application/vnd.github+json";
-    let json = https::get(LATEST_RELEASE_API, accept, Patience { secs: 8, retries: 0 })
-        .map_err(|_| "Unable to reach GitHub Releases")?;
-    let release = parse_release(&json)?;
-    Ok(release.filter(|release| is_newer_version(&release.tag, CURRENT_VERSION)))
+    let json = match https::get(LATEST_RELEASE_API, accept, Patience { secs: 8, retries: 0 }) {
+        Ok(json) => json,
+        // GitHub says this about a private repository to anyone not logged in.
+        Err(Fail::Status(404)) => {
+            ask_github_cli().ok_or("NoxClip's releases are private. Log in with GitHub CLI (gh auth login).")?
+        }
+        Err(_) => return Err("Unable to reach GitHub Releases".to_owned()),
+    };
+    newer_release(&json, &fork::version())
+}
+
+fn newer_release(json: &[u8], current: &str) -> Result<Option<ReleaseInfo>, String> {
+    let release = parse_release(json)?.filter(|release| is_newer_build(&release.tag, current));
+    // NoxClip comes as a zip. Whatever program is in a release, it is not an
+    // installer and must not be started as one.
+    Ok(release.map(|release| ReleaseInfo { installer: None, ..release }))
+}
+
+/// Asks through GitHub CLI, if it is installed and logged in. The login stays
+/// with that program; we only get its answer.
+fn ask_github_cli() -> Option<Vec<u8>> {
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let answer = Command::new("gh")
+        .args(["api", "--hostname", "github.com", LATEST_RELEASE_PATH])
+        .env("GH_PROMPT_DISABLED", "1")
+        .stdin(Stdio::null())
+        .creation_flags(NO_WINDOW)
+        .output()
+        .ok()?;
+    answer.status.success().then_some(answer.stdout)
 }
 
 /// Deletes installers of earlier updates. One that still runs can't be deleted
