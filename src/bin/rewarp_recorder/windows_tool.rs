@@ -1,5 +1,5 @@
 //! Windows' own screenshot tool, where ours was wanted. Until the user has
-//! chosen Rewarp as the app for screenshots (`screenshot_app`), Win+Shift+S and
+//! chosen Rewarp as the app for screenshots (`screenshot::app`), Win+Shift+S and
 //! Print Screen open the tool of Windows. This sees that, closes it and opens
 //! our bar.
 
@@ -38,10 +38,10 @@ pub(super) fn replace(on: bool) {
     }
     if on {
         if let Ok(me) = std::env::current_exe() {
-            rewarp::screenshot_app::offer(&me);
+            rewarp::screenshot::app::offer(&me);
         }
-    } else if !rewarp::screenshot_app::is_chosen() {
-        rewarp::screenshot_app::withdraw();
+    } else if !rewarp::screenshot::app::is_chosen() {
+        rewarp::screenshot::app::withdraw();
     }
 }
 
