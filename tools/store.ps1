@@ -12,9 +12,20 @@ $root = Split-Path $PSScriptRoot
 Set-Location $root
 
 if (-not $Programs) {
+    # Rust writes the paths of the sources into the programs, and with them the
+    # name of whoever builds this. These flags replace those of .cargo/config.toml.
+    $env:CARGO_ENCODED_RUSTFLAGS = @("-C", "target-feature=+crt-static", "--remap-path-prefix=$env:USERPROFILE=build", "--remap-path-prefix=$root=rewarp") -join [char]0x1f
     cargo build --release --locked --bin rewarp --bin rewarp-recorder
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $Programs = Join-Path $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }) "release"
+}
+foreach ($program in "rewarp.exe", "rewarp-recorder.exe") {
+    $bytes = [IO.File]::ReadAllBytes((Join-Path $Programs $program))
+    foreach ($text in [Text.Encoding]::GetEncoding(28591).GetString($bytes), [Text.Encoding]::Unicode.GetString($bytes)) {
+        if ($text.IndexOf("\$env:USERNAME\", [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $text.IndexOf("/$env:USERNAME/", [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            throw "$program has your Windows user name in it. Do not upload it."
+        }
+    }
 }
 $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "(\d+\.\d+\.\d+)').Groups[1].Value + ".0"
 $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe" |
