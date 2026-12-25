@@ -2,10 +2,11 @@
 <!-- The package for the Microsoft Store, see tools/store.ps1. -->
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
     xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+    xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
     xmlns:uap11="http://schemas.microsoft.com/appx/manifest/uap/windows10/11"
     xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
     xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-    IgnorableNamespaces="uap uap11 desktop rescap">
+    IgnorableNamespaces="uap uap3 uap11 desktop rescap">
   <Identity Name="reqon.Rewarp" Publisher="{publisher}" Version="{version}" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Rewarp</DisplayName>
@@ -29,6 +30,10 @@
         <desktop:Extension Category="windows.startupTask" Executable="rewarp-recorder.exe" EntryPoint="Windows.FullTrustApplication">
           <desktop:StartupTask TaskId="RewarpStartup" Enabled="true" DisplayName="Rewarp" />
         </desktop:Extension>
+        <!-- Win+Shift+S, if the user chooses Rewarp for it. -->
+        <uap3:Extension Category="windows.protocol" Executable="rewarp-recorder.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:Protocol Name="ms-screenclip" Parameters="&quot;%1&quot;" />
+        </uap3:Extension>
       </Extensions>
     </Application>
   </Applications>

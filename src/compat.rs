@@ -224,7 +224,7 @@ pub fn open_fix(check: &Check) {
 }
 
 /// A page of Windows. Only ones named in our code, never text from elsewhere.
-pub(crate) fn open_page(page: &'static str) {
+pub(crate) fn open_page(page: &str) {
     if !(page.starts_with("ms-settings:") || page.starts_with("ms-windows-store:")) {
         return;
     }

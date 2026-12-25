@@ -7,13 +7,13 @@ use std::path::Path;
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::Shell::{
-    AssocQueryStringW, SHChangeNotify, ASSOCF_NONE, ASSOCSTR, ASSOCSTR_PROGID, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
+    AssocQueryStringW, SHChangeNotify, ASSOCF_NONE, ASSOCSTR, ASSOCSTR_APPID, ASSOCSTR_PROGID, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
 };
 use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
 use crate::ipc::{self, Request};
 use crate::win_ffi::{reg_delete_key, reg_delete_value, reg_set_string, reg_string};
-use crate::{compat, log};
+use crate::{compat, log, store};
 
 const LINK: &str = "ms-screenclip:";
 /// Windows only shows a hint with this one.
@@ -25,6 +25,10 @@ const CHOICE: &str = "ms-settings:defaultapps?registeredAppUser=Rewarp";
 
 /// Offers Rewarp to Windows. `recorder` is the program it is to start.
 pub fn offer(recorder: &Path) {
+    if store::is_store_app() {
+        // The package says so itself, see tools/store.xml.
+        return;
+    }
     let command = format!("\"{}\" \"%1\"", recorder.display());
     let class = format!(r"Software\Classes\{ID}");
     let open = format!(r"{class}\shell\open\command");
@@ -70,6 +74,9 @@ fn tell_windows() {
 
 /// Whether the user chose Rewarp.
 pub fn is_chosen() -> bool {
+    if let Some(family) = store::family() {
+        return current(ASSOCSTR_APPID).is_some_and(|app| app.starts_with(family));
+    }
     current(ASSOCSTR_PROGID).is_some_and(|id| id == ID)
 }
 
@@ -89,7 +96,10 @@ pub fn open_choice() {
         if let Ok(me) = std::env::current_exe() {
             offer(&me.with_file_name(ipc::RECORDER_EXE));
         }
-        compat::open_page(CHOICE);
+        match store::family() {
+            Some(family) => compat::open_page(&format!("ms-settings:defaultapps?registeredAUMID={family}!Rewarp")),
+            None => compat::open_page(CHOICE),
+        }
     });
 }
 
@@ -135,6 +145,8 @@ mod tests {
     #[test]
     fn windows_names_an_app() {
         assert_ne!(current(ASSOCSTR_PROGID).as_deref(), Some(""));
+        let app = current(ASSOCSTR_APPID);
+        println!("{app:?}");
         assert!(is_chosen() || current(ASSOCSTR_PROGID).as_deref() != Some(ID));
     }
 }

@@ -32,7 +32,7 @@ const NOT_USED_YET: &str = "from_website";
 const STAYS: [&str; 5] = ["logs", "updates", "exports", "clips.db-shm", NOT_USED_YET];
 
 /// The name Windows knows the package by; `None` for the website version.
-fn family() -> Option<&'static str> {
+pub(crate) fn family() -> Option<&'static str> {
     static FAMILY: OnceLock<Option<String>> = OnceLock::new();
     let ask = || {
         let mut name = [0u16; PACKAGE_FAMILY_NAME_MAX_LENGTH as usize + 1];
