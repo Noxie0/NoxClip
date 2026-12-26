@@ -853,3 +853,51 @@ fn how_long_a_full_picture_takes() {
         once("at rest", &mut run, &mut |_| {});
     }
 }
+
+/// Clicks on the x, which is at the same place in every window. What the window
+/// is told in return comes with the next frame, as from Windows. `None`: it was
+/// not told to close.
+fn after_the_x(run: &mut Run, mut draw: impl FnMut(&egui::Context, &mut RewarpUiState)) -> Option<Vec<egui::ViewportCommand>> {
+    let x = Pos2::new(SCREEN.x - 26.0, TOP_H / 2.0);
+    let button = |pressed| Event::PointerButton { pos: x, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    let mut told = Vec::new();
+    for events in [vec![], vec![Event::PointerMoved(x)], vec![button(true)], vec![button(false)], vec![]] {
+        run.time += 0.05;
+        let mut input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)), time: Some(run.time), events, ..Default::default() };
+        let closes = told.contains(&egui::ViewportCommand::Close);
+        let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        window.events.extend(closes.then_some(egui::ViewportEvent::Close));
+        let output = run.ctx.run(input, |ctx| draw(ctx, &mut run.state));
+        told = output.viewport_output.values().flat_map(|v| v.commands.clone()).collect();
+        if closes {
+            return Some(told);
+        }
+    }
+    None
+}
+
+#[test]
+fn the_x_closes_the_photo_window_while_replay_is_on() {
+    let mut run = Run::new((1600, 900));
+    run.state.link.up = true;
+    run.state.snapshot.capture.wanted = true;
+    let told = after_the_x(&mut run, crate::ui::render_photo_window).expect("the x does something");
+    assert!(!told.contains(&egui::ViewportCommand::CancelClose));
+    assert!(!run.state.frame.close_notice, "nothing shows it in this window");
+
+    // What was drawn is not lost.
+    run.editor().choose(Tool::Draw(Kind::Line));
+    run.drag([0.2, 0.5], [0.6, 0.5]);
+    let told = after_the_x(&mut run, crate::ui::render_photo_window).expect("the x does something");
+    assert!(told.contains(&egui::ViewportCommand::CancelClose) && run.editor().ask);
+}
+
+#[test]
+fn the_x_of_the_app_still_says_that_replay_goes_on() {
+    let mut run = Run::new((1600, 900));
+    run.state.photo = None;
+    run.state.link.up = true;
+    run.state.snapshot.capture.wanted = true;
+    after_the_x(&mut run, crate::ui::render_app);
+    assert!(run.state.frame.close_notice);
+}

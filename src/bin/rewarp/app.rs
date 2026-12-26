@@ -192,7 +192,8 @@ impl App {
     }
 
     fn look_after_window(&mut self, ctx: &egui::Context) {
-        if (self.woken || self.for_photo) && self.frame == 2 && self.script.is_none() {
+        let asks = std::mem::take(&mut self.state.frame.want_front);
+        if (asks || (self.woken || self.for_photo) && self.frame == 2) && self.script.is_none() {
             win_ffi::bring_own_window_to_front();
         }
         let front = ctx.input(|i| i.focused);

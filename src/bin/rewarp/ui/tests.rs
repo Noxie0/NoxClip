@@ -163,6 +163,24 @@ fn closing_asks_and_remembers_the_switch() {
 }
 
 #[test]
+fn a_question_about_closing_comes_to_the_front() {
+    let (ctx, mut state) = (context(), RewarpUiState::for_tests());
+    state.snapshot.recording.on = true;
+    let mut closed = |minimized, focused| {
+        let mut input = input(vec![]);
+        let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        window.events.push(egui::ViewportEvent::Close);
+        (window.minimized, window.focused) = (Some(minimized), Some(focused));
+        let told = commands(&ctx.run(input, |ctx| render_app(ctx, &mut state)));
+        (told, std::mem::take(&mut state.frame.want_front))
+    };
+    let (cancel, up) = (ViewportCommand::CancelClose, ViewportCommand::Minimized(false));
+    assert_eq!(closed(false, true), (vec![cancel.clone()], false), "it is in front already");
+    assert_eq!(closed(false, false), (vec![cancel.clone()], true));
+    assert_eq!(closed(true, false), (vec![cancel, up], true));
+}
+
+#[test]
 fn the_photo_window_closes_while_replay_is_on() {
     let (ctx, mut state) = (context(), RewarpUiState::for_tests());
     state.link.up = true;

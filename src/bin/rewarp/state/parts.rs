@@ -74,6 +74,8 @@ pub struct Frame {
     pub fullscreen_applied: bool,
     /// The window is to be maximized (or not) before the next frame.
     pub want_maximized: Option<bool>,
+    /// The window is to come in front of the others with the next frame.
+    pub want_front: bool,
     pub motion: Option<crate::ui::FullMotion>,
     pub cover: crate::ui::Cover,
     /// Explains that a recording goes on without the window.
