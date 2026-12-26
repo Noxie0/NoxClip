@@ -16,6 +16,8 @@ use crate::remuxer::{edit_mp4_lossless, ClipEditSpec};
 use crate::video_out::{attempts, Backend, Gpu, MediaFoundation, Rate, Settings, Tune, VideoOut};
 
 const CANCELLED: &str = "Cancelled";
+/// Shortest stretch in seconds, as when trimming a clip.
+const SHORTEST: f32 = 0.2;
 /// Encodes at most this often: the first try and corrections.
 const PASSES: u32 = 4;
 
@@ -85,9 +87,9 @@ impl Job<'_> {
         let info = source::probe(self.src, self.secs_hint)?;
         let full = info.secs.max(0.5);
         let (start, end) = match self.trim {
-            Some((s, e)) if e - s >= 0.3 => {
-                let s = s.clamp(0.0, (full - 0.3).max(0.0));
-                (s, e.clamp((s + 0.3).min(full), full))
+            Some((s, e)) if e > s => {
+                let s = s.clamp(0.0, (full - SHORTEST).max(0.0));
+                (s, e.clamp((s + SHORTEST).min(full), full))
             }
             _ => (0.0, full),
         };

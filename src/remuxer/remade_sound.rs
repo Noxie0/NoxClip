@@ -2,6 +2,7 @@
 //! parts. Works through it in short stretches, so the length does not matter
 //! for the memory.
 
+use super::edit_sound::NO_SOUND;
 use super::mp4_boxes::SOUND_RATE;
 use super::pcm::FRAME_BYTES;
 use crate::player::TrackSound;
@@ -13,11 +14,19 @@ const STRETCH: usize = 5 * SOUND_RATE as usize;
 pub(super) trait Source {
     /// Fills `out` from sample `from` on, silence where there is none.
     fn read(&mut self, from: usize, out: &mut [u8]);
+    /// Whether something was there that could not be read.
+    fn failed(&self) -> bool {
+        false
+    }
 }
 
 impl Source for TrackSound {
     fn read(&mut self, from: usize, out: &mut [u8]) {
         TrackSound::read(self, from, out);
+    }
+
+    fn failed(&self) -> bool {
+        self.failed
     }
 }
 
@@ -113,7 +122,8 @@ impl<S: Source> RemadeSound<S> {
                 each(sums)?;
             }
         }
-        Ok(())
+        // It may replace the clip, so silence in place of sound will not do.
+        if self.layers.iter().any(|layer| layer.source.failed()) { Err(NO_SOUND.into()) } else { Ok(()) }
     }
 }
 
@@ -157,6 +167,21 @@ mod tests {
         let loud = made(layers(20_000, 20_000), &[(0.0, 2.0)]);
         assert_eq!((loud[0], loud[2 * 48_000]), (32_767, 10_922));
         assert_eq!(made(vec![Layer::new(Steady(101, LONG), 0.5, &[])], &[(0.0, 0.1)])[0], 51);
+    }
+
+    #[test]
+    fn sound_that_cannot_be_read_is_not_left_out() {
+        struct Broken;
+        impl Source for Broken {
+            fn read(&mut self, _: usize, out: &mut [u8]) {
+                out.fill(0);
+            }
+            fn failed(&self) -> bool {
+                true
+            }
+        }
+        let mut sound = RemadeSound::new(String::new(), vec![Layer::new(Broken, 1.0, &[])], &[(0.0, 1.0)]);
+        assert_eq!(sound.stretches(|_| Ok(())).unwrap_err(), NO_SOUND);
     }
 
     #[test]

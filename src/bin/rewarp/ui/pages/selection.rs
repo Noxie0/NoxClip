@@ -1,6 +1,8 @@
 //! Bar that slides up from the bottom while clips are selected (Clean).
 //! Same card style as the pop-outs: dark fill, faint edge, 8 px corners.
 
+use std::path::Path;
+
 use egui::{Align2, Color32, CursorIcon, Id, Order, Pos2, Rect, Rounding, Sense, Stroke, Ui, Vec2};
 use rewarp::ui_kit::icons;
 use rewarp::ui_kit::theme::{color, radius, space, text};
@@ -193,15 +195,37 @@ fn export_selected(state: &mut RewarpUiState) {
     let (tx, rx) = std::sync::mpsc::channel();
     state.waiting.export = Some(rx);
     std::thread::spawn(move || {
-        let dest = std::path::PathBuf::from(dest);
-        let (mut ok, mut fail) = (0_usize, 0_usize);
-        for f in files {
-            let src = std::path::PathBuf::from(f);
-            match src.file_name() {
-                Some(name) if std::fs::copy(&src, dest.join(name)).is_ok() => ok += 1,
-                _ => fail += 1,
-            }
-        }
-        let _ = tx.send((ok, fail));
+        let copied = files.iter().filter(|file| copy_into(Path::new(file), Path::new(&dest))).count();
+        let _ = tx.send((copied, files.len() - copied));
     });
+}
+
+/// Under another name if there is a file with this one: clips of two games can
+/// have the same.
+fn copy_into(file: &Path, folder: &Path) -> bool {
+    let (Some(stem), Some(ending)) = (file.file_stem(), file.extension()) else { return false };
+    let to = rewarp::library::unique_path(folder, &stem.to_string_lossy(), &ending.to_string_lossy(), Path::new(""));
+    !to.exists() && std::fs::copy(file, to).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clips_with_the_same_name_are_all_exported() {
+        let dir = std::env::temp_dir().join(format!("rewarp_export_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for folder in ["a", "b", "out"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            std::fs::write(dir.join(folder).join("Win.mp4"), folder).unwrap();
+        }
+        for folder in ["a", "b"] {
+            assert!(copy_into(&dir.join(folder).join("Win.mp4"), &dir.join("out")));
+        }
+        let read = |name| std::fs::read_to_string(dir.join("out").join(name)).unwrap();
+        assert_eq!([read("Win.mp4"), read("Win_2.mp4"), read("Win_3.mp4")], ["out", "a", "b"]);
+        assert!(!copy_into(&dir.join("gone.mp4"), &dir.join("out")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -92,7 +92,7 @@ fn trim_strip(ui: &mut Ui, state: &mut RewarpUiState, f: &ViewerFrame, l: &Modal
     // Fixed while dragging: what was grabbed, how far from its edge, and where
     // the playhead was (the snap target; the playhead itself follows along).
     let grab_id = resp.id.with("grab");
-    if resp.drag_started() {
+    if resp.drag_started_by(egui::PointerButton::Primary) {
         if let Some(p) = ui.input(|i| i.pointer.press_origin()) {
             let g = grab_at(state, p.x);
             let offset = match g {
@@ -106,7 +106,7 @@ fn trim_strip(ui: &mut Ui, state: &mut RewarpUiState, f: &ViewerFrame, l: &Modal
     let t_at = |x: f32| ((x - inner.left()) / inner.width().max(1.0)).clamp(0.0, 1.0) * dur;
     let (grab, offset, snap_to) =
         ui.data(|d| d.get_temp::<(Grab, f32, f32)>(grab_id)).unwrap_or((Grab::Playhead, 0.0, 0.0));
-    let moving = resp.dragged();
+    let moving = resp.dragged_by(egui::PointerButton::Primary);
     if let Some(p) = resp.interact_pointer_pos() {
         if moving {
             let t = t_at(p.x - offset);

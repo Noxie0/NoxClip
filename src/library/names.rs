@@ -205,7 +205,7 @@ pub(super) fn real_file_stem(title: &str, created_unix: i64) -> String {
 ///
 /// If thousands of names are taken this returns one that is in use; whoever
 /// must not overwrite anything has to check.
-pub(super) fn unique_path(dir: &Path, stem: &str, ext: &str, except: &Path) -> PathBuf {
+pub fn unique_path(dir: &Path, stem: &str, ext: &str, except: &Path) -> PathBuf {
     let plain = dir.join(format!("{stem}.{ext}"));
     if is_free(&plain, except) {
         return plain;
