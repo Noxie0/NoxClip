@@ -95,8 +95,17 @@ pub fn asked_to_update(target: &Target) -> bool {
 
 fn installed() -> Option<Target> {
     let beside_us = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    // Setup can lie in a folder with a copy of Rewarp, such as Downloads. That
+    // is only the one meant if it is portable, or if this is its uninstaller.
+    let uninstalls = std::env::current_exe().is_ok_and(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(UNINSTALLER)));
+    let belongs = |dir: &PathBuf| uninstalls || dir.join(PORTABLE).exists();
     let registered = reg_string(HKEY_CURRENT_USER, APP_KEY, "InstallLocation").map(PathBuf::from);
-    [asked_for(), beside_us, registered, Some(usual_dir()), old_name::registered_dir()].into_iter().flatten().map(|d| Target::at(&d)).find(Target::exists)
+    let first = beside_us.clone().filter(belongs);
+    [asked_for(), first, registered, Some(usual_dir()), old_name::registered_dir(), beside_us]
+        .into_iter()
+        .flatten()
+        .map(|d| Target::at(&d))
+        .find(Target::exists)
 }
 
 /// The Rewarp that is installed, or the usual place for it. It starts with
@@ -425,7 +434,7 @@ fn forget_everything(data: &Path) {
         rewarp::backup::delete_all(&clips);
     }
     // Clips kept in there, against all advice, stay.
-    if !clips.starts_with(data) {
+    if !rewarp::library::is_inside(data, &clips) {
         let _ = fs::remove_dir_all(data);
     }
 }

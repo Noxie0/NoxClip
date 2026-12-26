@@ -62,7 +62,14 @@ const PAGES: [Page; 2] = [
 ];
 
 /// Newest first. Only what somebody notices.
-const NEWS: [News; 22] = [
+const NEWS: [News; 23] = [
+    News {
+        version: "2.5.5",
+        icon: icons::GAMES,
+        title: "Hotkeys in games",
+        text: "Keys like F8 also work while you hold Shift or Ctrl.",
+        at: Some(NavTab::Settings),
+    },
     News {
         version: "2.5.5",
         icon: icons::SCREENSHOTS,

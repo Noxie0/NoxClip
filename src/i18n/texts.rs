@@ -33,6 +33,8 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("Too much for this graphics card. Clips may stutter.", "Zu viel für diese Grafikkarte. Clips könnten ruckeln.", "Πάρα πολύ για αυτή την κάρτα γραφικών. Τα κλιπ μπορεί να κολλάνε."),
     ("Could not save: the recorder is not running. Try again in a moment", "Konnte nicht speichern: Der Recorder läuft nicht. Versuch es gleich noch einmal", "Δεν αποθηκεύτηκε: η εγγραφή δεν εκτελείται. Δοκίμασε ξανά σε λίγο"),
     ("Windows does not let Rewarp change this clip. Start Rewarp once as administrator, then try again", "Windows lässt Rewarp diesen Clip nicht ändern. Starte Rewarp einmal als Administrator und versuch es noch einmal", "Τα Windows δεν αφήνουν το Rewarp να αλλάξει αυτό το κλιπ. Ξεκίνησε το Rewarp μία φορά ως διαχειριστής και δοκίμασε ξανά"),
+    ("Hotkeys in games", "Tastenkürzel in Spielen", "Συντομεύσεις στα παιχνίδια"),
+    ("Keys like F8 also work while you hold Shift or Ctrl.", "Tasten wie F8 gehen auch, während du Umschalt oder Strg hältst.", "Πλήκτρα όπως το F8 δουλεύουν και όταν κρατάς Shift ή Ctrl."),
     ("Win + Shift + S", "Win + Umschalt + S", "Win + Shift + S"),
     ("Opens Rewarp only if it is your default app for screenshots in Windows.", "Öffnet Rewarp nur, wenn es in Windows deine Standard-App für Screenshots ist.", "Ανοίγει το Rewarp μόνο αν είναι η προεπιλεγμένη εφαρμογή στιγμιοτύπων στα Windows."),
     ("Win + Shift + S and Print Screen open Rewarp.", "Win + Umschalt + S und Druck öffnen Rewarp.", "Τα Win + Shift + S και Print Screen ανοίγουν το Rewarp."),
