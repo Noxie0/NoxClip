@@ -36,8 +36,8 @@ struct Toast {
 /// Messages are plain strings (many come from the daemon); the ones that
 /// report a failure all start alike.
 fn is_problem(msg: &str) -> bool {
-    const STARTS: [&str; 10] =
-        ["Saved, but not", "Could", "Failed", "Nothing was", "Cannot", "Can't", "No ", "Edits only", "Already", "Error"];
+    const STARTS: [&str; 11] =
+        ["Windows uses", "Saved, but not", "Could", "Failed", "Nothing was", "Cannot", "Can't", "No ", "Edits only", "Already", "Error"];
     // Those of the window itself are in its language.
     const WITHIN: [&str; 14] = [
         "failed", "cannot", "could not", "couldn't", "is in use", "there is no", "kein text", "konnte", "kann nicht", "wird gerade", "fehlgeschlagen", "es gibt kein", "δεν ", "απέτυχ",

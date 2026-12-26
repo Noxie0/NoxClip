@@ -484,7 +484,13 @@ pub(super) fn hotkey_row(ui: &mut Ui, state: &mut RewarpUiState, target: Hotkey)
     };
     let combo = state.snapshot.config.keys[target].clone();
     let rebinding = state.settings.rebind == Some(target);
-    let desc = if state.hotkey_taken(&combo) { tr_ui("Another app uses this key too.") } else { tr_ui(desc) };
+    let desc = if rewarp::win_ffi::is_windows_shortcut(&combo) {
+        tr_ui(crate::state::TAKEN_BY_WINDOWS)
+    } else if state.hotkey_taken(&combo) {
+        tr_ui("Another app uses this key too.")
+    } else {
+        tr_ui(desc)
+    };
     row(ui, target.label(), desc, |ui| {
         if kit::hotkey_field(ui, &combo, rebinding).clicked() {
             state.settings.rebind = (!rebinding).then_some(target);

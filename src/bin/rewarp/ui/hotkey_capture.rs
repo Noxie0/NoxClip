@@ -2,7 +2,7 @@
 
 use crate::state::{RewarpUiState};
 use eframe::egui::{self, Event, Key, Modifiers};
-use rewarp::win_ffi::ESC_HOTKEY;
+use rewarp::win_ffi::{self, ESC_HOTKEY};
 use std::time::Duration;
 
 /// True while keys belong to the new hotkey, also in the frame that ends it.
@@ -10,8 +10,14 @@ pub fn run(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) -> bool {
     if state.settings.rebind.is_none() {
         return false;
     }
-    let combo = rewarp::win_ffi::poll_pressed_hotkey_combo()
-        .or_else(|| ctx.input(|i| combo_from_events(&i.events, i.modifiers)));
+    if state.settings.rebind_after_release {
+        state.settings.rebind_after_release = win_ffi::hotkey_keys_are_down();
+        ctx.request_repaint_after(Duration::from_millis(16));
+        return true;
+    }
+    // egui does not know the Windows key.
+    let combo = win_ffi::poll_pressed_hotkey_combo()
+        .or_else(|| ctx.input(|i| combo_from_events(&i.events, i.modifiers)).filter(|_| !win_ffi::windows_key_is_down()));
     match combo {
         Some(combo) if combo == ESC_HOTKEY => state.escape_rebind(now),
         Some(combo) => state.apply_rebind(combo, now),
