@@ -56,6 +56,7 @@ pub fn handle(ctx: &egui::Context, state: &mut RewarpUiState) -> Frame {
         if let Some(photo) = state.photo.as_mut().filter(|p| p.is_changed()) {
             if clicked {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                come_to_front(ctx, &mut state.frame);
             }
             if asks_about_photo(told, clicked, state.frame.photo_asked) {
                 photo.ask_to_close();
@@ -72,13 +73,31 @@ pub fn handle(ctx: &egui::Context, state: &mut RewarpUiState) -> Frame {
         }
         Step::AskAboutEdit => {
             editor::hold_close(ctx, state);
+            come_to_front(ctx, &mut state.frame);
         }
         Step::ShowNotice => {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             state.frame.close_notice = true;
+            come_to_front(ctx, &mut state.frame);
         }
     }
     Frame::Draw
+}
+
+/// "Close all windows" in the taskbar also closes windows that are behind others,
+/// where nobody would see the question. Only for a click: a game that starts must
+/// not lose the front.
+fn come_to_front(ctx: &egui::Context, frame: &mut crate::state::Frame) {
+    let (minimized, focused) = ctx.input(|i| (i.viewport().minimized, i.viewport().focused));
+    if minimized == Some(true) {
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+    }
+    if focused == Some(false) {
+        // Not `ViewportCommand::Focus`: that presses Alt for it, which goes to
+        // the program in front.
+        frame.want_front = true;
+        ctx.request_repaint();
+    }
 }
 
 fn facts(ctx: &egui::Context, state: &RewarpUiState) -> Facts {

@@ -208,15 +208,8 @@ pub(super) fn window_controls(ui: &mut Ui, ctx: &egui::Context, state: &mut Rewa
     ui.spacing_mut().item_spacing.x = 2.0;
     ui.add_space(space::SM);
     if window_ctrl_button(ui, WindowButton::Close).clicked() {
-        if state.link.up
-            && (state.snapshot.capture.wanted || state.snapshot.recording.on)
-            && !state.snapshot.config.app.close_without_notice
-        {
-            state.frame.close_notice = true;
-        } else {
-            state.frame.may_close = true;
-            ctx.send_viewport_cmd(ViewportCommand::Close);
-        }
+        // `ui::closing` decides what comes of it, as for Alt+F4 and the taskbar.
+        ctx.send_viewport_cmd(ViewportCommand::Close);
     }
     if window_ctrl_button(ui, if is_maximized { WindowButton::Restore } else { WindowButton::Maximize }).clicked() {
         state.frame.want_maximized = Some(!is_maximized);
