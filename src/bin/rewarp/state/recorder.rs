@@ -313,6 +313,12 @@ impl RewarpUiState {
     fn show_change(&mut self, req: &Request) {
         match req {
             Request::Replay(on) => self.show_replay(*on),
+            Request::Microphone(on) => {
+                self.snapshot.config.sound.mic.on = *on;
+                if let Some(waiting) = &mut self.link.unsent {
+                    waiting.sound.mic.on = *on;
+                }
+            }
             Request::Source(source) => {
                 self.snapshot.capture.source.clone_from(source);
             }

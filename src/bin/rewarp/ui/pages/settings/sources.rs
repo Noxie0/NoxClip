@@ -14,6 +14,7 @@ use super::{commit, commit_soon};
 use crate::state::RewarpUiState;
 use crate::ui::pages::widgets::{self, menu_divider, menu_heading};
 use crate::ui::tr_ui;
+use rewarp::ipc::Request;
 
 const ROW_H: f32 = 44.0;
 /// Room at the end of every line for its "x".
@@ -135,8 +136,8 @@ fn source_list(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     let mic = &mut state.snapshot.config.sound.mic;
     match source_row(ui, Source { volume: Some(&mut mic.volume), ..Source::new(icons::MIC, tr_ui("Microphone"), mic.on) }) {
         Did::Flip => {
-            mic.on = !mic.on;
-            commit(state, now);
+            let on = !mic.on;
+            state.dispatch_ipc(Request::Microphone(on), now);
         }
         Did::Volume => commit_soon(ui, state, now),
         _ => {}
