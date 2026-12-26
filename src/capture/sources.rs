@@ -209,6 +209,7 @@ impl Sources {
                     self.health.black = black;
                 }
                 self.health.tick(now, full);
+                self.health.wait_for_window(now, in_front);
                 if now >= self.no_copy_before {
                     if let Some(why) = self.health.needs_copy(now, seen_any) {
                         self.go_to_copy(now, why);
@@ -356,6 +357,14 @@ impl Health {
             self.full = full;
             self.last_good = now;
             self.black = false;
+        }
+    }
+
+    /// A game behind other windows may draw nothing for minutes. That says
+    /// nothing about the capture.
+    fn wait_for_window(&mut self, now: i64, in_front: bool) {
+        if !in_front && !self.any_picture {
+            self.opened = now;
         }
     }
 
@@ -658,6 +667,13 @@ mod tests {
         let mut health = Health::new(0);
         assert_eq!(health.needs_copy(999 * MS, false), None);
         assert_eq!(health.needs_copy(1000 * MS, false), Some(Why::OnlyWay));
+        // Behind other windows nothing has to come.
+        health.wait_for_window(1000 * MS, true);
+        assert_eq!(health.needs_copy(1000 * MS, false), Some(Why::OnlyWay));
+        health.wait_for_window(1000 * MS, false);
+        assert_eq!(health.needs_copy(1999 * MS, false), None);
+        assert_eq!(health.needs_copy(2000 * MS, false), Some(Why::OnlyWay));
+        health = Health::new(0);
         // A minimised game after full screen: there were pictures before.
         assert_eq!(health.needs_copy(1000 * MS, true), None);
         health.picture(10 * MS);

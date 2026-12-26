@@ -135,9 +135,25 @@ impl Window {
         if settled {
             return None;
         }
-        let exe = window_pid(self.hwnd.0 as isize).and_then(resolve_pid_exe_name);
+        // A closed app of the Microsoft Store can leave its frame behind, unseen.
+        if is_store_frame(&self.class) && apps::is_cloaked(self.hwnd) {
+            return None;
+        }
+        let exe = shown_pid(self.hwnd.0 as isize).and_then(resolve_pid_exe_name);
         names::judge_program(look, exe.as_deref(), custom, ignored).map(|found| self.game(found))
     }
+}
+
+/// Around apps of the Microsoft Store.
+fn is_store_frame(class: &str) -> bool {
+    class.eq_ignore_ascii_case("ApplicationFrameWindow")
+}
+
+fn class_of(hwnd: HWND) -> String {
+    let mut class = [0_u16; 256];
+    // SAFETY: the buffer outlives the call, which writes at most its length.
+    let len = unsafe { GetClassNameW(hwnd, &mut class) };
+    text(&class, len)
 }
 
 fn text(buffer: &[u16], len: i32) -> String {
