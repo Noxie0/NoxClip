@@ -14,6 +14,7 @@ use super::{commit, commit_soon};
 use crate::state::{RewarpUiState};
 use crate::ui::pages::widgets;
 use crate::ui::tr_ui;
+use rewarp::ipc::Request;
 
 // --- output ----------------------------------------------------------------
 
@@ -44,8 +45,9 @@ pub(super) fn output_device_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64
 /// Record on/off, input device and a live level test.
 pub(super) fn mic_rows(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     row(ui, "Record microphone", tr_ui("Adds your voice to your clips."), |ui| {
-        if ui.add(Toggle::new(&mut state.snapshot.config.sound.mic.on, color::ACCENT_DEFAULT)).changed() {
-            commit(state, now);
+        let mut on = state.snapshot.config.sound.mic.on;
+        if ui.add(Toggle::new(&mut on, color::ACCENT_DEFAULT)).changed() {
+            state.dispatch_ipc(Request::Microphone(on), now);
         }
     });
     divider(ui);

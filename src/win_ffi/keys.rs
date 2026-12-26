@@ -146,6 +146,14 @@ const WIN: &str = "Win";
 /// Keys Windows and nearly every program use for something, which would no
 /// longer work while Rewarp has them. All with the Windows key belong to it.
 pub fn is_windows_shortcut(combo: &str) -> bool {
+    if split_combo(combo).iter().any(|part| part.eq_ignore_ascii_case(WIN)) {
+        return true;
+    }
+    parse_hotkey_combo(combo).is_some_and(|(modifiers, vk)| windows_uses(modifiers, vk))
+}
+
+/// The same for the modifiers of `RegisterHotKey` and a key.
+pub fn windows_uses(modifiers: u32, vk: u32) -> bool {
     const TAB: u32 = 0x09;
     const ENTER: u32 = 0x0D;
     const SPACE: u32 = 0x20;
@@ -153,10 +161,6 @@ pub fn is_windows_shortcut(combo: &str) -> bool {
     const DELETE: u32 = 0x2E;
     const F4: u32 = 0x73;
     const WITH_CTRL: &[u8] = b"ACFNOPSTVWXYZ";
-    if split_combo(combo).iter().any(|part| part.eq_ignore_ascii_case(WIN)) {
-        return true;
-    }
-    let Some((modifiers, vk)) = parse_hotkey_combo(combo) else { return false };
     let has = |modifier: u32| modifiers & modifier != 0;
     match (has(MOD_CONTROL.0), has(MOD_ALT.0), has(MOD_SHIFT.0)) {
         _ if vk == PRINT_SCREEN => true,

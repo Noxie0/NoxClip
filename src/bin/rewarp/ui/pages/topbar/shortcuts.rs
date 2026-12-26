@@ -168,7 +168,6 @@ pub(super) fn record_popout(ctx: &egui::Context, state: &mut RewarpUiState, anch
         super::super::screens::choose(ui, state, now_secs);
         let mic_on = state.snapshot.config.sound.mic.on;
         if popout_row(ui, icons::MIC, "Record microphone", if mic_on { tr_ui("On") } else { tr_ui("Off") }, None).clicked() {
-            state.snapshot.config.sound.mic.on = !mic_on;
             state.dispatch_ipc(Request::Microphone(!mic_on), now_secs);
         }
         let quality = state.snapshot.config.top_bar_quality_label();

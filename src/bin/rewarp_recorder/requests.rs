@@ -355,6 +355,20 @@ mod tests {
         assert_eq!((saved.video.quality, saved.replay.on), (27, false));
     }
 
+    /// The window still has the settings from before a hotkey was pressed.
+    #[test]
+    fn older_settings_do_not_undo_a_hotkey() {
+        let core = TestCore::new();
+        let mut old = core.hold().config.clone();
+        (old.replay.on, old.sound.mic.on, old.video.quality) = (true, true, 27);
+        core.hold().set_replay(false);
+        core.hold().set_microphone(false);
+        assert!(ask(&core, Request::Settings(old)).ok);
+        let core = core.hold();
+        let config = &core.config;
+        assert_eq!((config.replay.on, config.sound.mic.on, config.video.quality), (false, false, 27));
+    }
+
     #[test]
     #[ignore = "needs a graphics card with an encoder"]
     fn another_graphics_card_counts_at_once() {

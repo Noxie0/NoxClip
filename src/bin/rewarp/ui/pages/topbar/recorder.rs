@@ -122,7 +122,6 @@ pub(super) fn recorder_popout(ctx: &egui::Context, state: &mut RewarpUiState, an
             .on_hover_text(tr_ui("Click to mute or unmute"))
             .clicked()
         {
-            state.snapshot.config.sound.mic.on = !mic_on;
             state.dispatch_ipc(Request::Microphone(!mic_on), now_secs);
         }
         if popout_row(ui, icons::AUDIO, "Audio sources", "", Some(icons::GO)).clicked() {

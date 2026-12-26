@@ -192,7 +192,6 @@ fn mic_button(ui: &mut Ui, state: &mut RewarpUiState, now_secs: f64) {
     }
     let tip = if on { "Microphone is recorded. Click to mute" } else { "Microphone is muted. Click to record it" };
     if resp.on_hover_text(tr_ui(tip)).clicked() {
-        state.snapshot.config.sound.mic.on = !on;
         state.dispatch_ipc(Request::Microphone(!on), now_secs);
     }
 }
