@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 
 use rewarp::game_detector::{
     choose_capture_game, detect_foreground_game, enumerate_running_games, is_window_alive,
-    resolve_pid_exe_name, take_foreground_changed, DetectedGame,
+    resolve_pid_exe_name, shown_pid, take_foreground_changed, DetectedGame,
 };
 use rewarp::local_game_icons::queue_exe_icon;
 use rewarp::log;
-use rewarp::win_ffi::{is_rewarp_ui_open, window_pid};
+use rewarp::win_ffi::is_rewarp_ui_open;
 
 use super::core::{hold, Core, DaemonCore, DESKTOP};
 use super::lifecycle::stopped;
@@ -86,7 +86,7 @@ impl Known {
 
 /// Whether the program of this window is on the list of ignored ones.
 fn is_ignored(hwnd: isize, ignored: &[String]) -> bool {
-    let Some(exe) = window_pid(hwnd).and_then(resolve_pid_exe_name) else { return false };
+    let Some(exe) = shown_pid(hwnd).and_then(resolve_pid_exe_name) else { return false };
     // As a game the user added it is found whatever it looks like, so only
     // the ignored list can hide it.
     let added = [exe.clone()];

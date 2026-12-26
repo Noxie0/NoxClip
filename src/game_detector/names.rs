@@ -121,7 +121,8 @@ pub(super) fn judge_program(
         Verdict::Game(look) => Some(look),
     };
     let Some(exe) = exe else { return by_look };
-    if is_browser(exe) || ignored.iter().any(|entry| entry_matches(entry, exe)) {
+    let is_ours = ["rewarp.exe", crate::ipc::RECORDER_EXE].iter().any(|own| exe.eq_ignore_ascii_case(own));
+    if is_ours || is_browser(exe) || ignored.iter().any(|entry| entry_matches(entry, exe)) {
         return None;
     }
     let program = |display_name| Look { exe_name: normalize_game_entry(exe), display_name };
@@ -266,6 +267,14 @@ mod tests {
 
         let ignored = list(&[r"C:\Riot\VALORANT.exe"]);
         assert_eq!(judge_look("VALORANT", "UnrealWindow", true, &[], &ignored), Verdict::Never);
+    }
+
+    #[test]
+    fn rewarp_is_no_game() {
+        for own in ["rewarp.exe", "Rewarp.exe", crate::ipc::RECORDER_EXE] {
+            let look = judge_look("Rewarp Photo", "Window Class", true, &[], &[]);
+            assert_eq!(judge_program(look, Some(own), &[], &[]), None);
+        }
     }
 
     #[test]

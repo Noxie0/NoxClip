@@ -537,13 +537,13 @@ mod tests {
         assert_eq!(stage.resized.take(), Some((1001, 701)));
         assert!(stage.seen_any);
 
-        // Fill the pool: the next picture is kept, the last one sent again.
+        // Fill the pool: the next picture is kept, and nothing is sent.
         while held.len() < count {
             held.push(stage.take_in(&source).unwrap().unwrap());
         }
         assert!(stage.take_in(&source).unwrap().is_none());
         assert!(stage.spare.as_ref().unwrap().waiting);
-        assert!(stage.repeat().unwrap().slot.is_none());
+        assert!(stage.repeat().is_none(), "the encoder still has them all");
         stage.slots.give_back(held[0].slot.unwrap());
         assert_eq!(stage.repeat().unwrap().slot.unwrap().index, held[0].slot.unwrap().index);
         assert!(!stage.spare.as_ref().unwrap().waiting);

@@ -102,6 +102,8 @@ pub(super) struct Live {
     pub(super) capturing: bool,
     /// The game's window; `None` for the desktop.
     pub(super) window: Option<isize>,
+    /// A recording runs, not only the replay.
+    recording: bool,
     /// Only this part of the desktop.
     area: Option<ScreenArea>,
     taken: Instant,
@@ -119,7 +121,8 @@ impl Live {
         let Some(mut g) = guard else { return false };
         let desktop = g.records_desktop();
         let area = g.area.clone();
-        let wanted = g.config.replay.on || g.recording_active.load(Ordering::Relaxed) || area.is_some();
+        let recording = g.recording_active.load(Ordering::Relaxed);
+        let wanted = g.config.replay.on || recording || area.is_some();
         let capturing = wanted && (g.active_game.is_some() || desktop);
         g.capture_active = capturing;
         if capturing && g.last_recorded.as_deref() != g.source_name() {
@@ -136,11 +139,16 @@ impl Live {
             card_is_back: g.card_is_back,
             capturing,
             window: g.active_hwnd.filter(|_| !desktop),
+            recording,
             area,
             taken: Instant::now(),
         });
         true
     }
+}
+
+fn nearly(a: (u32, u32), b: (u32, u32)) -> bool {
+    a.0.abs_diff(b.0) <= 16 && a.1.abs_diff(b.1) <= 16
 }
 
 /// Everything the capture pipeline is opened for. Another one needs a new one.
@@ -414,6 +422,11 @@ impl Capture {
             return;
         }
         let size = pipeline.reinit_dims;
+        // Another size begins another file. For a few pixels, as when a window
+        // gets or loses its frame, that waits until the recording is over.
+        if live.recording && pipeline.other_card.is_none() && size.is_some_and(|size| nearly((pipeline.width, pipeline.height), size)) {
+            return;
+        }
         if let Some(card) = pipeline.other_card.take() {
             rewarp::log::info("capture", &format!("the game's screen is on another graphics card: recording on {card}"));
             self.screens_card = Some(rewarp::capture::detect_hardware(&card));

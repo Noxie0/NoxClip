@@ -201,25 +201,25 @@ impl Stage {
             }
         }
         match self.last.clone() {
-            Some((tex, index)) => Some(self.send_again(tex, index)),
+            Some((tex, index)) => self.send_again(tex, index),
             None if !self.seen_any => self.black(),
             None => None,
         }
     }
 
     /// The encoder may still be reading the last picture, so it gets a copy.
-    pub(super) fn send_again(&mut self, last: ID3D11Texture2D, index: usize) -> Picture {
-        let Some(slot) = self.slots.take(Some(index)) else {
-            return Picture { tex: last, slot: None };
-        };
+    /// Nothing while all places are taken: without one of its own, a newer
+    /// picture could be put there before the encoder gets to it.
+    pub(super) fn send_again(&mut self, last: ID3D11Texture2D, index: usize) -> Option<Picture> {
+        let slot = self.slots.take(Some(index))?;
         let place = self.pool.as_ref().and_then(|pool| pool.picture(slot.index)).cloned();
         match place {
             Some(place) if slot.index != index => {
                 // SAFETY: two different pictures of the same pool.
                 unsafe { self.context.CopyResource(&place, &last) };
-                self.remember(place, slot)
+                Some(self.remember(place, slot))
             }
-            _ => Picture { tex: last, slot: Some(slot) },
+            _ => Some(Picture { tex: last, slot: Some(slot) }),
         }
     }
 
