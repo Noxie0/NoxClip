@@ -489,6 +489,7 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("Recorder settings", "Aufnahmeeinstellungen", "Ρυθμίσεις εγγραφής"),
     ("More quality settings", "Weitere Qualitätseinstellungen", "Περισσότερες ρυθμίσεις ποιότητας"),
     ("Press Esc to cancel", "Esc zum Abbrechen", "Πάτα Esc για ακύρωση"),
+    ("Windows uses this shortcut. Choose another one.", "Windows nutzt diese Tastenkombination. Wähle eine andere.", "Τα Windows χρησιμοποιούν αυτή τη συντόμευση. Διάλεξε άλλη."),
     ("Another app uses this key too.", "Ein anderes Programm nutzt diese Taste auch.", "Και άλλη εφαρμογή χρησιμοποιεί αυτό το πλήκτρο."),
     ("Change hotkey", "Tastenkürzel ändern", "Αλλαγή συντόμευσης"),
     ("AV1", "AV1", "AV1"),

@@ -758,6 +758,17 @@ fn an_install_waits_for_the_editor() {
 }
 
 #[test]
+fn a_shortcut_of_windows_is_no_hotkey() {
+    let (mut state, recorder) = test_state();
+    let before = state.snapshot.config.keys.save_clip.clone();
+    state.settings.rebind = Some(Hotkey::SaveClip);
+    state.apply_rebind("Win+Shift+S".into(), 0.0);
+    assert_eq!((state.settings.rebind, state.settings.rebind_after_release), (Some(Hotkey::SaveClip), true));
+    assert!(state.snapshot.config.keys.save_clip == before && recorder.requests.try_recv().is_err());
+    assert!(state.banner.as_ref().is_some_and(|(text, _)| text == TAKEN_BY_WINDOWS));
+}
+
+#[test]
 fn a_page_change_ends_waiting_for_a_hotkey() {
     let (mut state, _recorder) = test_state();
     state.navigate(NavTab::Settings);

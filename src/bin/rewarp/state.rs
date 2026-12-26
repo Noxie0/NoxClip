@@ -160,6 +160,8 @@ impl Waker {
     }
 }
 
+pub const TAKEN_BY_WINDOWS: &str = "Windows uses this shortcut. Choose another one.";
+
 /// Everything the window knows. `parts` says what is in the parts.
 pub struct RewarpUiState {
     /// The last word of the recorder, with what the user changed since.
@@ -285,8 +287,16 @@ impl RewarpUiState {
             .any(|taken| taken == combo)
     }
 
-    /// Stores the pressed combination in the hotkey that waits for one.
+    /// Stores the pressed combination in the hotkey that waits for one. It goes
+    /// on waiting when Windows needs that combination.
     pub fn apply_rebind(&mut self, combo: String, now_secs: f64) {
+        if rewarp::win_ffi::is_windows_shortcut(&combo) {
+            if self.settings.rebind.is_some() {
+                self.settings.rebind_after_release = true;
+                self.banner = Some((TAKEN_BY_WINDOWS.to_owned(), now_secs));
+            }
+            return;
+        }
         let Some(hotkey) = self.settings.rebind.take() else { return };
         self.snapshot.config.keys.set(hotkey, combo);
         self.push_config_update(now_secs);
