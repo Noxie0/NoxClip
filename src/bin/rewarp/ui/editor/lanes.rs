@@ -302,7 +302,7 @@ fn hold(ui: &Ui, e: &mut Editor, a: &Axis, p: &Project, part: &Part, at: f64, r:
         }
     }
     for (resp, left) in grips.iter().zip([true, false]) {
-        if resp.drag_started() {
+        if resp.drag_started_by(egui::PointerButton::Primary) {
             e.sel = Some(part.id);
             e.preview.pause();
             let source = if left { part.start } else { part.end };
@@ -313,7 +313,7 @@ fn hold(ui: &Ui, e: &mut Editor, a: &Axis, p: &Project, part: &Part, at: f64, r:
             };
             e.line.drag = Some(Drag::Edge { id: part.id, left, source, at, len: part.len() });
         }
-        if resp.dragged() {
+        if resp.dragged_by(egui::PointerButton::Primary) {
             drag_edge(ui, e, a, pointer);
         }
         if resp.drag_stopped() {
@@ -381,7 +381,12 @@ pub(super) fn show_spot(ui: &Ui, p: &Project, a: &Axis, rows: &Rows, spot: Spot,
 fn drag_edge(ui: &Ui, e: &mut Editor, a: &Axis, pointer: Option<Pos2>) {
     let Some(Drag::Edge { id, left, source, at, len }) = e.line.drag else { return };
     let (Some(now), Some(from)) = (pointer, ui.input(|i| i.pointer.press_origin())) else { return };
-    let Some(speed) = e.h.now().any(id).map(|p| f64::from(p.speed)) else { return };
+    let Some((speed, set)) = e.h.now().any(id).map(|p| (f64::from(p.speed), if left { p.start } else { p.end })) else { return };
+    // A click alone must not pull the edge to something near.
+    const STILL: f32 = 2.0;
+    if set == source && (now.x - from.x).abs() < STILL {
+        return;
+    }
     let edge = if left { at } else { at + len };
     let mut t = edge + f64::from(now.x - from.x) / a.pps;
     if let Some(s) = e.snap(t, &e.line.near, a.pps) {
@@ -619,7 +624,7 @@ pub(super) fn items(ui: &mut Ui, e: &mut Editor, a: &Axis, y: f32, titles: bool,
             }
         }
         for (g, left) in grips.iter().zip([true, false]) {
-            if g.drag_started() {
+            if g.drag_started_by(egui::PointerButton::Primary) {
                 e.sel = Some(id);
                 e.line.drag = Some(Drag::ItemEdge { id, left });
             }

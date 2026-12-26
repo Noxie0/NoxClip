@@ -59,6 +59,21 @@ fn tell_slow(why: &str) {
     }
 }
 
+/// The format of a clip, if Windows cannot decode it. For some it needs an
+/// extension from the Microsoft Store.
+pub(super) fn missing_decoder(path: &Path) -> Option<&'static str> {
+    let codec = crate::remuxer::probe_mp4_metadata(path).ok()?.codec.to_ascii_uppercase();
+    let (name, format) = match codec.as_str() {
+        "HEVC" => ("HEVC", MFVideoFormat_HEVC),
+        "AV1" => ("AV1", MFVideoFormat_AV1),
+        _ => return None,
+    };
+    let _mf = MediaFoundation::start().ok()?;
+    let takes = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: format };
+    let any = MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_HARDWARE;
+    crate::mf::transforms(MFT_CATEGORY_VIDEO_DECODER, any, Some(takes), None).is_empty().then_some(name)
+}
+
 /// One answer of the reader.
 enum Read {
     Frame(f32, IMFSample),

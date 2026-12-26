@@ -192,6 +192,8 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("favorite", "Favorit", "αγαπημένο"),
     ("favorites", "Favoriten", "αγαπημένα"),
     ("This clip could not be opened", "Dieser Clip konnte nicht geöffnet werden", "Δεν ήταν δυνατό το άνοιγμα του κλιπ"),
+    ("Install \"HEVC Video Extensions\" from the Microsoft Store to play this clip", "Installiere „HEVC-Videoerweiterungen“ aus dem Microsoft Store, um diesen Clip abzuspielen", "Εγκατάστησε το «HEVC Video Extensions» από το Microsoft Store για να δεις αυτό το κλιπ"),
+    ("Install \"AV1 Video Extension\" from the Microsoft Store to play this clip", "Installiere „AV1 Video Extension“ aus dem Microsoft Store, um diesen Clip abzuspielen", "Εγκατάστησε το «AV1 Video Extension» από το Microsoft Store για να δεις αυτό το κλιπ"),
     ("Undo all changes", "Alle Änderungen rückgängig machen", "Αναίρεση όλων των αλλαγών"),
     ("Edited clip copied", "Bearbeiteter Clip kopiert", "Το επεξεργασμένο κλιπ αντιγράφηκε"),
     ("A clip of", "Ein Clip von", "Ένα κλιπ"),

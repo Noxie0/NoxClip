@@ -43,7 +43,7 @@ pub(super) fn line(ui: &mut Ui, state: &mut RewarpUiState, f: &ViewerFrame, bar:
     let named: Vec<(f32, Option<Highlight>)> = state.open_clip_marks().iter().map(|mark| (mark.secs() as f32, mark.what)).collect();
     let marks: Vec<f32> = named.iter().map(|(t, _)| *t).filter(|t| (start..=start + len).contains(t)).collect();
 
-    let held = resp.is_pointer_button_down_on();
+    let held = resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
     hud::set_line_dragged(f, held);
     let pointer = resp.interact_pointer_pos().filter(|_| held || resp.clicked());
     if let Some(p) = pointer {

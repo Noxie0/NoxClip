@@ -46,6 +46,8 @@ pub(super) struct PlayerShared {
     pub(super) preload_ready: bool,
     pub(super) landed_seq: u64,
     pub(super) open_failed: bool,
+    /// The format Windows has no decoder for.
+    pub(super) no_decoder: Option<&'static str>,
     pub(super) preload_progress: f32,
     pub(super) audio_tracks: Vec<AudioTrackInfo>,
     pub(super) audio_tracks_gen: u64,
@@ -210,6 +212,11 @@ impl VideoDecoder {
 
     pub fn open_failed(&self) -> bool {
         self.link.with(|s| s.open_failed).unwrap_or(false)
+    }
+
+    /// The format of the clip if Windows cannot play it: "HEVC" or "AV1".
+    pub fn missing_format(&self) -> Option<&'static str> {
+        self.link.with(|s| s.no_decoder).unwrap_or(None)
     }
 
     /// Whether the clip is ready to play, and how far loading is (0 to 1).

@@ -135,6 +135,8 @@ pub struct TrackSound {
     /// After a jump the next sound says where it belongs.
     jumped: bool,
     ended: bool,
+    /// Some of it could not be decoded, and is silent.
+    pub failed: bool,
     /// Last, so it goes after the reader.
     _mf: MediaFoundation,
 }
@@ -158,6 +160,7 @@ impl TrackSound {
             rest: Vec::new(),
             jumped: false,
             ended: false,
+            failed: false,
             _mf: mf,
         })
     }
@@ -215,7 +218,8 @@ impl TrackSound {
             let (mut flags, mut at, mut sample) = (0, 0, None);
             // SAFETY: a plain call with room for its answers.
             let read = unsafe { self.reader.ReadSample(self.stream, 0, None, Some(&mut flags), Some(&mut at), Some(&mut sample)) };
-            if read.is_err() || flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+            if read.is_err() || flags & (MF_SOURCE_READERF_ENDOFSTREAM.0 | MF_SOURCE_READERF_ERROR.0) as u32 != 0 {
+                self.failed |= read.is_err() || flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0;
                 self.ended = true;
                 break;
             }

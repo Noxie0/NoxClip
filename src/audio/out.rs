@@ -345,6 +345,8 @@ fn device_loop(e: &'static Engine) {
         }
     };
     let mut scratch: Vec<Frame> = Vec::new();
+    // Speakers that can be opened, but do not play.
+    let mut broken = false;
     loop {
         {
             let mut m = lock(&e.mix);
@@ -353,7 +355,7 @@ fn device_loop(e: &'static Engine) {
                 m = e.wake.wait(m).unwrap_or_else(|p| p.into_inner());
             }
         }
-        let Some(dev) = open_device(&en) else {
+        let Some(dev) = open_device(&en).filter(|_| !std::mem::take(&mut broken)) else {
             // No speakers right now: keep time passing so nothing piles up.
             scratch.clear();
             scratch.resize((RATE * 0.2) as usize, [0.0; 2]);
@@ -361,8 +363,13 @@ fn device_loop(e: &'static Engine) {
             std::thread::sleep(Duration::from_millis(200));
             continue;
         };
-        let (mut quiet_since, mut checked) = (Instant::now(), Instant::now());
-        while let Some(busy) = feed(&dev, &e.mix, &mut scratch) {
+        let opened = Instant::now();
+        let (mut quiet_since, mut checked) = (opened, opened);
+        loop {
+            let Some(busy) = feed(&dev, &e.mix, &mut scratch) else {
+                broken = opened.elapsed() < Duration::from_millis(500);
+                break;
+            };
             if busy {
                 quiet_since = Instant::now();
             } else if quiet_since.elapsed() > CLOSE_AFTER {
