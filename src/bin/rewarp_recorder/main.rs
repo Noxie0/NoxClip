@@ -24,7 +24,6 @@ mod snip;
 mod testing;
 mod tray;
 mod upkeep;
-mod windows_tool;
 mod window;
 
 // Many modules begin with `use super::*`, so what they share is imported here.
@@ -116,6 +115,7 @@ fn main() {
     crash::restart_after_crash();
     if !scripted {
         window::close_outdated();
+        rewarp::screenshot::app::offer_at_start();
     }
 
     let core = Arc::new(Mutex::new(DaemonCore::new()));

@@ -89,7 +89,6 @@ pub(super) unsafe fn register_all_hotkeys(hwnd: HWND, cfg: &AppConfig) {
             taken.push(combo.to_owned());
         }
     }
-    windows_tool::replace(cfg.screenshots.win_shift_s);
     if let Ok(mut hotkeys) = HOTKEYS.lock() {
         *hotkeys = in_use;
     }
@@ -287,10 +286,8 @@ impl Watched {
 /// Looks at the hotkeys' keys about 60 times a second.
 pub(super) fn watch_hotkeys(stop: &AtomicBool) {
     let mut watched = Watched::default();
-    let mut tool = windows_tool::Watch::default();
     while !stop.load(Ordering::Acquire) {
         thread::sleep(Duration::from_millis(16));
-        tool.look();
         let hotkeys = HOTKEYS.lock().map(|h| h.clone()).unwrap_or_default();
         let talk = PTT_VK.load(Ordering::Relaxed);
         let keys = hotkeys.iter().map(|(.., vk)| *vk).chain((talk != 0).then_some(talk));

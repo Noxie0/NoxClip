@@ -40,7 +40,7 @@ const STEPS: [Step; 6] = [
     Step {
         name: "Screenshots",
         title: "Screenshots too?",
-        hint: "Rewarp can replace the Windows snipping tool.",
+        hint: "Press a key to capture your screen.",
         body: pages::screenshots,
     },
     Step {

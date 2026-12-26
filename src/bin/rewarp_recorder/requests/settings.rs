@@ -134,7 +134,7 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
 }
 
 /// Everything the registered hotkeys depend on.
-fn hotkeys(c: &AppConfig) -> ([bool; 2], [&str; 8]) {
+fn hotkeys(c: &AppConfig) -> (bool, [&str; 8]) {
     let keys = [
         &c.keys.save_clip,
         &c.keys.mic,
@@ -145,7 +145,7 @@ fn hotkeys(c: &AppConfig) -> ([bool; 2], [&str; 8]) {
         &c.keys.quick_screenshot,
         &c.keys.talk,
     ];
-    ([c.sound.mic.push_to_talk, c.screenshots.win_shift_s], keys.map(String::as_str))
+    (c.sound.mic.push_to_talk, keys.map(String::as_str))
 }
 
 pub(super) fn measure_encoder(core: &Core) -> Answer {
