@@ -19,7 +19,7 @@ const SECONDS: [(u32, &str); 3] = [(3, "3 s"), (5, "5 s"), (10, "10 s")];
 
 pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     card(ui, "Capture", |ui| {
-        replace_row(ui, state, now);
+        default_app_row(ui, now);
         divider(ui);
         row(ui, "Toolbar", tr_ui("The bar at the top while you take a screenshot."), |ui| {
             let options = SnipBar::ALL.map(|b| (b, b.label()));
@@ -95,26 +95,21 @@ fn more_languages(ui: &mut Ui, now: f64) {
     });
 }
 
-/// Also in the first setup and in what is new.
-pub(in crate::ui::pages) fn replace_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
-    switch(ui, state, now, "Replace the Windows snipping tool", "Win + Shift + S and Print Screen open Rewarp instead.", |s| &mut s.win_shift_s);
+/// Who opens with Win+Shift+S is chosen in the Windows settings. Also in the
+/// first setup and in what is new.
+pub(in crate::ui::pages) fn default_app_row(ui: &mut Ui, now: f64) {
     let id = egui::Id::new("screenshot_app");
     let known = ui.data(|d| d.get_temp::<(f64, bool)>(id)).filter(|(at, _)| (0.0..1.0).contains(&(now - at)));
     let chosen = known.map_or_else(app::is_chosen, |k| k.1);
     if known.is_none() {
         ui.data_mut(|d| d.insert_temp(id, (now, chosen)));
     }
-    let on = state.snapshot.config.screenshots.win_shift_s;
-    if on == chosen {
-        return;
-    }
-    let (name, about) = if on {
-        ("Set as default app", "Choose Rewarp for MS-SCREENCLIP in the Windows settings.")
+    let about = if chosen {
+        "Win + Shift + S and Print Screen open Rewarp."
     } else {
-        ("Rewarp is still the default app", "Choose Snipping Tool for MS-SCREENCLIP in the Windows settings.")
+        "Choose Rewarp for MS-SCREENCLIP to open it with Win + Shift + S."
     };
-    divider(ui);
-    row(ui, name, tr_ui(about), |ui| {
+    row(ui, "Default app for screenshots", tr_ui(about), |ui| {
         if ui.add(Button::secondary(tr_ui("Open Windows settings"))).clicked() {
             app::open_choice();
         }

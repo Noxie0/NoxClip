@@ -79,7 +79,7 @@ pub(in crate::ui::pages) fn audio(ui: &mut Ui, state: &mut RewarpUiState, now: f
 
 pub(in crate::ui::pages) fn screenshots(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     panel(ui, |ui| {
-        screenshots::replace_row(ui, state, now);
+        screenshots::default_app_row(ui, now);
         divider(ui);
         recording::hotkey_row(ui, state, Hotkey::Screenshot);
         divider(ui);

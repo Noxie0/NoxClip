@@ -1,12 +1,12 @@
-Rewarp as the default screenshot app in Windows.
-
-### New
-- Rewarp can be set as the default app for Win + Shift + S and Print Screen in Screenshots settings
-- Warning when your clips drive is almost full, missing or over the storage limit
+Bug fixes for closing windows and screenshots.
 
 ### Improved
-- Clips are only saved in the folder you choose
-- Win + Shift + S no longer needs Rewarp to watch the keyboard
+- Win + Shift + S opens Rewarp only if it is your default app for screenshots in Windows
+
+### Fixed
+- Close button in the photo editor doing nothing while replay is on
+- Questions about closing hidden behind other windows
+- Win + Shift + S opening two tools
 
 **To install or update:** run `Rewarp-Setup-x64.exe` below, or click the bell in the app. Your clips and settings stay.
 

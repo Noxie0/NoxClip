@@ -300,8 +300,6 @@ group! {
         /// Opens the editor right away instead of the card.
         edit: bool = false,
         pointer: bool = false,
-        /// Win+Shift+S is for us.
-        win_shift_s: bool = false,
     }
 }
 

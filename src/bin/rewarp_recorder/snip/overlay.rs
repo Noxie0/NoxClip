@@ -2,7 +2,6 @@
 //! Windows, so it is there at once and needs next to nothing.
 
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rewarp::canvas::{Canvas, Font};
@@ -288,23 +287,16 @@ thread_local! {
     static OVER: Cell<bool> = const { Cell::new(false) };
 }
 
-static SHOWN: AtomicBool = AtomicBool::new(false);
 /// A game or a message that takes the front just after the bar opened does not
 /// close it. Esc and Enter work without the keyboard as well.
 const STAYS_OPEN: Duration = Duration::from_millis(500);
-
-pub(super) fn is_open() -> bool {
-    SHOWN.load(Ordering::Relaxed)
-}
 
 /// Shows the frozen screen at `origin` and waits for a choice.
 pub(super) fn ask(overlay: Overlay, origin: POINT) -> Result<Answer, String> {
     let size = overlay.ready.whole();
     OPEN.set(Some(overlay));
     OVER.set(false);
-    SHOWN.store(true, Ordering::Relaxed);
     let shown = show(origin, size);
-    SHOWN.store(false, Ordering::Relaxed);
     let overlay = OPEN.take();
     if let Some(o) = &overlay {
         super::last::keep((o.take, o.choice.shape()));

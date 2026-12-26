@@ -30,7 +30,7 @@ struct Page {
     picture: &'static [u8],
     title: &'static str,
     text: &'static str,
-    /// With the switch for Win + Shift + S.
+    /// With the way to Win + Shift + S.
     takes_over: bool,
     trying: Trying,
 }
@@ -64,6 +64,13 @@ const PAGES: [Page; 2] = [
 /// Newest first. Only what somebody notices.
 const NEWS: [News; 22] = [
     News {
+        version: "2.5.5",
+        icon: icons::SCREENSHOTS,
+        title: "Win + Shift + S",
+        text: "Opens Rewarp only if it is your default app for screenshots in Windows.",
+        at: Some(NavTab::Settings),
+    },
+    News {
         version: "2.5.4",
         icon: icons::SCREENSHOTS,
         title: "Default app for screenshots",
@@ -76,13 +83,6 @@ const NEWS: [News; 22] = [
         title: "Storage warnings",
         text: "Rewarp tells you when your clips drive is almost full or your limit is reached.",
         at: Some(NavTab::Home),
-    },
-    News {
-        version: "2.5.3",
-        icon: icons::SCREENSHOTS,
-        title: "Win + Shift + S fixed",
-        text: "It always opens Rewarp now, not the Windows snipping tool.",
-        at: Some(NavTab::Settings),
     },
     News {
         version: "2.5.2",
@@ -330,7 +330,7 @@ pub(in crate::ui) fn render(ctx: &egui::Context, state: &mut RewarpUiState) {
                     ui.add_space(space::MD);
                     egui::Frame::none().fill(color::INSET).rounding(Rounding::same(radius::MD)).inner_margin(egui::Margin::symmetric(space::MD, 0.0)).show(ui, |ui| {
                         let time = ui.input(|i| i.time);
-                        super::settings::replace_snipping_tool_row(ui, state, time);
+                        super::settings::default_screenshot_app_row(ui, time);
                     });
                 }
             }
