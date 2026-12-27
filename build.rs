@@ -9,7 +9,7 @@ const COPYRIGHT: &str = "Changed version of Rewarp. Copyright 2026 reqonn and co
 const COMMENTS: &str = "Open-source game clipper (GPL-3.0)";
 
 /// Each binary with the description Windows shows for it.
-const BINARIES: [(&str, &str); 2] = [("noxclip", "NoxClip"), ("noxclip-recorder", "NoxClip")];
+const BINARIES: [(&str, &str); 2] = [("noxclip", "NoxClip"), ("noxclip-recorder", "NoxClip Recorder")];
 
 const DEFAULT_PROGRAM_FILES: &str = r"C:\Program Files (x86)";
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";

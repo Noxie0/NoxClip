@@ -44,6 +44,9 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
     new.speed.pixels_per_sec = g.config.speed.pixels_per_sec;
     new.speed.measured_on = g.config.speed.measured_on.clone();
     new.speed.h264_at_120 = g.config.speed.h264_at_120;
+    // Both have a request of their own; a hotkey may have changed them just now.
+    new.replay.on = g.config.replay.on;
+    new.sound.mic.on = g.config.sound.mic.on;
     let same_card = other_card.is_none();
     if let Some(mut found) = other_card {
         use_measurement(&mut new, &mut found);
@@ -86,7 +89,6 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
         sink.ring_buffer.set_budget(live.total_replay_window_secs(), replay_budget(&live, g.capture_dims));
         sink.sync_stats();
     }
-    rewarp::mic_fx::set_mic_on(new.sound.mic.on);
     rewarp::audio::set_sounds(&new);
     let old = std::mem::replace(&mut g.config, new.clone());
     // Before the slow work below: by its end a hotkey may have changed them.
@@ -134,7 +136,7 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
 }
 
 /// Everything the registered hotkeys depend on.
-fn hotkeys(c: &AppConfig) -> ([bool; 2], [&str; 8]) {
+fn hotkeys(c: &AppConfig) -> (bool, [&str; 8]) {
     let keys = [
         &c.keys.save_clip,
         &c.keys.mic,
@@ -145,7 +147,7 @@ fn hotkeys(c: &AppConfig) -> ([bool; 2], [&str; 8]) {
         &c.keys.quick_screenshot,
         &c.keys.talk,
     ];
-    ([c.sound.mic.push_to_talk, c.screenshots.win_shift_s], keys.map(String::as_str))
+    (c.sound.mic.push_to_talk, keys.map(String::as_str))
 }
 
 pub(super) fn measure_encoder(core: &Core) -> Answer {

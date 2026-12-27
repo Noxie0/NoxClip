@@ -16,6 +16,7 @@ use std::mem::size_of;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::thread;
+use std::time::Instant;
 
 use rewarp::audio::{play, Chime};
 use rewarp::config::{ScreenshotCard, SnipBar};
@@ -40,13 +41,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::core::{hold, Core, ScreenArea, DESKTOP};
-use super::hotkeys;
 use super::lifecycle::{catching, Claim};
+use super::saving::tell_not_saved;
 use super::screenshot::take_screenshot;
-
-pub(super) fn bar_is_open() -> bool {
-    overlay::is_open()
-}
 
 /// What the screenshot key does. Returns at once.
 pub(super) fn screenshot_key(core: &Core) {
@@ -73,7 +70,10 @@ pub(super) fn screenshot_key(core: &Core) {
         });
         match made {
             Ok(()) => {}
-            Err(e) => hold(&shared).push_event(format!("Screenshot failed: {e}")),
+            Err(e) => {
+                play(Chime::Failed);
+                hold(&shared).push_event(format!("Screenshot failed: {e}"));
+            }
         }
     });
     if let Err(e) = spawned {
@@ -92,7 +92,7 @@ fn show_after(core: &Core, picture: RawFrame, path: PathBuf) {
     let copied = look.copy && copy_picture_to_clipboard(picture.width, picture.height, &picture.bgra, &png);
     if look.card == ScreenshotCard::Off || has_screen_to_itself() {
         if !look.save {
-            let _ = std::fs::remove_file(&path);
+            drop_or_keep(core, &path, copied);
         }
         return;
     }
@@ -134,7 +134,7 @@ pub(super) fn show_trouble(core: &Core, said: &'static str, why: &str) {
 
 fn show_card(core: &Core, make: impl FnOnce(rewarp::config::AppLanguage, f32) -> Result<card::Card, String> + Send + 'static) {
     // Nothing on the screen of whoever runs the tests, nor over the screenshot bar.
-    if cfg!(test) || bar_is_open() || has_screen_to_itself() {
+    if cfg!(test) || overlay::is_open() || has_screen_to_itself() {
         return;
     }
     let shared = core.clone();
@@ -211,6 +211,7 @@ enum Asked {
 
 /// Freezes the screen and makes what is chosen.
 fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String> {
+    let asked = Instant::now();
     card::close();
     let (lang, look, dir) = {
         let c = hold(core);
@@ -231,14 +232,16 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
     let overlay = overlay::Overlay::new(&frozen, choice, lang, scale_at(at).0)?.in_style(look.bar == SnipBar::Small).starting_with(chosen).with_scales(scales);
     // SAFETY: only asks.
     let front = unsafe { GetForegroundWindow() };
-    let quiet = hotkeys::RawInputPause::begin();
+    rewarp::log::info("screenshot", &format!("bar opens after {} ms", asked.elapsed().as_millis()));
     let taken = overlay::ask(overlay, POINT { x: all.left, y: all.top });
-    drop(quiet);
     // SAFETY: a window that is gone only gives an error. The keyboard goes
     // back to where it was, as to a game.
     let _ = unsafe { SetForegroundWindow(front) };
     let taken = match taken? {
-        overlay::Answer::Nothing => return Ok(Asked::Made(None)),
+        overlay::Answer::Nothing => {
+            rewarp::log::info("screenshot", "bar closed without a picture");
+            return Ok(Asked::Made(None));
+        }
         overlay::Answer::Later(secs, same) => return Ok(Asked::Later(secs, same)),
         overlay::Answer::Taken(taken) => taken,
     };
@@ -251,7 +254,7 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
     drop(frozen);
     let (scale, room) = scale_at(POINT { x: area.right - 1 + all.left, y: area.bottom - 1 + all.top });
     if taken.take == bar::Take::Text {
-        let words = rewarp::screen_text::words_in(&picture);
+        let words = rewarp::read_text::built_in::words_in(&picture);
         let copied = words.as_ref().is_some_and(|words| copy_text_to_clipboard(words));
         if copied {
             play(Chime::Screenshot);
@@ -259,7 +262,7 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
         let card = card::Card::for_words(picture, words, copied, lang, scale)?;
         return Ok(Asked::Made(card.map(|card| Made::Shot(card, room))));
     }
-    let path = keep(&dir, &picture)?;
+    let path = save_shot(core, &dir, &screenshot_file_name(DESKTOP, local_time_now()), &picture)?;
     let png = std::fs::read(&path).unwrap_or_default();
     let copied = look.copy && copy_picture_to_clipboard(picture.width, picture.height, &picture.bgra, &png);
     if look.save {
@@ -275,7 +278,8 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
         return Ok(Asked::Made(None));
     }
     if look.card == ScreenshotCard::Off && !look.save {
-        let _ = std::fs::remove_file(&path);
+        drop_or_keep(core, &path, copied);
+        return Ok(Asked::Made(None));
     }
     let card = card::Card::new(look.card, picture, path, copied, lang, scale)?.map(|card| card.stays(look.card_secs));
     let card = card.map(|card| if look.save { card } else { card.unsaved(kept_in(core)) });
@@ -336,11 +340,30 @@ fn move_to(file: &Path, dir: &Path) -> Result<PathBuf, String> {
     Ok(to)
 }
 
-fn keep(dir: &Path, picture: &RawFrame) -> Result<PathBuf, String> {
-    let path = unique_screenshot_path(dir, &screenshot_file_name(DESKTOP, local_time_now()));
+fn write_shot(dir: &Path, name: &str, picture: &RawFrame) -> Result<PathBuf, String> {
+    let path = unique_screenshot_path(dir, name);
     let RawFrame { width, height, bgra } = picture;
     save_png(&path, RawFrame { width: *width, height: *height, bgra: bgra.clone() })?;
     Ok(path)
+}
+
+/// Writes a screenshot into `dir`, or tells the user that it did not work.
+pub(super) fn save_shot(core: &Core, dir: &Path, name: &str, picture: &RawFrame) -> Result<PathBuf, String> {
+    write_shot(dir, name, picture).inspect_err(|_| tell_not_saved(core, "Screenshot not saved"))
+}
+
+/// Saving is off and there is no card, so the clipboard has the only copy. If
+/// it did not take the picture, the file stays.
+fn drop_or_keep(core: &Core, path: &Path, copied: bool) {
+    if copied {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    let said = match move_to(path, &kept_in(core)) {
+        Ok(_) => "The screenshot could not be copied, so it was saved".to_owned(),
+        Err(e) => format!("Screenshot failed: {e}"),
+    };
+    hold(core).push_event(said);
 }
 
 /// The part of a picture. `area` lies within it.
@@ -511,7 +534,7 @@ mod tests {
         let for_now = folder_for(&core.hold().config);
         let kept = kept_in(&core.arc());
         assert_ne!(for_now, kept);
-        let file = keep(&for_now, &RawFrame { width: 1, height: 1, bgra: vec![9; 4] }).unwrap();
+        let file = write_shot(&for_now, "Desktop.png", &RawFrame { width: 1, height: 1, bgra: vec![9; 4] }).unwrap();
         let moved = move_to(&file, &kept).unwrap();
         assert!(moved.exists() && !file.exists() && moved.starts_with(&kept));
     }
@@ -521,7 +544,7 @@ mod tests {
         let core = super::super::testing::TestCore::new();
         let dir = core.clips_folder().join("Screenshots");
         let picture = RawFrame { width: 1, height: 1, bgra: vec![9; 4] };
-        let (one, two) = (keep(&dir, &picture).unwrap(), keep(&dir, &picture).unwrap());
+        let (one, two) = (write_shot(&dir, "Desktop.png", &picture).unwrap(), write_shot(&dir, "Desktop.png", &picture).unwrap());
         assert!(one != two && one.exists() && two.exists());
     }
 

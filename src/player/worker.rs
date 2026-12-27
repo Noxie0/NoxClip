@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 use std::ops::ControlFlow::{self, Break, Continue};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread;
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use super::decoder::{Link, PlayerCmd};
 use egui::ColorImage;
 use super::frame_pool::buffer_capacity_for_dims;
-use super::video_reader::VideoReader;
+use super::video_reader::{missing_decoder, VideoReader};
 use crate::win_ffi::{display_refresh_hz, HighResTimer, TimerPeriodGuard};
 
 mod sound;
@@ -63,6 +63,8 @@ struct Worker {
     queue_max: usize,
     eof: bool,
     decode_errors: u32,
+    /// A picture came since the clip last began.
+    gave_picture: bool,
     /// Time of the newest decoded frame, and of the clip when one was last shown.
     decoded: f32,
     shown: f32,
@@ -78,6 +80,19 @@ struct Worker {
     fine_timer: Option<TimerPeriodGuard>,
 }
 
+fn cannot_open(path: &Path, why: &str, link: &Link) {
+    let missing = missing_decoder(path);
+    let format = missing.map_or(String::new(), |format| format!(" (Windows has no decoder for {format})"));
+    crate::log::warn("player", &format!("a clip cannot be opened: {why}{format}"));
+    link.cancel.store(true, Ordering::Release);
+    link.with(|g| {
+        g.preload_ready = true;
+        g.preload_progress = 1.0;
+        g.open_failed = true;
+        g.no_decoder = missing;
+    });
+}
+
 pub(super) fn run(
     path: PathBuf,
     dur_hint: f32,
@@ -85,18 +100,19 @@ pub(super) fn run(
     link: Link,
     ctx: Option<egui::Context>,
 ) {
-    let sound = Sound::load(path.clone(), dur_hint, link.gain_bits.clone(), link.cancel.clone());
-    let Ok(video) = VideoReader::open(&path) else {
-        link.cancel.store(true, Ordering::Release);
-        link.with(|g| {
-            g.preload_ready = true;
-            g.preload_progress = 1.0;
-            g.open_failed = true;
-        });
-        if let Some(c) = &ctx {
-            c.request_repaint();
-        }
+    if !super::decoder::wait_for_room(&link.cancel) {
         return;
+    }
+    let sound = Sound::load(path.clone(), dur_hint, link.gain_bits.clone(), link.cancel.clone());
+    let video = match VideoReader::open(&path) {
+        Ok(video) => video,
+        Err(why) => {
+            cannot_open(&path, &why, &link);
+            if let Some(c) = &ctx {
+                c.request_repaint();
+            }
+            return;
+        }
     };
     link.with(|g| g.native_dims = video.size());
     let now = Instant::now();
@@ -113,6 +129,7 @@ pub(super) fn run(
         queue_max: 0,
         eof: false,
         decode_errors: 0,
+        gave_picture: false,
         decoded: 0.0,
         shown: 0.0,
         keyframes: crate::remuxer::probe_mp4_keyframe_times(&path),
@@ -298,6 +315,10 @@ impl Worker {
         self.follow_sound();
         let now = self.now();
         if now >= self.total || (self.eof && self.queue.is_empty()) {
+            // Not one picture all the way: it would go round for nothing.
+            if !std::mem::take(&mut self.gave_picture) {
+                return self.give_up();
+            }
             return self.go_to(0.0, false);
         }
 
@@ -314,6 +335,17 @@ impl Worker {
         if !self.show_due(now) && (self.eof || self.queue.len() >= self.queue_max) {
             self.wait_for_next(now);
         }
+    }
+
+    fn give_up(&mut self) {
+        crate::log::warn("player", "the clip gives no pictures; stopped");
+        self.playing = false;
+        self.eof = true;
+        self.clock.began = None;
+        self.fine_timer = None;
+        self.sound.flush();
+        self.link.with(|g| g.open_failed = true);
+        self.repaint();
     }
 
     /// The moment to show: never earlier than what was shown already.
@@ -458,7 +490,8 @@ impl Worker {
         true
     }
 
-    fn show(&self, picture: ColorImage, at: f32) {
+    fn show(&mut self, picture: ColorImage, at: f32) {
+        self.gave_picture = true;
         if self.link.hand_out(picture, at) {
             self.repaint();
         }

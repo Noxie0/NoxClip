@@ -440,11 +440,12 @@ fn fetch(program: &Installer, to: &Path) -> Result<File, String> {
     result
 }
 
-/// A slow connection may take as long as it needs, up to an hour.
+/// A slow connection may take as long as it needs. One that stands still is
+/// noticed after a minute.
 ///
 /// Redirects are not held to the trusted hosts, as GitHub moves its downloads
 /// now and then; the checksum decides about the installer.
-const DOWNLOAD: Patience = Patience { secs: 3600, retries: 3 };
+const DOWNLOAD: Patience = Patience { secs: 6 * 3600, retries: 3 };
 
 fn download(url: &str, file: &Path) -> Result<(), String> {
     let failed = |why: String| {
@@ -466,7 +467,7 @@ pub fn download_checked(url: &str, to: &Path, sha: &str) -> Result<(), String> {
     let name = to.file_name().unwrap_or_default().to_string_lossy();
     let part = format!("{name}.{}.part", std::process::id());
     let unfinished = folder.join(&part);
-    let checked = https::download(url, &unfinished, Patience { secs: 900, retries: 3 }).map_err(|why| why.to_string()).and_then(|()| {
+    let checked = https::download(url, &unfinished, DOWNLOAD).map_err(|why| why.to_string()).and_then(|()| {
         let data = fs::read(&unfinished).map_err(|why| why.to_string())?;
         let same = sha256(&data)? == sha;
         if same { Ok(()) } else { Err(format!("{name} is not the file it should be")) }

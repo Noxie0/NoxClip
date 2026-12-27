@@ -54,9 +54,6 @@ fn described(file: &Path) -> Option<String> {
     }
 }
 
-/// Windows of every store app belong to this program; the real one is inside.
-const STORE_APPS: &str = "applicationframehost.exe";
-
 /// Parts of Windows, drivers and launchers, and Rewarp itself.
 const NOT_OFFERED: [&str; 19] = [
     "noxclip.exe",
@@ -122,7 +119,7 @@ pub fn running_app(exe: &str) -> Option<RunningWindowApp> {
 }
 
 /// Whether Windows keeps the window hidden, as it does with suspended apps.
-fn is_cloaked(hwnd: HWND) -> bool {
+pub(super) fn is_cloaked(hwnd: HWND) -> bool {
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     let mut cloaked = 0_u32;
     let read = unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, std::ptr::from_mut(&mut cloaked).cast(), 4) };
@@ -131,21 +128,30 @@ fn is_cloaked(hwnd: HWND) -> bool {
 
 /// The program a window shows.
 fn program_of(hwnd: HWND) -> Option<PathBuf> {
-    let is_store = |file: &Path| file.file_name().is_some_and(|n| n.eq_ignore_ascii_case(STORE_APPS));
-    unsafe extern "system" fn look_inside(hwnd: HWND, found: LPARAM) -> BOOL {
-        let found = &mut *(found.0 as *mut Option<PathBuf>);
-        *found = window_pid(hwnd.0 as isize)
-            .and_then(program_path)
-            .filter(|f| !f.file_name().is_some_and(|n| n.eq_ignore_ascii_case(STORE_APPS)));
-        BOOL::from(found.is_none())
+    shown_pid(hwnd.0 as isize).and_then(program_path)
+}
+
+/// The process of what a window shows. Some apps and games of the Microsoft
+/// Store sit in a frame that belongs to Windows.
+pub fn shown_pid(hwnd: isize) -> Option<u32> {
+    let hwnd = HWND(hwnd as *mut _);
+    let owner = window_pid(hwnd.0 as isize);
+    if !is_store_frame(&class_of(hwnd)) {
+        return owner;
     }
-    let file = window_pid(hwnd.0 as isize).and_then(program_path)?;
-    if !is_store(&file) {
-        return Some(file);
+    struct Inside {
+        frame: Option<u32>,
+        found: Option<u32>,
     }
-    let mut inside: Option<PathBuf> = None;
+    unsafe extern "system" fn look_inside(hwnd: HWND, inside: LPARAM) -> BOOL {
+        let inside = &mut *(inside.0 as *mut Inside);
+        inside.found = window_pid(hwnd.0 as isize).filter(|pid| Some(*pid) != inside.frame);
+        BOOL::from(inside.found.is_none())
+    }
+    let mut inside = Inside { frame: owner, found: None };
+    // SAFETY: `inside` outlives the call, and is used only during it.
     unsafe {
         let _ = EnumChildWindows(hwnd, Some(look_inside), LPARAM(std::ptr::from_mut(&mut inside) as isize));
     }
-    inside
+    inside.found
 }

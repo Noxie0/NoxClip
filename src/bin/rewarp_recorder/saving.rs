@@ -10,8 +10,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rewarp::audio::{play, Chime};
-use rewarp::log;
 use rewarp::config::AppConfig;
+use rewarp::i18n::tr_dyn;
+use rewarp::library::StorageWarning;
+use rewarp::log;
 use rewarp::ring_buffer::{useful_parts, Footage, FootagePart};
 use rewarp::win_ffi::unix_now_secs;
 
@@ -107,7 +109,10 @@ fn begin_save(core: &Core) -> Result<String, String> {
             hold(core).push_event(format!("Capturing {extra_secs}s post-clip..."));
             wait_for_more(core, Duration::from_secs(extra_secs.into()));
         }
-        save_wanted(core, wanted, None).inspect_err(|e| show_not_saved(core, e))
+        save_wanted(core, wanted, None).inspect_err(|e| {
+            play(Chime::Failed);
+            show_not_saved(core, e);
+        })
     });
     Ok(if extra_secs > 0 {
         format!("Saving clip in {extra_secs}s...")
@@ -189,6 +194,17 @@ fn collect_footage(sink: &Arc<Mutex<PacketSink>>, window_secs: u32, wait: Durati
     }
 }
 
+/// Says that a clip or screenshot could not be written, also while the window is
+/// closed, and what helps. `what` is in English, for `i18n`.
+pub(super) fn tell_not_saved(core: &Core, what: &str) {
+    let (language, folder) = {
+        let c = hold(core);
+        (c.config.app.language, PathBuf::from(&c.config.library.folder))
+    };
+    let advice = StorageWarning::look(&folder, 0, false, 0).map_or("Check your clips folder in Storage settings.", StorageWarning::advice);
+    super::tray::notify(tr_dyn(language, what), tr_dyn(language, advice));
+}
+
 /// Writes each part as a file. One that fails does not stop the others.
 fn write_clip(core: &Core, job: &ClipJob, parts: &[FootagePart], now: i64) {
     let newest_end = parts.iter().map(|part| part.end_100ns).max().unwrap_or(0);
@@ -214,7 +230,11 @@ fn write_clip(core: &Core, job: &ClipJob, parts: &[FootagePart], now: i64) {
         }
     }
     match (last_file, failed) {
-        (_, Some(e)) => show_not_saved(core, &e),
+        (_, Some(e)) => {
+            play(Chime::Failed);
+            tell_not_saved(core, "Clip not saved");
+            show_not_saved(core, &e);
+        }
         (Some(file), None) if hold(core).config.replay.saved_card => {
             let picture = rewarp::library::thumb_path_for(&job.root, &file);
             snip::show_saved_clip(core, file, picture);

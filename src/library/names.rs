@@ -37,7 +37,7 @@ fn plain_text(path: &Path) -> String {
 
 /// Whether `path` is `dir` itself or somewhere below it, however the two are
 /// written. Neither has to exist.
-pub(super) fn is_inside(dir: &Path, path: &Path) -> bool {
+pub fn is_inside(dir: &Path, path: &Path) -> bool {
     let dir = plain_text(dir).to_lowercase();
     let path = plain_text(path).to_lowercase();
     // An empty folder name would otherwise contain every network path.
@@ -205,7 +205,7 @@ pub(super) fn real_file_stem(title: &str, created_unix: i64) -> String {
 ///
 /// If thousands of names are taken this returns one that is in use; whoever
 /// must not overwrite anything has to check.
-pub(super) fn unique_path(dir: &Path, stem: &str, ext: &str, except: &Path) -> PathBuf {
+pub fn unique_path(dir: &Path, stem: &str, ext: &str, except: &Path) -> PathBuf {
     let plain = dir.join(format!("{stem}.{ext}"));
     if is_free(&plain, except) {
         return plain;

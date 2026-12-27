@@ -6,7 +6,7 @@
 use super::{find_own_main_hwnd, from_wide_slice};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyNameTextW, MapVirtualKeyW, VkKeyScanW, MAPVK_VK_TO_VSC, MOD_ALT,
-    MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_SHIFT,
+    MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
@@ -139,6 +139,39 @@ pub fn parse_hotkey_combo(combo: &str) -> Option<(u32, u32)> {
     Some((modifiers.0, key?))
 }
 
+/// In front of what is pressed together with the Windows key. No hotkey is
+/// saved like that.
+const WIN: &str = "Win";
+
+/// Keys Windows and nearly every program use for something, which would no
+/// longer work while Rewarp has them. All with the Windows key belong to it.
+pub fn is_windows_shortcut(combo: &str) -> bool {
+    if split_combo(combo).iter().any(|part| part.eq_ignore_ascii_case(WIN)) {
+        return true;
+    }
+    parse_hotkey_combo(combo).is_some_and(|(modifiers, vk)| windows_uses(modifiers, vk))
+}
+
+/// The same for the modifiers of `RegisterHotKey` and a key.
+pub fn windows_uses(modifiers: u32, vk: u32) -> bool {
+    const TAB: u32 = 0x09;
+    const ENTER: u32 = 0x0D;
+    const SPACE: u32 = 0x20;
+    const PRINT_SCREEN: u32 = 0x2C;
+    const DELETE: u32 = 0x2E;
+    const F4: u32 = 0x73;
+    const WITH_CTRL: &[u8] = b"ACFNOPSTVWXYZ";
+    let has = |modifier: u32| modifiers & modifier != 0;
+    match (has(MOD_CONTROL.0), has(MOD_ALT.0), has(MOD_SHIFT.0)) {
+        _ if vk == PRINT_SCREEN => true,
+        (_, true, _) if vk == TAB => true,
+        (false, true, false) => matches!(vk, F4 | SPACE | ENTER),
+        (true, true, _) => vk == DELETE,
+        (true, false, false) => vk == TAB || u8::try_from(vk).is_ok_and(|key| WITH_CTRL.contains(&key)),
+        _ => false,
+    }
+}
+
 /// The virtual key for one name, in any case.
 fn key_from_name(name: &str) -> Option<u32> {
     if let [letter] = name.as_bytes() {
@@ -261,6 +294,16 @@ pub fn poll_pressed_hotkey_combo() -> Option<String> {
     combo_of_held_keys(is_key_down)
 }
 
+/// Whether a key that can be part of a hotkey is still held.
+pub fn hotkey_keys_are_down() -> bool {
+    [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].iter().any(|vk| is_key_down(u32::from(vk.0)))
+        || (0x08..=0xFE).any(|vk| is_recordable(vk) && is_key_down(vk))
+}
+
+pub fn windows_key_is_down() -> bool {
+    [VK_LWIN, VK_RWIN].iter().any(|vk| is_key_down(u32::from(vk.0)))
+}
+
 fn is_key_down(vk: u32) -> bool {
     // SAFETY: takes and returns plain numbers.
     let state = unsafe { GetAsyncKeyState(vk as i32) };
@@ -270,11 +313,9 @@ fn is_key_down(vk: u32) -> bool {
 
 fn combo_of_held_keys(is_down: impl Fn(u32) -> bool) -> Option<String> {
     let modifiers = [(VK_CONTROL, "Ctrl"), (VK_MENU, "Alt"), (VK_SHIFT, "Shift")];
-    let mut parts: Vec<String> = modifiers
-        .iter()
-        .filter(|(vk, _)| is_down(u32::from(vk.0)))
-        .map(|(_, name)| name.to_string())
-        .collect();
+    let win = [VK_LWIN, VK_RWIN].iter().any(|vk| is_down(u32::from(vk.0)));
+    let mut parts: Vec<String> = win.then(|| WIN.to_owned()).into_iter().collect();
+    parts.extend(modifiers.iter().filter(|(vk, _)| is_down(u32::from(vk.0))).map(|(_, name)| name.to_string()));
     if parts.is_empty() && is_down(u32::from(VK_ESCAPE.0)) {
         return Some(ESC_HOTKEY.to_string());
     }
@@ -434,7 +475,25 @@ mod tests {
         assert_eq!(held(&[0x11, 0x1B]), None);
         assert_eq!(held(&[0x11, 0xA2]), None);
         assert_eq!(held(&[0x01, 0x5B]), None);
+        assert_eq!(held(&[0x5B, 0x10, 0x53]).as_deref(), Some("Win+Shift+S"), "not Shift+S");
         assert_eq!(held(&[]), None);
+    }
+
+    #[test]
+    fn shortcuts_of_windows() {
+        for theirs in [
+            "Win+Shift+S", "win+f8", "PrintScreen", "Alt+PrintScreen", "Alt+F4", "Alt+Tab", "Alt+Shift+Tab", "Ctrl+Alt+Tab",
+            "Alt+Space", "Alt+Enter", "Ctrl+Alt+Delete", "Ctrl+Tab", "Ctrl+C", "ctrl+v", "Ctrl+Z", "Ctrl+S",
+        ] {
+            assert!(is_windows_shortcut(theirs), "{theirs}");
+        }
+        for free in ["F8", "Alt+F8", "Ctrl+F4", "Shift+S", "C", "Ctrl+Shift+S", "Ctrl+Alt+C", "Ctrl+M", "Alt+C", "Tab", "None", ""] {
+            assert!(!is_windows_shortcut(free), "{free}");
+        }
+        let keys = crate::config::Hotkeys::default();
+        for hotkey in crate::config::Hotkey::ALL {
+            assert!(!is_windows_shortcut(&keys[hotkey]), "ours from the start");
+        }
     }
 
     #[test]

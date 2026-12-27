@@ -1,7 +1,7 @@
 //! The rules that tell a game from other windows, by title, class and program
 //! name. Nothing here asks Windows, so all of it can be tested.
 
-use crate::known_games;
+use crate::game_detector::known;
 
 const MAX_NAME_CHARS: usize = 36;
 
@@ -100,7 +100,7 @@ pub(super) fn judge_look(
     if (kind == Some(Kind::App) && lower != "roblox") || is_app_title(&lower) {
         return Verdict::No;
     }
-    let display_name = match known_games::by_title(title) {
+    let display_name = match known::by_title(title) {
         Some(name) => name.to_owned(),
         None if fullscreen || kind == Some(Kind::Engine) => shortened(title),
         None => return Verdict::No,
@@ -121,7 +121,8 @@ pub(super) fn judge_program(
         Verdict::Game(look) => Some(look),
     };
     let Some(exe) = exe else { return by_look };
-    if is_browser(exe) || ignored.iter().any(|entry| entry_matches(entry, exe)) {
+    let is_ours = ["noxclip.exe", "rewarp.exe", crate::ipc::RECORDER_EXE].iter().any(|own| exe.eq_ignore_ascii_case(own));
+    if is_ours || is_browser(exe) || ignored.iter().any(|entry| entry_matches(entry, exe)) {
         return None;
     }
     let program = |display_name| Look { exe_name: normalize_game_entry(exe), display_name };
@@ -266,6 +267,14 @@ mod tests {
 
         let ignored = list(&[r"C:\Riot\VALORANT.exe"]);
         assert_eq!(judge_look("VALORANT", "UnrealWindow", true, &[], &ignored), Verdict::Never);
+    }
+
+    #[test]
+    fn rewarp_is_no_game() {
+        for own in ["noxclip.exe", "NoxClip.exe", "rewarp.exe", crate::ipc::RECORDER_EXE] {
+            let look = judge_look("NoxClip Photo", "Window Class", true, &[], &[]);
+            assert_eq!(judge_program(look, Some(own), &[], &[]), None);
+        }
     }
 
     #[test]

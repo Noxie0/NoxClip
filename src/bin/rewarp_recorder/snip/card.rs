@@ -15,7 +15,7 @@ use rewarp::i18n::tr;
 use rewarp::screenshot::RawFrame;
 use rewarp::ui_kit::icons;
 use rewarp::ui_kit::theme::{color, rgb};
-use rewarp::shot_trash;
+use rewarp::screenshot::trash;
 use rewarp::win_ffi::{copy_text_to_clipboard, reveal_in_explorer};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -393,7 +393,7 @@ impl Card {
             }
             // It is thrown away with the card.
             Choice::Delete if self.keep_in.is_some() => true,
-            Choice::Delete => match shot_trash::discard(&self.file) {
+            Choice::Delete => match trash::discard(&self.file) {
                 Ok(_) => true,
                 Err(e) => {
                     rewarp::log::warn("screenshot", &format!("not deleted: {e}"));

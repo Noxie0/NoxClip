@@ -1,8 +1,9 @@
 //! What this changed version of Rewarp leaves out. The code stays, so changes
 //! from the original can still be merged; nothing left out here goes online.
 
-/// Our number on top of the Rewarp version. tools/release.ps1 raises it.
-pub const BUILD: u32 = 2;
+/// Our number on top of the Rewarp version. tools/release.ps1 raises it;
+/// 0 is a Rewarp version that NoxClip has not released yet.
+pub const BUILD: u32 = 0;
 
 /// The version of NoxClip, written like the tags of its releases.
 pub fn version() -> String {

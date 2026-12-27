@@ -17,12 +17,13 @@ use windows::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONULL,
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumThreadWindows, GetClientRect, GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect,
     InternalGetWindowText, IsIconic, IsWindowVisible, IsZoomed, SetForegroundWindow,
     SetWindowLongW, SetWindowPlacement, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, GW_OWNER,
     HWND_NOTOPMOST, HWND_TOP, SET_WINDOW_POS_FLAGS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOOWNERZORDER, SWP_NOZORDER, SWP_SHOWWINDOW, SW_MAXIMIZE, SW_RESTORE, WINDOWPLACEMENT,
+    SWP_NOOWNERZORDER, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_MAXIMIZE, SW_RESTORE, WINDOWPLACEMENT,
     WS_EX_TOOLWINDOW, WS_MAXIMIZE,
 };
 
@@ -172,8 +173,22 @@ pub fn bring_own_window_to_front() {
         return;
     }
     if let Some(hwnd) = find_own_main_hwnd() {
+        // Windows lets a program come to the front that has just made an input,
+        // here a mouse that does not move.
+        let still = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
         // SAFETY: Windows checks the handle and may refuse, which is fine.
-        let _ = unsafe { SetForegroundWindow(hwnd) };
+        unsafe {
+            SendInput(&[still], std::mem::size_of::<INPUT>() as i32);
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+}
+
+/// Takes our window off the screen at once, while the last work is still done.
+pub fn hide_own_window() {
+    if let Some(hwnd) = find_own_main_hwnd() {
+        // SAFETY: Windows checks the handle.
+        let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
     }
 }
 

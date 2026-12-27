@@ -23,6 +23,8 @@ pub enum Chime {
     /// Nothing is recorded although it should be. And: it works again.
     Problem,
     Fixed,
+    /// A clip or screenshot could not be saved.
+    Failed,
 }
 
 const fn note(start: f32, len: f32, freq: f32, gain: f32) -> Note {
@@ -48,13 +50,15 @@ impl Chime {
             // Three low knocks, not to be taken for anything else.
             Self::Problem => const { &[note(0.0, 0.18, 440.0, 0.9), note(0.2, 0.18, 440.0, 0.9), note(0.4, 0.3, 311.13, 0.95)] },
             Self::Fixed => const { &[note(0.0, 0.14, 523.25, 0.5), note(0.1, 0.14, 659.25, 0.5), note(0.2, 0.24, 783.99, 0.55)] },
+            // Two low notes, falling.
+            Self::Failed => const { &[note(0.0, 0.16, 392.0, 0.55), note(0.12, 0.3, 261.63, 0.6)] },
         }
     }
 
     /// The switch in the settings it belongs to. None: only goes with all.
     fn switch(self) -> Option<UiSound> {
         Some(match self {
-            Self::Clip => UiSound::Clip,
+            Self::Clip | Self::Failed => UiSound::Clip,
             Self::Screenshot => UiSound::Screenshot,
             Self::Bookmark => UiSound::Bookmark,
             Self::RecordStart => UiSound::RecordStart,
@@ -95,7 +99,7 @@ pub fn set_sounds(cfg: &crate::config::AppConfig) {
 pub fn play(chime: Chime) {
     let switch = chime.switch();
     if ENABLED.load(Relaxed) && switch.is_none_or(|s| OFF.load(Relaxed) & (1 << s as u32) == 0) {
-        let own = OWN.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|o| Some(o.sound) == switch).cloned();
+        let own = OWN.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|o| chime != Chime::Failed && Some(o.sound) == switch).cloned();
         play_at(chime, own.as_ref(), VOLUME.load(Relaxed));
     }
 }
@@ -116,7 +120,7 @@ pub fn preview_sound(sound: UiSound, own: Option<&OwnSound>, volume_pct: u32) {
 }
 
 fn play_at(chime: Chime, own: Option<&OwnSound>, volume_pct: u32) {
-    static MADE: [OnceLock<Vec<[f32; 2]>>; 10] = [const { OnceLock::new() }; 10];
+    static MADE: [OnceLock<Vec<[f32; 2]>>; 11] = [const { OnceLock::new() }; 11];
     if volume_pct > 0 {
         let ours = || {
             MADE[chime as usize].get_or_init(|| match chime {
@@ -127,7 +131,7 @@ fn play_at(chime: Chime, own: Option<&OwnSound>, volume_pct: u32) {
         // One that is gone is no reason for silence.
         let sound = own.and_then(own_sounds::get).unwrap_or_else(|| ours());
         // Loudness is heard roughly by the square of the gain.
-        crate::audio_out::play(sound, (volume_pct as f32 / 100.0).powi(2));
+        crate::audio::out::play(sound, (volume_pct as f32 / 100.0).powi(2));
     }
 }
 

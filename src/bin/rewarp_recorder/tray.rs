@@ -13,8 +13,8 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_NOSOUND, NIIF_WARNING, NIM_ADD,
-    NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_NOSOUND, NIIF_RESPECT_QUIET_TIME,
+    NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
@@ -222,6 +222,19 @@ fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
     data
 }
 
+/// A warning from Windows beside the clock. For what somebody has to know
+/// while the window is closed. False while there is no icon to say it.
+pub(super) fn notify(title: &str, text: &str) -> bool {
+    let Some(hwnd) = tray_window() else { return false };
+    let mut data = icon_data(hwnd);
+    data.uFlags |= NIF_INFO;
+    data.dwInfoFlags = NIIF_WARNING | NIIF_RESPECT_QUIET_TIME;
+    put(&mut data.szInfoTitle, title);
+    put(&mut data.szInfo, text);
+    // SAFETY: the data is complete and says its size; the window is ours.
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool()
+}
+
 /// Adds the icon, and tries again later if that fails: Explorer may not be up
 /// yet, or too busy at sign-in to answer in time.
 fn add_icon(hwnd: HWND) {
@@ -252,7 +265,7 @@ unsafe extern "system" fn on_message(
     unsafe {
         match message {
             WM_TRAY_ICON => match lparam.0 as u32 {
-                WM_LBUTTONUP => window::open(),
+                WM_LBUTTONUP | NIN_BALLOONUSERCLICK => window::open(),
                 WM_MOUSEMOVE => window::get_ready(),
                 WM_RBUTTONUP => {
                     if let Some(core) = core {

@@ -11,7 +11,7 @@ use super::{is_mix_track_name, MuxedSample, MIX_TRACK_NAME};
 use crate::player::TrackSound;
 
 const UNNAMED_SOUND: &str = "Rewarp Audio";
-const NO_SOUND: &str = "The clip's audio could not be read, so nothing was saved.";
+pub(super) const NO_SOUND: &str = "The clip's audio could not be read, so nothing was saved.";
 pub(super) const NO_SILENCE: &str = "The muted part could not be silenced, so nothing was saved.";
 
 pub(super) fn shown_name(track: &ParsedTrack) -> &str {
@@ -113,11 +113,16 @@ impl<'a> SoundPlan<'a> {
         if sounds.iter_mut().filter_map(|sound| sound.has_sound(begin).then_some(())).count() == 0 {
             return Err(NO_SOUND.into());
         }
-        let layers = self.match_tracks(sounds)?.into_iter().filter_map(|(index, sound)| {
+        let sounds = self.match_tracks(sounds)?;
+        // Every track may be turned off; then the new one is silent.
+        let heard = |index: usize| !self.is_muted(index) && self.volume(index) > 0.0;
+        let missing = |index: &usize| heard(*index) && !sounds.iter().any(|(there, _)| there == index);
+        if (0..self.separate.len()).any(|index| missing(&index)) {
+            return Err(NO_SOUND.into());
+        }
+        let layers = sounds.into_iter().filter_map(|(index, sound)| {
             let volume = self.volume(index);
-            // Every track may be turned off; then the new one is silent.
-            let heard = !self.is_muted(index) && volume > 0.0;
-            heard.then(|| Layer::new(sound, volume, &self.muted_parts(index)))
+            heard(index).then(|| Layer::new(sound, volume, &self.muted_parts(index)))
         });
         Ok(Some(RemadeSound::new(name.to_string(), layers.collect(), pieces)))
     }
