@@ -74,6 +74,7 @@ Shared by all three binaries.
 | `ipc` + `ipc/` | UI ⇄ daemon message types, the pipe (`pipe`), and starting the recorder (`start`). |
 | `i18n` | Translations (English, German, Greek), one line each in `i18n/texts.rs`. |
 | `win_ffi` + `win_ffi/` | Win32 helpers, one file per topic: pickers, window state, monitors, keys, registry, timers. Look here before calling Windows directly. |
+| `borderless` | Makes a game in exclusive full screen borderless with Alt+Enter, for the overlay. |
 | `stats` + `stats/` | How busy the PC is: `nvidia` (NVML), `other_cards`, `counters` and `details` (Windows' own counters). `helper` puts the program with admin rights in place, `link` is the memory it writes to. |
 | `installed` | The entry in Windows' list of apps. |
 | `standby` | The window that waits hidden for up to 20 s so the tray can open Rewarp at once. |

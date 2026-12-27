@@ -81,7 +81,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         ui.ctx().request_repaint_after(Duration::from_millis(250));
     }
     card(ui, "", |ui| {
-        row(ui, "Show the overlay", tr_ui("Not in your clips. If a game in full screen hides it, set the game to borderless."), |ui| {
+        row(ui, "Show the overlay", tr_ui("Over your game, but not in your clips."), |ui| {
             if ui.add(Toggle::new(&mut state.snapshot.config.overlay.on, color::ACCENT_DEFAULT)).changed() {
                 let missing = matches!(state.settings.helper.stand, Some(Stand::Missing | Stand::Old));
                 if state.snapshot.config.overlay.on && missing {
@@ -112,6 +112,12 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
             let options = OverlayPlace::ALL.map(|place| (place, place.label()));
             if let Some(place) = kit::choice(ui, "overlay_place", state.snapshot.config.overlay.place, &options, DD_W) {
                 state.snapshot.config.overlay.place = place;
+                commit(state, now);
+            }
+        });
+        divider(ui);
+        row(ui, "Make full screen games borderless", tr_ui("Full screen hides the overlay. Presses Alt+Enter in the game once."), |ui| {
+            if ui.add(Toggle::new(&mut state.snapshot.config.overlay.borderless, color::ACCENT_DEFAULT)).changed() {
                 commit(state, now);
             }
         });

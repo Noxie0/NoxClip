@@ -318,6 +318,9 @@ group! {
         on: bool = false,
         mode: OverlayMode = OverlayMode::Advanced,
         place: OverlayPlace = OverlayPlace::TopLeft,
+        /// Games that have the screen to themselves are made borderless, or
+        /// nothing could be seen over them.
+        borderless: bool = true,
     }
 }
 

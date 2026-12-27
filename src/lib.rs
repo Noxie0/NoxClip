@@ -4,6 +4,7 @@
 // Recording.
 pub mod audio;
 pub mod auto_clip;
+pub mod borderless;
 pub mod capture;
 pub mod enhance;
 pub mod recorder;

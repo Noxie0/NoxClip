@@ -82,8 +82,10 @@ In **Settings → Hotkeys** you can set a key that shows or hides it, and one th
   only while the overlay is shown, and can be removed on the same page.
 - CPU temperature and power also need the [PawnIO](https://pawnio.eu) driver. NoxClip does not install
   it. Without it, those two values stay empty.
-- Nothing is put into the game. Because of that the overlay is not seen over games in exclusive full
-  screen; use borderless or windowed there.
+- Nothing is put into the game. Because of that the overlay cannot be seen over a game in exclusive
+  full screen. NoxClip makes such a game borderless: it presses Alt+Enter once and lets the window
+  fill the screen. You can switch that off on the same page. If a game does not know Alt+Enter, choose
+  borderless in its own settings.
 - GPU clock and power are only shown for NVIDIA cards.
 
 ## Keys

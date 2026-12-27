@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rewarp::borderless;
 use rewarp::canvas::{Canvas, Font, Rgb};
 use rewarp::config::{AppLanguage, OverlayMode, OverlayPlace, OverlaySettings};
 use rewarp::game_detector::shown_pid;
@@ -34,6 +35,8 @@ const LOOK_EVERY: Duration = Duration::from_millis(100);
 const READ_EVERY: Duration = Duration::from_millis(500);
 /// Between two tries to start the helper.
 const HELPER_EVERY: Duration = Duration::from_secs(15);
+/// Full screen has to last this long before a game is made borderless.
+const FULL_SCREEN_FOR: Duration = Duration::from_secs(2);
 
 /// In points.
 const LINE: f32 = 20.0;
@@ -61,15 +64,54 @@ fn width_of(mode: OverlayMode) -> f32 {
     }
 }
 
+/// Finds the moment to make a game borderless: once for each window, and not
+/// while it is still going into full screen.
+#[derive(Default)]
+struct Switch {
+    /// In full screen since then.
+    since: Option<(isize, Instant)>,
+    tried: Option<isize>,
+}
+
+impl Switch {
+    fn is_due(&mut self, game: isize, full_screen: bool, now: Instant) -> bool {
+        if !full_screen || self.tried == Some(game) {
+            self.since = None;
+            return false;
+        }
+        let since = self.since.filter(|(window, _)| *window == game).map_or(now, |(_, at)| at);
+        self.since = Some((game, since));
+        now.duration_since(since) >= FULL_SCREEN_FOR
+    }
+
+    fn look(&mut self, core: &Core, game: isize) {
+        if !self.is_due(game, borderless::has_screen_to_itself(), Instant::now()) || borderless::is_busy_with_keys() {
+            return;
+        }
+        self.tried = Some(game);
+        match borderless::make_borderless(game) {
+            Ok(()) => rewarp::log::info("overlay", "made the game borderless"),
+            Err(why) => {
+                rewarp::log::warn("overlay", &format!("not borderless: {why}"));
+                hold(core).push_event("Choose borderless in the game to see the overlay");
+            }
+        }
+    }
+}
+
 pub(super) fn run(core: &Core, stop: &AtomicBool) {
     rewarp::win_ffi::lower_thread_priority();
     let mut shown: Option<Shown> = None;
+    let mut switch = Switch::default();
     while !stopped(stop) {
         let (settings, language, game) = {
             let c = hold(core);
             (c.config.overlay.clone(), c.config.app.language, c.active_hwnd)
         };
         let game = game.filter(|game| settings.on && is_in_front(*game));
+        if let Some(game) = game.filter(|_| settings.borderless) {
+            switch.look(core, game);
+        }
         match (game, &mut shown) {
             (Some(game), Some(panel)) => panel.look(game, &settings, language),
             (Some(_), None) => match Shown::open() {
@@ -534,6 +576,19 @@ mod tests {
             Line::Graph(_) => "(graph)".to_owned(),
         };
         lines_of(mode, values, AppLanguage::English).iter().map(words).collect()
+    }
+
+    #[test]
+    fn a_game_is_made_borderless_once() {
+        let (mut switch, start) = (Switch::default(), Instant::now());
+        let after = |ms| start + Duration::from_millis(ms);
+        assert!(!switch.is_due(1, true, after(0)), "just began");
+        assert!(!switch.is_due(1, false, after(1_500)), "left by itself");
+        assert!(!switch.is_due(1, true, after(3_000)), "counts from the start again");
+        assert!(!switch.is_due(2, true, after(5_500)), "another window");
+        assert!(switch.is_due(2, true, after(7_500)));
+        switch.tried = Some(2);
+        assert!(!switch.is_due(2, true, after(20_000)), "the player wants it so");
     }
 
     #[test]

@@ -19,6 +19,7 @@ use std::thread;
 use std::time::Instant;
 
 use rewarp::audio::{play, Chime};
+use rewarp::borderless::has_screen_to_itself;
 use rewarp::config::{ScreenshotCard, SnipBar};
 use rewarp::screenshot::{
     capture_screens, local_time_now, save_png, screenshot_file_name, unique_screenshot_path, RawFrame,
@@ -33,7 +34,6 @@ use windows::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
     GetWindowLongW, IsIconic, IsWindowVisible, PeekMessageW, SetForegroundWindow, GWL_EXSTYLE, MSG, PM_REMOVE, WM_QUIT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
@@ -156,12 +156,6 @@ fn show_card(core: &Core, make: impl FnOnce(rewarp::config::AppLanguage, f32) ->
     if let Err(e) = spawned {
         rewarp::log::warn("card", &format!("no thread: {e}"));
     }
-}
-
-/// Exclusive full screen: a window on top would throw the game out of it.
-fn has_screen_to_itself() -> bool {
-    // SAFETY: only asks.
-    unsafe { SHQueryUserNotificationState() }.is_ok_and(|state| state == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
 
 /// What came of it, and the screen it was on.

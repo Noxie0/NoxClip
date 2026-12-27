@@ -326,6 +326,78 @@ fn ways() {
     }
 }
 
+/// Whether a window of ours can be seen over each kind of full screen, at the
+/// size of the screen and at another one. With `REWARP_TEST_SWITCH=1` the game
+/// is made borderless first.
+#[test]
+#[ignore]
+fn over_it() {
+    use windows::Win32::Foundation::COLORREF;
+    use windows::Win32::Graphics::Gdi::CreateSolidBrush;
+    see_real_pixels();
+    unsafe {
+        let _ = RoInitialize(RO_INIT_MULTITHREADED);
+        let (device, context) = gpu::create_device(None).unwrap();
+        let module = GetModuleHandleW(None).unwrap();
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(on_message),
+            hInstance: module.into(),
+            lpszClassName: w!("RewarpTestPanel"),
+            hbrBackground: CreateSolidBrush(COLORREF(0x00FF_00FF)),
+            ..Default::default()
+        };
+        RegisterClassW(&class);
+        let screen = screen_to_test();
+        for (mode, small) in [(Mode::Exclusive, false), (Mode::Optimized, false), (Mode::Optimized, true), (Mode::Borderless, false)] {
+            let mut area = screen;
+            if small {
+                (area.right, area.bottom) = (area.left + 1280, area.top + 720);
+            }
+            let (_game, game) = start_game(mode, area);
+            if std::env::var_os("REWARP_TEST_SWITCH").is_some() {
+                println!("  switch: {:?}", crate::borderless::make_borderless(game.0 as isize));
+            }
+            let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+            let now = crate::win_ffi::monitor_rect(screen_at(area)).unwrap();
+            let (x, y) = ((now.left + now.right) / 2 - 100, (now.top + now.bottom) / 2 - 100);
+            let panel = CreateWindowExW(style, w!("RewarpTestPanel"), w!("panel"), WS_POPUP, x, y, 200, 200, None, None, module, None).unwrap();
+            let _ = SetLayeredWindowAttributes(panel, COLORREF(0), 255, LWA_ALPHA);
+            let _ = ShowWindow(panel, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(panel, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            let exclusive = SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN);
+            let (mut dup, mut seen, mut panels) = (None, Seen::default(), 0);
+            let end = Instant::now() + Duration::from_millis(1500);
+            while Instant::now() < end {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&msg);
+                }
+                if dup.is_none() {
+                    dup = duplicate_monitor(&device, crate::game_detector::monitor_for_hwnd(game.0 as isize), false).ok();
+                }
+                let Some(d) = dup.clone() else { continue };
+                let (mut info, mut res) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
+                match d.AcquireNextFrame(8, &mut info, &mut res) {
+                    Ok(()) => {
+                        if info.LastPresentTime != 0 {
+                            seen.colours.clear();
+                            seen.look(&device, &context, &res.unwrap().cast().unwrap());
+                            panels += u32::from(seen.colours.iter().any(|c| c[0] > 250 && c[1] < 5 && c[2] > 250));
+                        }
+                        let _ = d.ReleaseFrame();
+                    }
+                    Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {}
+                    Err(_) => dup = None,
+                }
+            }
+            println!(
+                "{mode:?} small={small} screen now {}x{}: D3D full screen {exclusive}, game in front {}, panel in {panels} of {} pictures",
+                now.right - now.left, now.bottom - now.top, GetForegroundWindow() == game, seen.pictures,
+            );
+            let _ = DestroyWindow(panel);
+        }
+    }
+}
 /// The real thing, at the pace of a recording. Most pictures must be new ones
 /// and none black, whatever kind of full screen it is.
 #[test]
