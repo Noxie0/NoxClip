@@ -6,7 +6,7 @@ Rewarp is two Windows programs built from one Cargo package, and a Setup.
 |---|---|---|
 | `rewarp.exe` | `src/bin/rewarp/` | The window: library, player, editor, settings. |
 | `rewarp-recorder.exe` | `src/bin/rewarp_recorder/` | Windowless background service: capture, replay buffer, saving clips, the clip database. |
-| `Rewarp-Setup-x64.exe` | `installer/setup.iss` | Setup, made with [Inno Setup](https://jrsoftware.org/isinfo.php) by `tools/setup.ps1`. Installs, updates and removes both programs for one user, without an administrator. Closes them the way the tray menu does and never touches clips. `tools/test-setup.ps1` tries it out. |
+| `Rewarp-Setup-x64.exe` | `installer/setup.iss` | Setup, made with [Inno Setup](https://jrsoftware.org/isinfo.php) by `tools/setup.ps1`. Its window is in `installer/window.pas`. Installs, updates and removes both programs for one user, without an administrator. Closes them the way the tray menu does and never touches clips. `tools/test-setup.ps1` tries it out. |
 
 The UI and the daemon talk over a named pipe using the types in `src/ipc.rs`
 (`Request` → daemon, `Reply` with a state snapshot ← daemon). The UI

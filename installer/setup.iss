@@ -39,18 +39,16 @@ MinVersion=10.0.19041
 
 DefaultDirName={code:ProgramFolder}
 UsePreviousAppDir=no
-UsePreviousTasks=no
 DirExistsWarning=no
-CloseApplications=yes
-RestartApplications=no
+; It closes Rewarp itself, and nothing else.
+CloseApplications=no
 Uninstallable=not IsPortable
 UninstallDisplayName=Rewarp
 UninstallDisplayIcon={app}\Rewarp.exe
 
-; The folder, what to add, done. An update only has the page before it starts.
+; One page before it starts and none after it, see installer\window.pas.
 DisableDirPage=no
 DisableProgramGroupPage=yes
-DisableReadyPage=yes
 DisableFinishedPage=yes
 
 ; The colours of the app.
@@ -63,21 +61,7 @@ SetupIconFile=assets\icon.ico
 [Messages]
 SetupAppTitle=Rewarp Setup
 SetupWindowTitle=Rewarp Setup
-WizardSelectDir=Install Rewarp
-SelectDirDesc=Version {#Version}
-SelectDirLabel3=Rewarp will be installed in this folder.
-SelectDirBrowseLabel=Click Next to go on, or Browse to choose another folder.
-WizardSelectTasks=Install Rewarp
-SelectTasksDesc=Version {#Version}
-SelectTasksLabel2=Choose what to add, then click Install.
-WizardReady=Update Rewarp
-ReadyLabel1=Rewarp will be updated to version {#Version}.
-ReadyLabel2b=Your clips and settings stay.
-WizardPreparing=Rewarp can't be installed yet
-PreparingDesc=Version {#Version}
-CannotContinue=Then start Setup again.
-WizardInstalling=Installing Rewarp
-InstallingLabel=This takes a few seconds.
+ErrorTitle=Rewarp Setup
 ExitSetupMessage=Rewarp is not installed yet. Exit Setup?
 UninstallAppTitle=Rewarp
 UninstallAppFullTitle=Remove Rewarp
@@ -86,11 +70,6 @@ WizardUninstalling=Removing Rewarp
 UninstallStatusLabel=This takes a few seconds.
 StatusUninstalling=Removing Rewarp
 UninstalledAll=Rewarp is removed. Your clips are still there.
-
-[Tasks]
-Name: desktop; Description: "Desktop shortcut"
-Name: startmenu; Description: "Start menu shortcut"
-Name: startup; Description: "Start with Windows"
 
 [InstallDelete]
 ; Left by the Setup of 2.5.5 and before.
@@ -101,12 +80,10 @@ Type: files; Name: "{app}\rewarp-recorder.exe.*.replaced"
 [Files]
 Source: "dist\rewarp.exe"; DestDir: "{app}"; DestName: "Rewarp.exe"; Flags: ignoreversion
 Source: "dist\rewarp-recorder.exe"; DestDir: "{app}"; DestName: "Rewarp-Recorder.exe"; Flags: ignoreversion
-; The settings from when Rewarp was called Rewind.
-Source: "{userappdata}\Rewind\*"; DestDir: "{userappdata}\Rewarp"; Excludes: "\updates,\logs"; Flags: external recursesubdirs createallsubdirs skipifsourcedoesntexist onlyifdoesntexist uninsneveruninstall; Check: WasRewind
 
 [Icons]
-Name: "{autodesktop}\Rewarp"; Filename: "{app}\Rewarp.exe"; WorkingDir: "{app}"; Check: Wants('desktop', ExpandConstant('{autodesktop}\Rewarp.lnk'))
-Name: "{autoprograms}\Rewarp\Rewarp"; Filename: "{app}\Rewarp.exe"; WorkingDir: "{app}"; Check: Wants('startmenu', ExpandConstant('{autoprograms}\Rewarp\Rewarp.lnk'))
+Name: "{autodesktop}\Rewarp"; Filename: "{app}\Rewarp.exe"; WorkingDir: "{app}"; Check: OnDesktop
+Name: "{autoprograms}\Rewarp\Rewarp"; Filename: "{app}\Rewarp.exe"; WorkingDir: "{app}"; Check: InStartMenu
 
 [Registry]
 ; The same entry as the switch in Rewarp's settings makes.
@@ -140,15 +117,18 @@ const
   BM_CLICK = $00F5;
 
 var
-  { Rewarp was in the folder before. }
+  { Rewarp is there already. }
   Updates: Boolean;
-  { Its settings are still in the folder of Rewind. }
-  TakesRewind: Boolean;
   { A task started it with Windows. }
   HadTask: Boolean;
+  { Why it can't go on. }
+  Problem: String;
   { When removing: the settings go too. }
   Forgets: Boolean;
+  { Never seen. The window only reacts during a wait while this page is up. }
   Closing: TOutputMarqueeProgressWizardPage;
+
+#include "window.pas"
 
 function OpenEvent(Access: Cardinal; Inherit: Boolean; Name: String): THandle;
   external 'OpenEventW@kernel32.dll stdcall';
@@ -204,14 +184,24 @@ end;
 { ---- What it gets ---- }
 
 { An update does not bring back a shortcut somebody removed. }
-function Wants(Task, Shortcut: String): Boolean;
+function GetsShortcut(Switch: Integer; Shortcut: String): Boolean;
 begin
   if IsPortable then
     Result := False
   else if Updates then
-    Result := FileExists(Shortcut)
+    Result := FileExists(ExpandConstant(Shortcut))
   else
-    Result := WizardIsTaskSelected(Task);
+    Result := IsOn[Switch];
+end;
+
+function OnDesktop: Boolean;
+begin
+  Result := GetsShortcut(DesktopSwitch, '{autodesktop}\Rewarp.lnk');
+end;
+
+function InStartMenu: Boolean;
+begin
+  Result := GetsShortcut(StartMenuSwitch, '{autoprograms}\Rewarp\Rewarp.lnk');
 end;
 
 function HasTask: Boolean;
@@ -227,12 +217,7 @@ begin
   else if Updates then
     Result := HadTask and not HasTask
   else
-    Result := WizardIsTaskSelected('startup');
-end;
-
-function WasRewind: Boolean;
-begin
-  Result := TakesRewind;
+    Result := IsOn[StartupSwitch];
 end;
 
 function OpensRewarp: Boolean;
@@ -314,20 +299,8 @@ begin
   else begin
     SuppressibleMsgBox('Your version of Rewarp starts through a Windows task. The new one does not need it.' + #13#10#13#10 +
       'Windows will now ask for permission to remove the task.', mbInformation, MB_OK, IDOK);
-    ShellExec('runas', ExpandConstant('{srcexe}'), RemovesTask, '', SW_SHOW, ewWaitUntilTerminated, Code);
-  end;
-end;
-
-{ Up to 2.0.3 Rewarp was called Rewind. BioBuch's Rewind has the same names but
-  another publisher. Its uninstaller closes it and keeps the settings. }
-procedure RemoveRewind;
-var
-  Publisher: String;
-  Code: Integer;
-begin
-  if RegQueryStringValue(HKCU, AppsKey + 'Rewind', 'Publisher', Publisher) and (Publisher = 'reqonn') then begin
-    Exec(Registered('Rewind') + '\Rewind-Uninstall.exe', '--uninstall --quiet', '', SW_SHOW, ewWaitUntilTerminated, Code);
-    TakesRewind := not DirExists(ExpandConstant('{userappdata}\Rewarp'));
+    if not ShellExec('runas', ExpandConstant('{srcexe}'), RemovesTask, '', SW_SHOW, ewWaitUntilTerminated, Code) then
+      Log('No permission to remove the task: ' + SysErrorMessage(Code));
   end;
 end;
 
@@ -352,32 +325,48 @@ end;
 
 procedure InitializeWizard;
 begin
-  Closing := CreateOutputMarqueeProgressPage('Installing Rewarp', 'Version {#Version}');
-  Closing.SetText('Closing Rewarp', '');
+  Updates := HasRewarp(WizardDirValue);
+  Closing := CreateOutputMarqueeProgressPage('', '');
+  MakeWindow;
 end;
 
+{ Of the pages before it starts, the one that checks the folder, or for an
+  update the last one. }
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := ((PageID = wpSelectDir) or (PageID = wpSelectTasks)) and
-    ((AskedFor <> '') or HasRewarp(WizardDirValue));
-end;
-
-{ Without a list the page only has its one line. }
-function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
-begin
-  Result := '';
+  Result := ((PageID = wpSelectDir) and Updates) or ((PageID = wpReady) and not Updates);
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
-  if CurPageID = wpSelectTasks then
-    WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
-  if CurPageID = wpReady then begin
-    WizardForm.NextButton.Caption := 'Update';
-    { Rewarp asked for it, so nobody has to click. }
-    if AskedFor <> '' then
-      PostMessage(WizardForm.NextButton.Handle, BM_CLICK, 0, 0);
+  case CurPageID of
+    wpSelectDir, wpReady: begin
+      Problem := '';
+      ShowStart;
+      { Rewarp asked for it, so nobody has to click. }
+      if (AskedFor <> '') and Updates and not WizardSilent then
+        PostMessage(WizardForm.NextButton.Handle, BM_CLICK, 0, 0);
+    end;
+    wpPreparing:
+      if Problem = '' then
+        ShowWork('Closing Rewarp')
+      else
+        ShowProblem(Problem);
+    wpInstalling:
+      ShowWork('This takes a few seconds');
   end;
+end;
+
+procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
+begin
+  ShowProgress(CurProgress, MaxProgress);
+end;
+
+{ Nothing is done yet, so there is nothing to ask either. }
+procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
+begin
+  if CurPageID <> wpInstalling then
+    Confirm := False;
 end;
 
 { Whether files can be made in the folder, or in the one it will be in. }
@@ -397,7 +386,6 @@ var
   Closed: Boolean;
 begin
   Result := '';
-  Updates := HasRewarp(WizardDirValue);
   if not CanWrite(WizardDirValue) then
     Result := 'Only an administrator can change this folder. Choose another one, or right-click Setup and choose "Run as administrator".'
   else if FindWindowByWindowName('Rewarp Photo') <> 0 then
@@ -410,13 +398,12 @@ begin
         RemoveTaskAsAdmin;
       Closed := CloseRewarp;
       if not Closed then
-        Result := 'Rewarp is still running. Right-click its icon in the taskbar and choose Quit Rewarp first.'
-      else
-        RemoveRewind;
+        Result := 'Rewarp is still running. Right-click its icon in the taskbar and choose Quit Rewarp first.';
     finally
       Closing.Hide;
     end;
   end;
+  Problem := Result;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
