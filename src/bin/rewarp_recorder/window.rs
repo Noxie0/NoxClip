@@ -49,14 +49,6 @@ fn in_background(busy: &'static AtomicBool, job: impl FnOnce() + Send + 'static)
     }
 }
 
-/// Has the virus scanner look at the window's program now, rather than when
-/// somebody wants to open it.
-pub(super) fn have_it_scanned() {
-    if let Some(Ok(mut child)) = command().map(|mut c| c.arg(standby::SCAN_ARG).spawn()) {
-        let _ = child.wait();
-    }
-}
-
 /// After an update the old window may still be open. It can only be closed from
 /// here: with admin rights it does not listen to Setup.
 pub(super) fn close_outdated() {

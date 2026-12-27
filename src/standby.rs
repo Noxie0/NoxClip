@@ -15,8 +15,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 /// Starts the window hidden, waiting for [`wake`].
 pub const ARG: &str = "--ready";
-/// Starts the program only to end at once.
-pub const SCAN_ARG: &str = "--scan";
 /// Shows only the photo editor, with the picture named after it.
 pub const PHOTO_ARG: &str = "--photo";
 /// How long a window waits before it goes away.
