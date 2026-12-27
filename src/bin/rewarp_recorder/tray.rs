@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetMessageW, KillTimer, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     SetTimer, TranslateMessage, HICON, IDI_APPLICATION, MSG, MSGFLT_ALLOW, SW_SHOWNORMAL, WINDOW_EX_STYLE,
-    WM_APP, WM_CLOSE, WM_DESTROY, WM_DRAWITEM, WM_HOTKEY, WM_INPUT, WM_LBUTTONUP, WM_MEASUREITEM,
+    WM_APP, WM_CLOSE, WM_DESTROY, WM_DRAWITEM, WM_HOTKEY, WM_LBUTTONUP, WM_MEASUREITEM,
     WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
 };
 
@@ -74,7 +74,6 @@ pub(super) fn run(core: &Core) -> Result<(), String> {
     // hotkeys and messages.
     unsafe {
         hotkeys::register_all_hotkeys(hwnd, &config);
-        hotkeys::register_raw_keyboard_input(hwnd);
     }
     if let Some(icon) = create_hicon_from_rgba(&render_icon_rgba(ICON_SIZE), ICON_SIZE, ICON_SIZE) {
         ICON.store(icon.0 as isize, Ordering::Release);
@@ -238,10 +237,6 @@ unsafe extern "system" fn on_message(
             }
             WM_TIMER if wparam.0 == ICON_TIMER => add_icon(hwnd),
             WM_HOTKEY => hotkeys::hotkey_message(wparam.0 as i32),
-            WM_INPUT => {
-                hotkeys::handle_raw_input(lparam);
-                return DefWindowProcW(hwnd, message, wparam, lparam);
-            }
             WM_REBIND_HOTKEYS | WM_RETRY_HOTKEYS => {
                 if let Some(core) = core {
                     let config = hold(core).config.clone();

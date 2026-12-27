@@ -1,8 +1,8 @@
-//! Hotkeys: registered with Windows, and read from raw keyboard input as well
-//! because some games swallow the registered ones. Programs like the NVIDIA
-//! overlay can keep both from us, so the keys are also looked at directly.
-//! While a program that runs as administrator is in front, only the registered
-//! ones arrive. Push to talk lives here too.
+//! Hotkeys: registered with Windows, and their keys are looked at directly as
+//! well, because some games and programs like the NVIDIA overlay keep the
+//! registered ones from us. Only those keys and the modifiers are looked at,
+//! never what somebody types. While a program that runs as administrator is in
+//! front, only the registered ones arrive. Push to talk lives here too.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY};
 use windows::Win32::System::SystemInformation::GetTickCount;
@@ -45,6 +45,11 @@ fn key_is_down(vk: u16) -> bool {
     unsafe { GetAsyncKeyState(i32::from(vk)) < 0 }
 }
 
+/// Down now, or pressed and let go again since it was last asked about.
+fn key_was_pressed(vk: u16) -> bool {
+    unsafe { GetAsyncKeyState(i32::from(vk)) != 0 }
+}
+
 /// The hotkeys in use: modifiers and key.
 static HOTKEYS: Mutex<Vec<(Hotkey, u32, u32)>> = Mutex::new(Vec::new());
 
@@ -53,12 +58,6 @@ static TAKEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 pub(super) fn taken_hotkeys() -> Vec<String> {
     TAKEN.lock().map(|taken| taken.clone()).unwrap_or_default()
-}
-
-pub(super) unsafe fn register_raw_keyboard_input(hwnd: HWND) {
-    // Any keyboard, also while another program is in front.
-    let keyboards = RAWINPUTDEVICE { usUsagePage: 0x01, usUsage: 0x06, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd };
-    let _ = RegisterRawInputDevices(&[keyboards], std::mem::size_of::<RAWINPUTDEVICE>() as u32);
 }
 
 pub(super) unsafe fn unregister_all_hotkeys(hwnd: HWND) {
@@ -177,7 +176,7 @@ pub(super) fn hotkey_message(id: i32) {
     }
 }
 
-/// A key press arrives up to three times (hotkey, raw input, watched keys), with
+/// A key press can arrive twice (registered hotkey and watched keys), with
 /// the time of the press (ms since Windows started), which tells them apart from a
 /// second press even when this thread was held up in between. Each key counts by
 /// itself: with a modifier just let go, the later ones could mean another hotkey.
@@ -239,56 +238,6 @@ fn run(action: Hotkey, core: &'static Arc<Mutex<DaemonCore>>, at: i64) {
     }
 }
 
-/// Which keys are down, going by raw input.
-struct Keys {
-    down: [bool; 256],
-    /// Time of each key's last "down" message. A held key repeats them; after
-    /// a longer pause its "up" got lost (lock screen, admin prompt).
-    down_at: [u32; 256],
-}
-
-impl Keys {
-    /// Takes in a message. For a key that was just pressed: the modifiers held
-    /// with it.
-    fn change(&mut self, vk: u8, is_up: bool, time: u32) -> Option<u32> {
-        let key = usize::from(vk);
-        let was_down = std::mem::replace(&mut self.down[key], !is_up);
-        let is_modifier = MODIFIERS.iter().any(|(_, keys)| keys.iter().any(|k| k.0 == u16::from(vk)));
-        if is_modifier || is_up {
-            return None;
-        }
-        let last = std::mem::replace(&mut self.down_at[key], time);
-        let repeats = was_down && time.wrapping_sub(last) < 1_200;
-        (!repeats).then(|| modifiers(|k| self.down[usize::from(k)]))
-    }
-}
-
-pub(super) unsafe fn handle_raw_input(lparam: LPARAM) {
-    static KEYS: Mutex<Keys> = Mutex::new(Keys { down: [false; 256], down_at: [0; 256] });
-
-    // One RAWINPUT holds any keyboard packet, so a single fixed-size read is
-    // enough and avoids the usual two-call size negotiation.
-    let mut raw: RAWINPUT = std::mem::zeroed();
-    let head = std::mem::size_of::<RAWINPUTHEADER>() as u32;
-    let mut size = std::mem::size_of::<RAWINPUT>() as u32;
-    let handle = HRAWINPUT(lparam.0 as *mut _);
-    let copied = GetRawInputData(handle, RID_INPUT, Some(std::ptr::from_mut(&mut raw).cast()), &mut size, head);
-    if copied == u32::MAX || copied < head || raw.header.dwType != RIM_TYPEKEYBOARD.0 {
-        return;
-    }
-    let key = raw.data.keyboard;
-    let Some(vk) = u8::try_from(key.VKey).ok().filter(|vk| *vk != 0) else { return };
-    let is_up = u32::from(key.Flags) & RI_KEY_BREAK != 0;
-    if !is_up && u32::from(vk) == PTT_VK.load(Ordering::Relaxed) {
-        push_to_talk_pressed(vk.into());
-    }
-    let held = KEYS.lock().ok().and_then(|mut keys| keys.change(vk, is_up, GetMessageTime() as u32));
-    // A modifier whose "up" got lost does not count.
-    let Some(held) = held.map(|held| held & modifiers(key_is_down)) else { return };
-    let time = GetMessageTime() as u32;
-    key_pressed(held, vk.into(), (time, time));
-}
-
 /// The hotkeys' own keys, looked at directly.
 #[derive(Default)]
 struct Watched(Vec<(u32, bool)>);
@@ -327,7 +276,7 @@ pub(super) fn watch_hotkeys(stop: &AtomicBool) {
         let talk = PTT_VK.load(Ordering::Relaxed);
         let now = unsafe { GetTickCount() };
         let keys = hotkeys.iter().map(|(.., vk)| *vk).chain((talk != 0).then_some(talk));
-        for vk in watched.went_down(keys, |vk| key_is_down(vk as u16)) {
+        for vk in watched.went_down(keys, |vk| key_was_pressed(vk as u16)) {
             if vk == talk {
                 push_to_talk_pressed(vk as u16);
             }
@@ -345,7 +294,7 @@ mod tests {
     fn one_press_is_not_taken_for_two() {
         let at = |time| (time, time);
         assert!(same_press(at(1_000), at(1_000)));
-        assert!(same_press(at(1_016), at(1_000)), "raw input may carry the earlier time");
+        assert!(same_press(at(1_016), at(1_000)), "the later one may carry the earlier time");
         assert!(!same_press(at(1_000), at(1_400)));
         assert!(same_press(at(u32::MAX - 5), at(10)), "the clock wraps after 49 days");
         // Noticed late on a busy PC, but it happened somewhere in between.
@@ -431,20 +380,5 @@ mod tests {
         assert_eq!(look(true), 0, "held down");
         assert_eq!(look(false), 0);
         assert_eq!(look(true), 1);
-    }
-
-    #[test]
-    fn keys_count_once_and_with_what_is_held() {
-        let mut keys = Keys { down: [false; 256], down_at: [0; 256] };
-        let (ctrl, shift, c) = (VK_LCONTROL.0 as u8, VK_SHIFT.0 as u8, b'C');
-        assert_eq!(keys.change(ctrl, false, 10), None);
-        assert_eq!(keys.change(shift, false, 20), None);
-        assert_eq!(keys.change(c, false, 30), Some(MOD_CONTROL.0 | MOD_SHIFT.0));
-        assert_eq!(keys.change(c, false, 530), None, "held down");
-        assert_eq!(keys.change(c, false, 560), None);
-        assert_eq!(keys.change(c, true, 600), None);
-        assert_eq!(keys.change(ctrl, true, 610), None);
-        assert_eq!(keys.change(c, false, 700), Some(MOD_SHIFT.0));
-        assert_eq!(keys.change(c, false, 5_000), Some(MOD_SHIFT.0), "its \"up\" got lost");
     }
 }

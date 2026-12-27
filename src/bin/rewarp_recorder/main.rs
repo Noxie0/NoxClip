@@ -40,13 +40,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU,
     VK_RSHIFT, VK_RWIN, VK_SHIFT,
 };
-use windows::Win32::UI::Input::{
-    GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
-    RIDEV_INPUTSINK, RID_INPUT, RIM_TYPEKEYBOARD,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetMessagePos, RI_KEY_BREAK, WM_APP,
-};
+use windows::Win32::UI::WindowsAndMessaging::{GetMessagePos, WM_APP};
 
 use rewarp::audio::{
     enumerate_active_audio_apps, enumerate_input_devices, enumerate_output_devices, play,
