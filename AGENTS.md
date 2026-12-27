@@ -10,8 +10,9 @@ look.
 powershell -ExecutionPolicy Bypass -File tools/check.ps1
 ```
 
-It runs `cargo check --all-targets` with warnings as errors, `cargo clippy` for
-likely bugs, then `cargo test --workspace`. All must pass.
+It runs `cargo check` with warnings as errors, for all targets and once more as
+it is released, `cargo clippy` for likely bugs, then `cargo test --workspace`.
+All must pass.
 
 Do not run `cargo fmt` on whole files: the existing code is not rustfmt-clean
 and a whole-file format buries the real change. Format only what you touch.

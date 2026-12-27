@@ -42,6 +42,11 @@ jobs:
         env:
           RUSTFLAGS: -Dwarnings
 
+      - name: Check it as it is released
+        run: cargo check --release --locked
+        env:
+          RUSTFLAGS: -Dwarnings
+
       - name: Look for likely bugs
         run: cargo clippy --workspace --all-targets --locked -- -A clippy::all -D clippy::correctness -D clippy::suspicious
 

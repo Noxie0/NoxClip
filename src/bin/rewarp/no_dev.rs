@@ -6,6 +6,7 @@ pub fn boot_mark(_: &str) {}
 pub fn frame_mark(_: &egui::Context, _: &eframe::Frame) {}
 pub fn logging() -> bool { false }
 pub fn steady() -> bool { false }
+pub fn v_sync() -> bool { true }
 pub fn maximized() -> bool { false }
 pub fn window_size() -> Option<[f32; 2]> { None }
 pub fn strip_hover() -> Option<f32> { None }
