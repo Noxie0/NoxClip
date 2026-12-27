@@ -1,5 +1,4 @@
-//! Threads that keep running, work that must be finished before the end, and
-//! the care for "start with Windows".
+//! Threads that keep running and work that must finish before shutdown.
 
 use std::any::Any;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -9,7 +8,6 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use rewarp::log;
-use rewarp::win_ffi::switched_in_windows;
 use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
 };
@@ -21,22 +19,83 @@ const LONGEST_WAIT: Duration = Duration::from_secs(5);
 /// Something that ran this long is not in a crash loop.
 const RAN_WELL: Duration = Duration::from_secs(60);
 
-/// How soon a sleeping thread notices the stop.
-const STOP_CHECK: Duration = Duration::from_millis(250);
+/// One waiting worker per signal. A change during work is remembered, and
+/// several changes need only one fresh look.
+pub(super) struct Signal(Mutex<bool>, Condvar);
+
+impl Signal {
+    pub(super) const fn new() -> Self {
+        Self(Mutex::new(false), Condvar::new())
+    }
+
+    pub(super) fn wake(&self) {
+        *hold(&self.0) = true;
+        self.1.notify_one();
+    }
+
+    pub(super) fn wait(&self, timeout: Option<Duration>) {
+        let pending = hold(&self.0);
+        let mut pending = match timeout {
+            Some(limit) => self.1.wait_timeout_while(pending, limit, |p| !*p)
+                .unwrap_or_else(|e| e.into_inner()).0,
+            None => self.1.wait_while(pending, |p| !*p).unwrap_or_else(|e| e.into_inner()),
+        };
+        *pending = false;
+    }
+}
+
+pub(super) static GAME_CHANGE: Signal = Signal::new();
+pub(super) static STATUS_CHANGE: Signal = Signal::new();
+pub(super) static VIDEO_CHANGE: Signal = Signal::new();
+pub(super) static AUDIO_CHANGE: Signal = Signal::new();
+pub(super) static FIRST_PACKET: Signal = Signal::new();
+
+pub(super) fn source_changed() {
+    STATUS_CHANGE.wake();
+    VIDEO_CHANGE.wake();
+    AUDIO_CHANGE.wake();
+}
+
+static END: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
+
+pub(super) fn stop_workers(stop: &AtomicBool) {
+    {
+        let _guard = hold(&END.0);
+        stop.store(true, Ordering::Release);
+        END.1.notify_all();
+    }
+    GAME_CHANGE.wake();
+    source_changed();
+    FIRST_PACKET.wake();
+    super::hotkeys::wake_hotkeys();
+}
 
 /// A flag that is set for as long as this lives, also when a panic ends it.
-pub(super) struct Claim(&'static AtomicBool);
+pub(super) struct Claim {
+    flag: &'static AtomicBool,
+    notify: Option<&'static Signal>,
+}
 
 impl Claim {
     /// `None` if somebody else has it.
     pub(super) fn take(flag: &'static AtomicBool) -> Option<Self> {
-        (!flag.swap(true, Ordering::AcqRel)).then_some(Self(flag))
+        // Construct only on success. Dropping a rejected claim would release
+        // the original one, including a probe that still owns the encoder.
+        (!flag.swap(true, Ordering::AcqRel)).then(|| Self { flag, notify: None })
+    }
+
+    pub(super) fn wake_on_release(mut self, signal: &'static Signal) -> Self {
+        self.notify = Some(signal);
+        self
     }
 }
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        self.flag.store(false, Ordering::Release);
+        if let Some(signal) = self.notify {
+            signal.wake();
+        }
     }
 }
 
@@ -138,19 +197,15 @@ fn doubled(wait: Duration, longest: Duration) -> Duration {
     (wait * 2).min(longest)
 }
 
+/// Let a clip include the seconds after the key, unless shutdown needs it now.
+pub(super) fn wait_for_more(core: &Core, how_long: Duration) {
+    let _waited = END.1.wait_timeout_while(hold(&END.0), how_long, |_| !hold(core).shutting_down);
+}
+
 /// Sleeps, but not past a stop. False if there was one.
 pub(super) fn sleep_unless_stopped(stop: &AtomicBool, how_long: Duration) -> bool {
-    let end = Instant::now() + how_long;
-    loop {
-        if stopped(stop) {
-            return false;
-        }
-        let left = end.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return true;
-        }
-        thread::sleep(left.min(STOP_CHECK));
-    }
+    let _waited = END.1.wait_timeout_while(hold(&END.0), how_long, |_| !stopped(stop));
+    !stopped(stop)
 }
 
 /// Waits for threads, but not for ever: one stuck in a driver must not keep
@@ -159,52 +214,19 @@ pub(super) fn join_all(threads: Vec<JoinHandle<()>>, at_most: Duration) -> bool 
     let end = Instant::now() + at_most;
     let mut all = true;
     for handle in threads {
-        while !handle.is_finished() && Instant::now() < end {
-            thread::sleep(Duration::from_millis(5));
-        }
-        if handle.is_finished() {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+        use windows::Win32::System::Threading::WaitForSingleObject;
+
+        let left = end.saturating_duration_since(Instant::now()).as_millis() as u32;
+        // SAFETY: the JoinHandle keeps the thread handle alive during the wait.
+        if unsafe { WaitForSingleObject(HANDLE(handle.as_raw_handle()), left) } == WAIT_OBJECT_0 {
             let _ = handle.join();
         } else {
             all = false;
         }
     }
     all
-}
-
-const STARTUP_CHECK: Duration = Duration::from_secs(30 * 60);
-
-/// The setting, or what was switched in Windows' own list after it. On is only
-/// taken over at the start: right after switching it off in Rewarp, the list may
-/// still say on.
-fn starts_with_windows(setting: bool, in_windows: Option<bool>, at_start: bool) -> bool {
-    match in_windows {
-        Some(false) => false,
-        Some(true) if at_start => true,
-        _ => setting,
-    }
-}
-
-/// Takes over what was switched in Windows' own list. The recorder only reads
-/// it: the entry itself is made by Setup and by the switch in the window.
-pub(super) fn follow_startup_list(core: &Core, stop: &AtomicBool) {
-    let Ok(program) = std::env::current_exe() else {
-        log::warn("startup", "our own path is unknown; the startup list is not followed");
-        return;
-    };
-    let mut at_start = true;
-    while !stopped(stop) {
-        let setting = hold(core).config.app.start_with_windows;
-        let in_windows = switched_in_windows(&program);
-        let on = starts_with_windows(setting, in_windows, at_start);
-        if on != setting {
-            log::info("startup", &format!("switched {} in the list of Windows", if on { "on" } else { "off" }));
-            let mut c = hold(core);
-            c.config.app.start_with_windows = on;
-            c.save_settings();
-        }
-        at_start = false;
-        sleep_unless_stopped(stop, STARTUP_CHECK);
-    }
 }
 
 #[cfg(test)]
@@ -221,23 +243,6 @@ mod tests {
             wait = doubled(wait, LONGEST_WAIT);
         }
         assert_eq!(seen, [250, 500, 1000, 2000, 4000, 5000, 5000]);
-    }
-
-    #[test]
-    fn what_was_switched_last_counts() {
-        // Setting, Windows' list, at the start: on afterwards?
-        for (setting, in_windows, at_start, on) in [
-            (true, None, true, true),
-            (false, None, true, false),
-            (true, Some(true), false, true),
-            (true, Some(false), true, false),
-            (true, Some(false), false, false),
-            (false, Some(false), true, false),
-            (false, Some(true), true, true),
-            (false, Some(true), false, false),
-        ] {
-            assert_eq!(starts_with_windows(setting, in_windows, at_start), on, "{setting} {in_windows:?} {at_start}");
-        }
     }
 
     #[test]
@@ -262,8 +267,19 @@ mod tests {
         let first = Claim::take(&FLAG);
         assert!(first.is_some());
         assert!(Claim::take(&FLAG).is_none());
+        assert!(Claim::take(&FLAG).is_none(), "a failed claim did not give the first one back");
         drop(first);
         assert!(Claim::take(&FLAG).is_some());
+    }
+
+    #[test]
+    fn a_change_before_the_wait_is_consumed_once() {
+        let signal = Signal::new();
+        signal.wake();
+        signal.wake();
+        assert!(*hold(&signal.0));
+        signal.wait(Some(Duration::ZERO));
+        assert!(!*hold(&signal.0));
     }
 
     #[test]

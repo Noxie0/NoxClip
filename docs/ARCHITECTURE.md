@@ -21,13 +21,15 @@ keeps running if the daemon restarts.
 | `capture_loop`, `audio_loop` | Feed picture and sound into the replay buffer. Both take what to record from `Live`, which looks at the core now and then without waiting for it. |
 | `saving`, `recording`, `screenshot` | Write a clip, a full recording or a still. |
 | `snip` + `snip/` | The screenshot key: `overlay` freezes the screen to mark an area or window (`choice`), then it is copied, saved and shown in a `card`, or recorded by `filming` (`DaemonCore::begin_area`: the capture cuts that part out). The quick key takes everything at once (`screenshot`). Win+Shift+S and Print Screen open it when Rewarp is the default app for `ms-screenclip` (`screenshot::app` in the library). |
-| `screen_words` | Reads the middle of the picture now and then for words like "ELIMINATED" (`auto_clip::words`, `read_text::built_in`). |
+| `screen_words` | Only with `auto-clips`. Reads the middle of the picture now and then for words like "ELIMINATED" (`auto_clip::words`, `read_text::built_in`). |
 | `requests` + `requests/` | Answers each `Request` from the UI: `clips`, `edits`, `settings`. |
 | `upkeep` | Every few seconds, whether a window is open or not: missing files, details in clip files, the backup shortly after every change, the Trash. Uses its own database connection; slow library work belongs here, never under the core lock. |
-| `games` | Which game is running and in front. |
-| `hotkeys`, `tray`, `menu`, `window` | Keys, the tray icon and its menu, and opening the Rewarp window. |
+| `games` | Reacts to foreground and pin changes, with a periodic check for closed windows. |
+| `lifecycle` | Wakes idle capture, audio and Discord workers on source or settings changes. Shutdown releases all waits. |
+| `hotkeys` | Registers shortcuts and sleeps until a game is in front, a shortcut is taken or push to talk needs its key. The window chooses shortcuts from its own winit messages. |
+| `tray`, `menu`, `window` | The tray icon and its menu, and opening the Rewarp window on click. A second launch brings the existing window forward if Windows allows it. |
 | `hardware`, `discord` | Encoder checks, Discord status. |
-| `auto_clips` | Automatic clips, switched off until `auto_clip::IS_OUT` is true: asks League for its events, takes the game state CS2 and Dota 2 post to `127.0.0.1:3721`, and saves a clip after a kill. |
+| `auto_clips` | Automatic clips, only built with Cargo feature `auto-clips`: asks League for its events, takes the game state CS2 and Dota 2 post to `127.0.0.1:3721`, and saves a clip after a kill. |
 | `crash` | Starts the recorder again when all of it crashes; single threads are restarted by `supervised` in `main`. |
 
 ## Lib crate (`src/lib.rs`)
@@ -70,19 +72,18 @@ Shared by all three binaries.
 | `ipc` + `ipc/` | UI ⇄ daemon message types, the pipe (`pipe`), and starting the recorder (`start`). |
 | `i18n` | Translations (English, German, Greek), one line each in `i18n/texts.rs`. |
 | `win_ffi` + `win_ffi/` | Win32 helpers, one file per topic: pickers, window state, monitors, keys, registry, timers. Look here before calling Windows directly. |
-| `standby` | The window that waits hidden for up to 20 s so the tray can open Rewarp at once. |
 | `mf` | Media Foundation helpers for everybody: keeping it running, opening and seeking clips, finding encoders. |
 | `pace` | Keeps a loop at a steady number of frames per second. |
 | `screen` | Whether the screen slows down with our window (G-SYNC for windows), found out by a short trial. The window then draws steadily while it is in front. |
 | `health` | A line in the log now and then: memory, graphics memory, open videos, slow pictures. |
-| `win_ffi::startup` | The entry behind "Start with Windows". Setup and the window make and remove it, the recorder only reads it. Setup also removes the task that versions up to 2.5.1 used (`install/old_task`). |
+| `win_ffi::startup` | The entry behind "Start with Windows". Setup and the window manage the Run entry. The window reads Windows’ approval and opens Startup Apps if it is disabled there. The recorder has no startup task. Setup also removes the task that versions up to 2.5.1 used (`install/old_task`). |
 | `ui_kit` | Shared UI: theme tokens, fonts, icons, button, dialog, toggle, tick box, and `media` (progress line, icon button, level slider). |
 | `audio::mic_meter` | Live level for "Test microphone"; closes itself when nobody reads it. |
 | `player::scrub` | Frame-exact pictures for dragging and hovering (viewer, strip, library cards). The player only seeks when the pointer rests. |
 | `audio::out` | The one stream everything is played through (clips, UI sounds). Fades inside the mix; never reset the device. |
 | `audio::mic_fx` | Microphone noise reduction (RNNoise) and the push-to-talk gate. |
 | `test_dir` | Tests only: a folder that removes itself. |
-| `auto_clip` | Highlights (kill, multikill, ace, round won) from League's Live Client Data (`league`, read with WinHTTP in `live_client`) and Valve's Game State Integration (`gsi`; its cfg file in the game, `gsi_files`); `Combiner` makes one clip of a multikill. |
+| `auto_clip` | All builds understand existing marks and montages. With `auto-clips`, highlights (kill, multikill, ace, round won) from League's Live Client Data (`league`, read with WinHTTP in `live_client`) and Valve's Game State Integration (`gsi`; its cfg file in the game, `gsi_files`); `Combiner` makes one clip of a multikill. |
 | `updater`, `discord_rpc`, `log`, `app_icon` | Update checks, Discord status, logging, icons. |
 
 ## The window (`src/bin/rewarp/`)
@@ -100,7 +101,8 @@ Shared by all three binaries.
   (dialogs), `toast.rs` and `import.rs`.
 - `art.rs`: small pieces of painting that several pages share.
 - `app.rs`: opens the window; `window_place` puts it where it was; `dev` has the
-  switches for scripted checks.
+  switches for scripted checks in debug builds or with the Cargo feature `dev`.
+  The same guard applies to `scripted` in the library.
 
 ### Frame flow
 

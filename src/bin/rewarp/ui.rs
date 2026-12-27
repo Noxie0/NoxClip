@@ -17,13 +17,14 @@ mod window_edges;
 mod closing;
 mod game_badge;
 mod helpers;
-mod hotkey_capture;
+pub(crate) mod hotkey_capture;
 mod keys;
 mod layers;
 mod start_overlay;
 mod style;
 mod window_buttons;
 
+#[cfg(any(debug_assertions, feature = "dev", test))]
 pub(crate) use modals::hold_zoom_notice;
 pub(crate) use style::install_style;
 pub(crate) use viewer::compress::{
@@ -75,6 +76,7 @@ pub fn render_app(ctx: &egui::Context, state: &mut RewarpUiState) {
     if setup {
         pages::render_setup(ctx, state, now);
     }
+    hotkey_capture::listen(ctx, state.settings.rebind.is_some());
     keys::remember_typing(ctx);
 }
 

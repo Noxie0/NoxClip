@@ -1,3 +1,4 @@
+# Builds with --features dev for scripted input. -ExePath must point to a dev build.
 # Opens the debug build on a given screen, captures it, and closes it again.
 # The window is placed off-screen and never takes focus, so this is safe to
 # run while someone is using the PC. Needs the dev daemon running (it is
@@ -32,8 +33,16 @@ param(
     [int]$Wait = 6
 )
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
-$exe = Join-Path $root ($(if ($Release) { "target\release\rewarp.exe" } else { "target\debug\rewarp.exe" }))
-if ($ExePath) { $exe = $ExePath }
+$exe = $ExePath
+if (-not $exe) {
+    $target = Join-Path $root "target\dev-tools"
+    $build = @("build", "--locked", "--features", "dev", "--bin", "rewarp",
+               "--manifest-path", (Join-Path $root "Cargo.toml"), "--target-dir", $target)
+    if ($Release) { $build += "--release" }
+    cargo @build
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    $exe = Join-Path $target $(if ($Release) { "release\rewarp.exe" } else { "debug\rewarp.exe" })
+}
 # A private copy: the daemon accepts this name from any folder, and the
 # user's own Rewarp window is left alone.
 $copy = Join-Path $env:TEMP "rewarp-shot\rewarp-setup.exe"
@@ -46,7 +55,6 @@ for ($i = 0; $i -lt 20; $i++) {
 $exe = $copy
 
 
-$env:REWARP_DEV = "1"
 $env:REWARP_DEV_POS = "100,4000"
 $env:REWARP_DEV_TAB = $Tab
 $env:REWARP_DEV_SETTINGS = $Settings

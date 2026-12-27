@@ -113,13 +113,6 @@ impl StartPlace {
         Self { size: [width as f32 / main.scale, height as f32 / main.scale], exact: Some(PxRect { left, top, width, height }) }
     }
 
-    /// For a window that waited a long time: a screen may be gone since.
-    pub fn checked_again(self) -> Self {
-        let Some(rect) = self.exact else { return self };
-        let (size, corner) = ((rect.width, rect.height), (rect.left, rect.top));
-        Self::restore(Some(size), Some(corner), &present_monitors())
-    }
-
     fn restore(size: Option<(i32, i32)>, corner: Option<(i32, i32)>, monitors: &[Monitor]) -> Self {
         let [min_w, min_h] = MIN_SIZE;
         if size.is_some_and(|(w, h)| (w as f32) < min_w && (h as f32) < min_h) {

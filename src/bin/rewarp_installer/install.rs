@@ -25,7 +25,7 @@ use rewarp::game_detector::{end_programs_in, is_program_running as running, runn
 use rewarp::ipc::{send_request, send_request_to_old, Request, RECORDER_EXE};
 use rewarp::old_name;
 use rewarp::win_ffi::{
-    can_be_admin, is_elevated, is_hwnd_process_exe, is_hwnd_process_in, keep_from_starting,
+    can_be_admin, is_elevated, is_hwnd_process_exe, is_hwnd_process_in, is_start_with_windows_enabled, keep_from_starting,
     keep_start_with_windows, reg_delete_key, reg_delete_value, reg_set_number, reg_set_string, reg_string,
     set_start_with_windows, start_as_admin, start_as_user, to_wide_null,
 };
@@ -111,12 +111,10 @@ fn installed() -> Option<Target> {
         .find(Target::exists)
 }
 
-/// The Rewarp that is installed, or the usual place for it. It starts with
-/// Windows if it did before, also after it was removed with "keep settings".
+/// An update follows the actual Windows setting.
 pub fn find_target() -> Target {
-    let target = installed().unwrap_or_else(|| Target::at(&usual_dir()));
-    let kept = settings_in(&data_dir(&target));
-    Target { start_with_windows: kept.is_none_or(|cfg| cfg.app.start_with_windows), ..target }
+    let Some(target) = installed() else { return Target::at(&usual_dir()) };
+    Target { start_with_windows: is_start_with_windows_enabled(), ..target }
 }
 
 fn settings_in(data: &Path) -> Option<AppConfig> {
@@ -232,17 +230,13 @@ fn put_everything(to: &Target, progress: &AtomicU32, open: bool) -> Result<(), S
         }
         register(&dir, &icon);
     }
-    if !update {
-        // A portable copy would take the place of the one that is installed.
-        first_settings(&data_dir(to), to.start_with_windows && !to.portable);
-        // What a Rewarp that was here before may have left in Windows' list does
-        // not count.
-        let _ = keep_from_starting(&recorder_exe);
-    }
-    if settings_in(&data_dir(&Target { dir: dir.to_string_lossy().into_owned(), ..to.clone() })).is_some_and(|cfg| cfg.app.start_with_windows) {
+    let startup = if update { is_start_with_windows_enabled() } else { to.start_with_windows };
+    if startup && !to.portable {
         if let Err(e) = keep_start_with_windows(&recorder_exe) {
             rewarp::log::warn("installer", &e);
         }
+    } else if !update {
+        let _ = keep_from_starting(&recorder_exe);
     }
     step(85);
     if let Some(old) = &old {
@@ -266,20 +260,6 @@ fn put_everything(to: &Target, progress: &AtomicU32, open: bool) -> Result<(), S
     }
     step(100);
     Ok(())
-}
-
-/// A new install starts with the choice made in Setup. The other settings from
-/// before (Rewarp was removed with "keep settings") stay as they were.
-fn first_settings(data: &Path, start_with_windows: bool) {
-    let kept = settings_in(data);
-    if kept.as_ref().is_some_and(|cfg| cfg.app.start_with_windows == start_with_windows) {
-        return;
-    }
-    let mut cfg = kept.unwrap_or_default();
-    cfg.app.start_with_windows = start_with_windows;
-    if let Err(e) = cfg.save_to_dir(data) {
-        rewarp::log::warn("installer", &format!("first settings not written: {e}"));
-    }
 }
 
 const PINNED: &str = r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar";
@@ -626,22 +606,6 @@ mod tests {
         put_in_place(&both).unwrap();
         assert_eq!((fs::read(&app).unwrap(), fs::read(&recorder).unwrap()), (b"new app".to_vec(), b"new recorder".to_vec()));
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_choice_in_setup_counts_and_other_settings_stay() {
-        let dir = test_folder("first-settings");
-        first_settings(&dir, true);
-        let mut cfg = settings_in(&dir).unwrap();
-        assert!(cfg.app.start_with_windows);
-        cfg.library.trash_days = 7;
-        cfg.save_to_dir(&dir).unwrap();
-        for on in [false, true] {
-            first_settings(&dir, on);
-            let cfg = settings_in(&dir).unwrap();
-            assert_eq!((cfg.app.start_with_windows, cfg.library.trash_days), (on, 7));
-        }
         let _ = fs::remove_dir_all(&dir);
     }
 

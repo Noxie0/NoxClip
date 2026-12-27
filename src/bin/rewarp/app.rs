@@ -12,7 +12,7 @@ use eframe::egui::{self, ViewportCommand};
 use idle::{Idle, IdleStep};
 use rewarp::config::AppConfig;
 use rewarp::health::{self, Frames};
-use rewarp::{player, screen, standby, win_ffi};
+use rewarp::{player, screen, win_ffi};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -48,6 +48,15 @@ pub fn run(role: Role, scripted: bool, setup_step: Option<usize>) {
     dev::boot_mark("icon drawn");
 
     let options = eframe::NativeOptions {
+        event_loop_builder: Some(Box::new(|builder| {
+            use winit::platform::windows::EventLoopBuilderExtWindows;
+            builder.with_msg_hook(|msg| {
+                // SAFETY: winit supplies a Win32 MSG valid during the hook.
+                let msg = unsafe { &*msg.cast::<windows::Win32::UI::WindowsAndMessaging::MSG>() };
+                ui::hotkey_capture::message(msg);
+                false
+            });
+        })),
         viewport: viewport(place.size).with_title(title).with_icon(icon),
         ..Default::default()
     };
@@ -108,7 +117,6 @@ struct App {
     let_go: ui::let_go::LetGo,
     was_front: bool,
     dev_log: bool,
-    woken: bool,
     frame: u32,
     start: Option<PxRect>,
     /// The last place while neither maximized nor fullscreen.
@@ -126,7 +134,7 @@ impl App {
     fn new(
         ctx: &egui::Context,
         role: Role,
-        mut place: StartPlace,
+        place: StartPlace,
         scripted: bool,
         setup_step: Option<usize>,
     ) -> Self {
@@ -138,19 +146,7 @@ impl App {
         screen::watch(move || repaint.request_repaint());
         dev::boot_mark("fonts");
 
-        let woken = matches!(role, Role::Standby(_));
         let photo = if let Role::Photo(path) = &role { Some(path.clone()) } else { None };
-        if let Role::Standby(waiting) = role {
-            // Another window may have opened while this one was waiting.
-            let wanted = waiting.until_shown(standby::PATIENCE);
-            if !wanted || !(scripted || win_ffi::become_the_window()) {
-                std::process::exit(0);
-            }
-            dev::boot_mark("woken");
-        }
-        if woken {
-            place = place.checked_again();
-        }
         if let Some(rect) = place.exact {
             window_place::move_window_to(rect);
         }
@@ -185,8 +181,7 @@ impl App {
             script: scripted.then(dev::Script::default),
             let_go: Default::default(),
             was_front: false,
-            dev_log: scripted && std::env::var_os("REWARP_DEV_LOG").is_some(),
-            woken,
+            dev_log: scripted && dev::logging(),
             frame: 0,
             start: place.exact,
             normal_place: None,
@@ -201,7 +196,7 @@ impl App {
 
     fn look_after_window(&mut self, ctx: &egui::Context) {
         let asks = std::mem::take(&mut self.state.frame.want_front);
-        if (asks || (self.woken || self.for_photo) && self.frame == 2) && self.script.is_none() {
+        if (asks || self.frame == 2) && self.script.is_none() {
             win_ffi::bring_own_window_to_front();
         }
         let front = ctx.input(|i| i.focused);

@@ -580,6 +580,7 @@ mod quick_toggles {
     }
 }
 
+#[cfg(feature = "auto-clips")]
 /// Goes through a clip the way automatic clips do and prints what they would
 /// find: `REWARP_CLIP=<mp4> cargo test --lib words_on_screen -- --ignored --nocapture`
 #[test]

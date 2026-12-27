@@ -138,7 +138,7 @@ fn history_works_like_a_browser() {
 #[test]
 fn a_page_set_from_outside_does_not_confuse_the_history() {
     let (mut state, _recorder) = test_state();
-    state.browsing.page = NavTab::Folders;
+    state.browsing.page = NavTab::Projects;
     state.navigate(NavTab::Home);
     assert_eq!(state.browsing.page, NavTab::Home);
     assert!(!state.can_go_back());
@@ -763,7 +763,7 @@ fn a_shortcut_of_windows_is_no_hotkey() {
     let before = state.snapshot.config.keys.save_clip.clone();
     state.settings.rebind = Some(Hotkey::SaveClip);
     state.apply_rebind("Win+Shift+S".into(), 0.0);
-    assert_eq!((state.settings.rebind, state.settings.rebind_after_release), (Some(Hotkey::SaveClip), true));
+    assert_eq!(state.settings.rebind, Some(Hotkey::SaveClip));
     assert!(state.snapshot.config.keys.save_clip == before && recorder.requests.try_recv().is_err());
     assert!(state.banner.as_ref().is_some_and(|(text, _)| text == TAKEN_BY_WINDOWS));
 }

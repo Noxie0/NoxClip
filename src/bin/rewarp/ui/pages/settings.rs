@@ -8,6 +8,7 @@
 mod about;
 mod app;
 mod audio;
+#[cfg(feature = "auto-clips")]
 mod auto_clips;
 mod backups;
 mod kit;
@@ -20,12 +21,12 @@ mod screenshots;
 mod sources;
 pub(super) mod setup_pages;
 
+pub(crate) use app::Startup;
 pub(crate) use backups::Backups;
 pub(crate) use game_lists::TypedGame;
 pub(crate) use open_apps::OpenApps;
 pub(in crate::ui) use kit::slider as settings_slider;
 
-use rewarp::auto_clip::IS_OUT;
 use egui::{
     Align, Align2, CursorIcon, FontFamily, FontId, Id, Layout, Margin, Pos2, Rect, RichText,
     Rounding, Sense, TextEdit, Ui, UiBuilder, Vec2,
@@ -85,7 +86,7 @@ fn meta(cat: SettingsCategory) -> PageMeta {
             icons::TRIM,
             "Clips",
             "Clip length, recording and playback.",
-            if IS_OUT { &["Saving", "Automatic clipping"] } else { &[] },
+            if cfg!(feature = "auto-clips") { &["Saving", "Automatic clipping"] } else { &[] },
             "clipping what to record desktop screen monitor display length post tail replay buffer duration aspect stretch countdown bookmark player autoplay",
         ),
         C::Audio => (
@@ -342,12 +343,13 @@ fn page_body(ui: &mut Ui, state: &mut RewarpUiState, cat: SettingsCategory, tab:
         (C::Capture, _) => {
             recording::encoding(ui, state, now);
         }
-        (C::Clipping, 0) => {
+        #[cfg(feature = "auto-clips")]
+        (C::Clipping, 1) => auto_clips::auto_clips(ui, state, now),
+        (C::Clipping, _) => {
             recording::clips(ui, state, now);
             recording::full_recording(ui, state, now);
             recording::player(ui, state, now);
         }
-        (C::Clipping, _) => auto_clips::auto_clips(ui, state, now),
         (C::Audio, 0) => sources::sources(ui, state, now),
         (C::Audio, 1) => audio::microphone(ui, state, now),
         (C::Audio, _) => audio::sound_effects(ui, state, now),

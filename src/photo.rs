@@ -23,6 +23,7 @@ pub use rub::{Rub, Rubber};
 pub use sheets::{Sheet, FIRST};
 
 /// The photo editor can be open on its own, as a process beside the app.
+pub const PHOTO_ARG: &str = "--photo";
 pub const WINDOW_TITLE: &str = "Rewarp Photo";
 
 /// Whether it is. An installer would end it, and what is not saved is gone.

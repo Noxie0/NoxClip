@@ -30,6 +30,7 @@ fn run_packet_sink(sink: &Mutex<PacketSink>, packets: &Receiver<SinkMsg>) {
                 }
             }
             SinkMsg::Packets(batch) => {
+                let was_empty = sink.keep_replay && sink.ring_buffer.total_bytes() == 0;
                 for packet in batch {
                     if let Some(spooler) = &sink.recording_spooler {
                         spooler.push(packet.clone());
@@ -39,6 +40,9 @@ fn run_packet_sink(sink: &Mutex<PacketSink>, packets: &Receiver<SinkMsg>) {
                     }
                 }
                 sink.sync_stats();
+                if was_empty && sink.ring_buffer.total_bytes() != 0 {
+                    FIRST_PACKET.wake();
+                }
             }
         }
     }
@@ -71,6 +75,7 @@ fn run_overflow(core: &Core, sink: &Mutex<PacketSink>, stop: impl Fn() -> bool) 
         }
         if empty {
             overflow.rest();
+            FIRST_PACKET.wait(None);
             continue;
         }
         if failed_at.is_some_and(|t| t.elapsed() < if drive_ok { TRY_SOON } else { TRY_LATER }) {
@@ -114,7 +119,7 @@ impl Live {
     /// it does not wait for it: a moment later is fine, a missing frame is not.
     pub(super) fn refresh(live: &mut Option<Self>, core: &Mutex<DaemonCore>) -> bool {
         let guard = match live {
-            Some(l) if l.taken.elapsed() < Duration::from_millis(if l.capturing { 200 } else { 400 }) => return false,
+            Some(l) if l.capturing && l.taken.elapsed() < Duration::from_millis(200) => return false,
             Some(l) if l.capturing => core.try_lock().ok(),
             _ => core.lock().ok(),
         };
@@ -237,6 +242,8 @@ struct Over(Arc<AtomicBool>);
 impl Drop for Over {
     fn drop(&mut self) {
         self.0.store(true, Ordering::Release);
+        AUDIO_CHANGE.wake();
+        FIRST_PACKET.wake();
     }
 }
 
@@ -289,15 +296,16 @@ pub(super) fn run_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &Arc<AtomicB
         }
         PROBE_CAPTURE_IDLE.store(measuring, Ordering::Release);
         if measuring {
-            thread::sleep(Duration::from_millis(50));
+            PROBE_READY.wake();
+            VIDEO_CHANGE.wait(None);
             continue;
         }
         let refreshed = Live::refresh(&mut live, core);
         match &live {
             None => thread::sleep(Duration::from_millis(50)),
             Some(live) if !live.capturing => {
-                capture.rest(live);
-                thread::sleep(Duration::from_millis(200));
+                let expires = capture.rest(live);
+                VIDEO_CHANGE.wait(expires);
             }
             Some(live) => {
                 if refreshed {
@@ -318,7 +326,7 @@ pub(super) fn run_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &Arc<AtomicB
 impl Capture {
     /// Nothing to capture. Footage of a game that was closed can be saved for
     /// a while.
-    fn rest(&mut self, live: &Live) {
+    fn rest(&mut self, live: &Live) -> Option<Duration> {
         let stopped = self.pipeline.take().is_some();
         if stopped {
             self.pace.restart();
@@ -327,12 +335,16 @@ impl Capture {
         if replay_off {
             self.opened_for = None;
         }
-        let Ok(mut sink) = self.sink.lock() else { return };
-        let old = qpc_now_100ns() - KEEP_FOOTAGE_SECS * 10_000_000;
-        if replay_off || sink.ring_buffer.video_end_100ns().is_some_and(|end| end < old) {
+        let mut sink = hold(&self.sink);
+        let end = sink.ring_buffer.video_end_100ns();
+        let expiry = end.map(|t| t.saturating_add(KEEP_FOOTAGE_SECS * 10_000_000));
+        let remaining = expiry.map(|t| t.saturating_sub(qpc_now_100ns()));
+        if replay_off || remaining.is_some_and(|ticks| ticks <= 0) {
             sink.ring_buffer.clear();
             sink.sync_stats();
+            return None;
         }
+        remaining.map(|ticks| Duration::from_nanos((ticks as u64).saturating_mul(100)))
     }
 
     /// Gives the replay buffer the length that is set (a game can have its
@@ -396,6 +408,7 @@ impl Capture {
                 pipeline.request_screenshot(tx);
             }
         }
+        #[cfg(feature = "auto-clips")]
         if WORDS_REQUESTED.swap(false, Ordering::AcqRel) {
             if let Some(tx) = WORDS_PENDING.try_lock().ok().and_then(|mut s| s.take()) {
                 pipeline.request_part(tx, Some(rewarp::auto_clip::words::WHOLE));

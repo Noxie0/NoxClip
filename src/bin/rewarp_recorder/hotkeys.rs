@@ -1,12 +1,9 @@
-//! Hotkeys: registered with Windows, and their keys are looked at directly as
-//! well, because some games and programs like the NVIDIA overlay keep the
-//! registered ones from us. Only those keys and the modifiers are looked at,
-//! never what somebody types. While a program that runs as administrator is in
-//! front, only the registered ones arrive. Push to talk lives here too.
+//! Register shortcuts with Windows. Watch chosen keys only in games, for
+//! conflicts, or for push to talk while enabled.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY};
 use windows::Win32::System::SystemInformation::GetTickCount;
-use windows::Win32::UI::WindowsAndMessaging::GetMessageTime;
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetMessageTime};
 
 use rewarp::config::Hotkey;
 
@@ -15,11 +12,6 @@ use super::*;
 pub(super) const WM_REBIND_HOTKEYS: u32 = WM_APP + 3;
 /// Try again for the hotkeys that another program held.
 pub(super) const WM_RETRY_HOTKEYS: u32 = WM_APP + 4;
-
-/// The hotkeys that do something once when pressed. Push to talk is held.
-fn actions() -> impl Iterator<Item = Hotkey> {
-    Hotkey::ALL.into_iter().filter(|key| *key != Hotkey::PushToTalk)
-}
 
 /// The number Windows knows it by.
 fn id(key: Hotkey) -> i32 {
@@ -50,92 +42,96 @@ fn key_was_pressed(vk: u16) -> bool {
     unsafe { GetAsyncKeyState(i32::from(vk)) != 0 }
 }
 
-/// The hotkeys in use: modifiers and key.
-static HOTKEYS: Mutex<Vec<(Hotkey, u32, u32)>> = Mutex::new(Vec::new());
+/// Registration and polling change together, including when a retry succeeds.
+#[derive(Default)]
+struct Bindings {
+    actions: Vec<(Hotkey, u32, u32)>,
+    taken: Vec<(Hotkey, String)>,
+    talk: Option<(u32, u32)>,
+    game: Option<isize>,
+}
 
-/// Hotkeys that another program already holds, as they are in the settings.
-static TAKEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+impl Bindings {
+    fn watches(&self, action: Hotkey) -> bool {
+        self.game.is_some() || self.taken.iter().any(|(key, _)| *key == action)
+    }
+
+    fn active(&self) -> bool {
+        self.talk.is_some() || !self.taken.is_empty() || self.game.is_some() && !self.actions.is_empty()
+    }
+}
+
+static KEYS: Mutex<Bindings> = Mutex::new(Bindings {
+    actions: Vec::new(), taken: Vec::new(), talk: None, game: None,
+});
+static CHANGED: std::sync::Condvar = std::sync::Condvar::new();
+
+pub(super) fn foreground_game(hwnd: Option<isize>) {
+    let mut keys = hold(&KEYS);
+    if keys.game != hwnd {
+        keys.game = hwnd;
+        CHANGED.notify_one();
+    }
+}
+
+pub(super) fn wake_hotkeys() {
+    // Synchronize with the stop check immediately before waiting.
+    let _guard = hold(&KEYS);
+    CHANGED.notify_all();
+}
 
 pub(super) fn taken_hotkeys() -> Vec<String> {
-    TAKEN.lock().map(|taken| taken.clone()).unwrap_or_default()
+    hold(&KEYS).taken.iter().map(|(_, text)| text.clone()).collect()
 }
 
 pub(super) unsafe fn unregister_all_hotkeys(hwnd: HWND) {
-    for action in actions() {
+    for action in Hotkey::ALL {
         let _ = UnregisterHotKey(hwnd, id(action));
     }
 }
 
 pub(super) unsafe fn register_all_hotkeys(hwnd: HWND, cfg: &AppConfig) {
     unregister_all_hotkeys(hwnd);
-    let talk = parse_hotkey_combo(&cfg.keys.talk).filter(|_| cfg.sound.mic.push_to_talk);
-    PTT_VK.store(talk.map_or(0, |(_, vk)| vk), Ordering::Relaxed);
-    PTT_MODS.store(talk.map_or(0, |(mods, _)| mods), Ordering::Relaxed);
-    // Without a key the microphone stays open rather than silent for good.
-    rewarp::audio::mic_fx::set_gate_open(talk.is_none());
-
-    let mut in_use = Vec::new();
-    let mut taken = Vec::new();
-    for action in actions() {
+    let mut next = Bindings::default();
+    for action in Hotkey::ALL {
         let combo = &cfg.keys[action];
         let Some((mods, vk)) = parse_hotkey_combo(combo) else { continue };
-        // Two of our own on one key: the first one gets it.
-        if in_use.iter().any(|(_, m, k)| (*m, *k) == (mods & ALL_MODIFIERS, vk)) {
+        let required = mods & ALL_MODIFIERS;
+        if action == Hotkey::PushToTalk {
+            if !cfg.sound.mic.push_to_talk {
+                continue;
+            }
+            next.talk = Some((required, vk));
+        }
+        if next.actions.iter().any(|(_, m, k)| (*m, *k) == (required, vk)) {
             continue;
         }
-        in_use.push((action, mods & ALL_MODIFIERS, vk));
+        next.actions.push((action, required, vk));
         if let Err(e) = RegisterHotKey(hwnd, id(action), HOT_KEY_MODIFIERS(mods), vk) {
             rewarp::log::warn("hotkeys", &format!("\"{combo}\" failed to register: {e}"));
-            taken.push(combo.to_owned());
+            next.taken.push((action, combo.to_owned()));
         }
     }
-    if let Ok(mut hotkeys) = HOTKEYS.lock() {
-        *hotkeys = in_use;
+    let mut keys = hold(&KEYS);
+    next.game = keys.game;
+    if next.talk != keys.talk || next.talk.is_none() {
+        rewarp::audio::mic_fx::set_gate_open(next.talk.is_none());
     }
-    if let Ok(mut t) = TAKEN.lock() {
-        *t = taken;
-    }
+    *keys = next;
+    CHANGED.notify_one();
 }
 
 /// The other program may have closed since.
 pub(super) unsafe fn retry_taken_hotkeys(hwnd: HWND, cfg: &AppConfig) {
-    let Ok(mut taken) = TAKEN.lock() else { return };
-    taken.retain(|combo| {
-        let action = actions().find(|a| cfg.keys[*a] == *combo);
-        let Some((action, (mods, vk))) = action.zip(parse_hotkey_combo(combo)) else { return false };
-        RegisterHotKey(hwnd, id(action), HOT_KEY_MODIFIERS(mods), vk).is_err()
-    });
-}
-
-/// Virtual key of push to talk, 0 when it is off.
-static PTT_VK: AtomicU32 = AtomicU32::new(0);
-/// Modifier keys (MOD_*) that must be down with it.
-static PTT_MODS: AtomicU32 = AtomicU32::new(0);
-
-/// Does nothing while a game that runs as administrator is in front: a
-/// registered hotkey cannot be held.
-///
-/// Opens the microphone at once and watches the key itself until it is let
-/// go: a key-up message can get lost (lock screen, admin prompt), and the
-/// microphone must never stay open because of that. Closes a moment later so
-/// the end of a word is not cut off.
-fn push_to_talk_pressed(vk: u16) {
-    static WATCHING: AtomicBool = AtomicBool::new(false);
-    let wanted = PTT_MODS.load(Ordering::Relaxed) & (MOD_SHIFT.0 | MOD_CONTROL.0 | MOD_ALT.0);
-    if modifiers(key_is_down) & wanted != wanted || WATCHING.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    rewarp::audio::mic_fx::set_gate_open(true);
-    thread::spawn(move || {
-        let mut up_for = 0;
-        while up_for < 5 {
-            thread::sleep(Duration::from_millis(50));
-            up_for = if key_is_down(vk) { 0 } else { up_for + 1 };
+    let mut keys = hold(&KEYS);
+    keys.taken.retain(|(action, combo)| {
+        if cfg.keys[*action] != *combo {
+            return false;
         }
-        // Push to talk may have been switched off meanwhile: then stay open.
-        rewarp::audio::mic_fx::set_gate_open(PTT_VK.load(Ordering::Relaxed) == 0);
-        WATCHING.store(false, Ordering::Release);
+        let Some((mods, vk)) = parse_hotkey_combo(combo) else { return false };
+        RegisterHotKey(hwnd, id(*action), HOT_KEY_MODIFIERS(mods), vk).is_err()
     });
+    CHANGED.notify_one();
 }
 
 /// Keys that nobody types with. They also work while Shift or the like is held
@@ -158,20 +154,11 @@ fn action_for(hotkeys: &[(Hotkey, u32, u32)], talk: Option<(u32, u32)>, held: u3
     if meant_otherwise || !works_with_others(vk) { None } else { set_to(0) }
 }
 
-/// A key went down with these modifiers held, at some moment between two times.
-fn key_pressed(held: u32, vk: u32, between: (u32, u32)) {
-    let hotkeys = HOTKEYS.lock().map(|h| h.clone()).unwrap_or_default();
-    let talk = (PTT_MODS.load(Ordering::Relaxed) & ALL_MODIFIERS, PTT_VK.load(Ordering::Relaxed));
-    if let Some(action) = action_for(&hotkeys, Some(talk), held, vk) {
-        pressed(action, vk, between);
-    }
-}
-
 /// Windows says a registered hotkey was pressed.
 pub(super) fn hotkey_message(id: i32) {
     let time = unsafe { GetMessageTime() } as u32;
-    let set = HOTKEYS.lock().ok().and_then(|h| h.iter().find(|(action, ..)| self::id(*action) == id).copied());
-    if let Some((action, _, vk)) = set {
+    let set = hold(&KEYS).actions.iter().find(|(action, ..)| self::id(*action) == id).copied();
+    if let Some((action, _, vk)) = set.filter(|(a, ..)| *a != Hotkey::PushToTalk) {
         pressed(action, vk, (time, time));
     }
 }
@@ -185,15 +172,22 @@ pub(super) fn hotkey_message(id: i32) {
 fn pressed(action: Hotkey, vk: u32, between: (u32, u32)) {
     static LAST: Mutex<[Option<(u32, u32)>; 256]> = Mutex::new([None; 256]);
     if let (Ok(mut last), Ok(key)) = (LAST.lock(), usize::try_from(vk & 0xFF)) {
-        if last[key].is_some_and(|prev| same_press(prev, between)) {
+        if !accept_press(&mut last[key], between) {
             return;
         }
-        last[key] = Some(between);
     }
     let at = qpc_now_100ns();
     if let Some(core) = TRAY_CORE.get() {
         thread::spawn(move || run(action, core, at));
     }
+}
+
+fn accept_press(last: &mut Option<(u32, u32)>, press: (u32, u32)) -> bool {
+    if last.is_some_and(|prev| same_press(prev, press)) {
+        return false;
+    }
+    *last = Some(press);
+    true
 }
 
 /// Whether two times (from and until, ms, wrapping) belong to one key press.
@@ -257,38 +251,103 @@ impl Watched {
             if down && self.0.iter().any(|(k, was_down)| *k == vk && !was_down) {
                 new.push(vk);
             }
-            let known = self.0.iter().any(|(k, _)| *k == vk);
-            now.push((vk, down || !known));
+            now.push((vk, down));
         }
         self.0 = now;
         new
     }
 }
 
-/// Looks at the hotkeys' keys about 60 times a second.
+/// Sleep indefinitely between games unless a taken key or push to talk
+/// needs checking. Forget the old edges and timestamps across a long wait.
 pub(super) fn watch_hotkeys(stop: &AtomicBool) {
     let mut watched = Watched::default();
-    // On a busy PC there can be a long time between two looks.
     let mut looked = unsafe { GetTickCount() };
-    while !stop.load(Ordering::Acquire) {
-        thread::sleep(Duration::from_millis(16));
-        let hotkeys = HOTKEYS.lock().map(|h| h.clone()).unwrap_or_default();
-        let talk = PTT_VK.load(Ordering::Relaxed);
+    let mut talking = None;
+    let mut keys = hold(&KEYS);
+    while !stopped(stop) {
+        if !keys.active() {
+            watched.0.clear();
+            talking = None;
+            keys = CHANGED.wait(keys).unwrap_or_else(|e| e.into_inner());
+            looked = unsafe { GetTickCount() };
+            continue;
+        }
+        // A focus change can precede the game watch's next look.
+        if keys.game.is_some_and(|game| game != unsafe { GetForegroundWindow() }.0 as isize) {
+            keys.game = None;
+            continue;
+        }
+        let talk = keys.talk;
+        let selected = keys.actions.iter().filter(|(action, ..)| keys.watches(*action))
+            .map(|(.., vk)| *vk).chain(talk.map(|(_, vk)| vk));
         let now = unsafe { GetTickCount() };
-        let keys = hotkeys.iter().map(|(.., vk)| *vk).chain((talk != 0).then_some(talk));
-        for vk in watched.went_down(keys, |vk| key_was_pressed(vk as u16)) {
-            if vk == talk {
-                push_to_talk_pressed(vk as u16);
+        for vk in watched.went_down(selected, |vk| key_was_pressed(vk as u16)) {
+            let held = modifiers(key_is_down);
+            if let Some((required, key)) = talk {
+                if key == vk && held & required == required {
+                    talking = Some((key, Instant::now()));
+                    rewarp::audio::mic_fx::set_gate_open(true);
+                }
             }
-            key_pressed(modifiers(key_is_down), vk, (looked, unsafe { GetTickCount() }));
+            if let Some(action) = action_for(&keys.actions, talk, held, vk) {
+                if action != Hotkey::PushToTalk && keys.watches(action) {
+                    pressed(action, vk, (looked, unsafe { GetTickCount() }));
+                }
+            }
+        }
+        // Leave the end of the last word intact, even if key-up was lost.
+        if let Some((vk, last)) = &mut talking {
+            if talk.is_none_or(|(_, key)| key != *vk) {
+                talking = None;
+            } else if key_is_down(*vk as u16) {
+                *last = Instant::now();
+            } else if last.elapsed() >= Duration::from_millis(250) {
+                rewarp::audio::mic_fx::set_gate_open(false);
+                talking = None;
+            }
         }
         looked = now;
+        keys = CHANGED.wait_timeout(keys, Duration::from_millis(16))
+            .unwrap_or_else(|e| e.into_inner()).0;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_keys_with_a_reason_are_watched() {
+        let mut keys = Bindings {
+            actions: vec![(Hotkey::SaveClip, 0, 0x79), (Hotkey::Record, 0, 0x77)],
+            ..Default::default()
+        };
+        assert!(!keys.active());
+        keys.game = Some(1);
+        assert!(keys.active() && keys.watches(Hotkey::Record));
+        keys.game = None;
+        keys.taken.push((Hotkey::SaveClip, "F10".into()));
+        assert!(keys.active() && keys.watches(Hotkey::SaveClip));
+        assert!(!keys.watches(Hotkey::Record));
+        keys.taken.clear();
+        assert!(!keys.active());
+        keys.talk = Some((0, 0x56));
+        assert!(keys.active() && !keys.watches(Hotkey::SaveClip));
+        keys.talk = None;
+        assert!(!keys.active());
+    }
+
+    #[test]
+    fn a_registered_and_a_watched_press_run_once_in_either_order() {
+        let (message, sampled) = ((100, 100), (90, 106));
+        for (first, second) in [(message, sampled), (sampled, message)] {
+            let mut last = None;
+            assert!(accept_press(&mut last, first));
+            assert!(!accept_press(&mut last, second));
+            assert!(accept_press(&mut last, (500, 500)));
+        }
+    }
 
     #[test]
     fn one_press_is_not_taken_for_two() {

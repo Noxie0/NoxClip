@@ -11,6 +11,7 @@ pub(super) fn set_source(core: &Core, source: Option<String>) -> Answer {
         // Another picture would not fit into the running recording.
         let recording = stop_recording_locked(&mut g);
         g.manual_source = source;
+        source_changed();
         g.forget_footage_names();
         if let Ok(mut sink) = g.packet_sink.lock() {
             sink.start_fresh = true;
@@ -93,6 +94,7 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
     let old = std::mem::replace(&mut g.config, new.clone());
     // Before the slow work below: by its end a hotkey may have changed them.
     g.save_settings();
+    source_changed();
     let changed = rewarp::report::settings_changes(&old, &new);
     if !changed.is_empty() {
         rewarp::log::info("settings", &changed);

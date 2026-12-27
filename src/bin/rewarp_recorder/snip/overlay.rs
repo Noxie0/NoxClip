@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, ReleaseCapture, SendInput, SetCapture, INPUT, INPUT_MOUSE, VK_ESCAPE, VK_RETURN,
+    GetAsyncKeyState, ReleaseCapture, SetCapture, VK_ESCAPE, VK_RETURN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ClipCursor, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
@@ -337,10 +337,6 @@ fn show(origin: POINT, size: RECT) -> windows::core::Result<()> {
         if !cfg!(test) {
             // A game may hold the mouse in its window.
             let _ = ClipCursor(None);
-            // Windows lets a program come to the front that has just made
-            // an input, here a mouse that does not move.
-            let still = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
-            SendInput(&[still], size_of::<INPUT>() as i32);
             let _ = SetForegroundWindow(hwnd);
         }
         SetTimer(hwnd, 1, 15, None);

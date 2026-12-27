@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio_loop;
+#[cfg(feature = "auto-clips")]
 mod auto_clips;
 mod capture_loop;
 mod core;
@@ -17,6 +18,7 @@ mod menu;
 mod recording;
 mod requests;
 mod saving;
+#[cfg(feature = "auto-clips")]
 mod screen_words;
 mod screenshot;
 mod snip;
@@ -28,7 +30,7 @@ mod window;
 
 // Many modules begin with `use super::*`, so what they share is imported here.
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -70,6 +72,7 @@ use self::lifecycle::*;
 use self::recording::*;
 use self::requests::*;
 use self::saving::*;
+#[cfg(feature = "auto-clips")]
 use self::screen_words::{ScreenWords, WORDS_PENDING, WORDS_REQUESTED};
 use self::screenshot::*;
 use self::tray::*;
@@ -107,12 +110,12 @@ fn main() {
     let core = Arc::new(Mutex::new(DaemonCore::new()));
     let stop = Arc::new(AtomicBool::new(false));
     // On this thread, because the hook needs a message loop.
-    let hook = rewarp::game_detector::install_foreground_hook();
+    let hook = rewarp::game_detector::install_foreground_hook(|| GAME_CHANGE.wake());
     if hook.is_none() {
         rewarp::log::warn("daemon", "no foreground hook; games are found a little later");
     }
 
-    let threads = Threads::start(&core, &stop, scripted);
+    let threads = Threads::start(&core, &stop);
     if let Err(e) = tray::run(&core) {
         rewarp::log::error("daemon", &format!("exit: {e}"));
     }
@@ -174,15 +177,11 @@ struct Threads {
 }
 
 impl Threads {
-    fn start(core: &Core, stop: &Arc<AtomicBool>, scripted: bool) -> Self {
+    fn start(core: &Core, stop: &Arc<AtomicBool>) -> Self {
         // Listed before anything can record, or a new recording would be
         // taken for an interrupted one.
         let interrupted = hold(core).unfinished_recordings();
 
-        let once = |name: &'static str, work: fn(&Core, &AtomicBool)| {
-            let (core, stop) = (core.clone(), stop.clone());
-            spawn(name, move || work(&core, &stop))
-        };
         let always = |name: &'static str, work: fn(&Core, &Arc<AtomicBool>)| {
             let (core, stop) = (core.clone(), stop.clone());
             spawn(name, move || {
@@ -203,13 +202,11 @@ impl Threads {
             always("upkeep", |core, stop| upkeep::run_upkeep(core, stop)),
             always("hotkeys", |_, stop| watch_hotkeys(stop)),
             always("discord", |core, stop| run_discord_rpc_loop(core, stop)),
+            #[cfg(feature = "auto-clips")]
             always("auto clips", |core, stop| auto_clips::run_auto_clips_loop(core, stop)),
             always("pipe", serve_pipe),
             always("graphics cards", watch_hardware),
         ];
-        if !scripted {
-            others.push(once("startup", follow_startup_list));
-        }
         let (shared, stopping) = (core.clone(), stop.clone());
         others.push(spawn("recovery", move || {
             recover_recordings(&shared, interrupted, &stopping);
@@ -239,7 +236,7 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Option<thread::Joi
 fn shut_down(core: &Core, stop: &AtomicBool, threads: Threads) {
     crash::ENDING.store(true, Ordering::Release);
     hold(core).shutting_down = true;
-    stop.store(true, Ordering::Release);
+    stop_workers(stop);
     if !join_all(threads.recording, CAPTURE_ENDS_WITHIN) {
         rewarp::log::warn("daemon", "the capture does not end; going on without it");
     }
