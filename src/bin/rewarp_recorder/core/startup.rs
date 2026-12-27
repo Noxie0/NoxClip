@@ -1,7 +1,7 @@
 //! Loading everything the recorder starts with.
 
 use std::path::Path;
-use std::{env, fs};
+use std::fs;
 
 use rewarp::audio::{enumerate_input_devices, enumerate_output_devices, full_name, set_sounds};
 use rewarp::capture::detect_hardware;
@@ -12,8 +12,6 @@ use rewarp::{log, audio::mic_fx, report};
 
 use super::{DaemonCore, DESKTOP};
 use crate::hardware::{describe, sanitize_config_for_hardware, use_measurement};
-
-const DESKTOP_ARG: &str = "--source=Desktop";
 
 impl DaemonCore {
     /// Loads settings and library and looks at the hardware. The first look
@@ -36,7 +34,7 @@ impl DaemonCore {
         complete_name(&mut config.sound.output, &outputs);
         complete_name(&mut config.sound.mic.device, &inputs);
 
-        let on_desktop = config.replay.desktop || env::args().any(|arg| arg == DESKTOP_ARG);
+        let on_desktop = config.replay.desktop;
         config.replay.on |= config.replay.desktop;
 
         let mut core = Self::assemble(data_dir, config, hardware, opened.library);
