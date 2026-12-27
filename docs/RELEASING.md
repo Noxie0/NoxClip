@@ -6,9 +6,10 @@
 3. Run `tools/check.ps1`.
 4. Run the workflow "Build & Publish Release" on the branch, with a tag such as
    `v2.1.0`. It builds the installer, puts it into a draft release with its
-   checksums, and has VirusTotal scan it. Do not push the tag yourself:
-   publishing the draft makes it.
-5. Look at the summary of that workflow run. If VirusTotal found something, scan
+   checksums, and has VirusTotal scan it and both programs inside it. Do not push
+   the tag yourself: publishing the draft makes it.
+5. Look at the summary of that workflow run: it has a result for the installer,
+   `rewarp.exe` and `rewarp-recorder.exe`. If VirusTotal found something, scan
    it again with the workflow "Scan a release with VirusTotal". If it is still
    found, delete the draft, fix it, and go on with the next version number: a
    release tag cannot be moved or deleted.
@@ -17,6 +18,13 @@
    one that was scanned.
 7. Check that `releases/latest/download/Rewarp-Setup-x64.exe` can be
    downloaded. The app looks there for updates, which needs a public repo.
+
+## False positives after a release
+
+Defender on a PC can flag an installed program although VirusTotal finds nothing.
+Report that very file, not only the installer, as a software developer on
+https://www.microsoft.com/en-us/wdsi/filesubmission. Both programs are kept for
+90 days as `programs-<tag>` in the workflow run that built the release.
 
 ## Release notes
 
