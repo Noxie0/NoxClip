@@ -38,6 +38,9 @@ fn main() {
         // Resources are cosmetic for a developer build, so a machine without
         // the Windows SDK gets a warning instead of a broken build.
         if let Err(reason) = add_resources(&project, &out) {
+            if env::var("PROFILE").as_deref() == Ok("release") {
+                panic!("Release binaries require an icon, manifest and version info: {reason}");
+            }
             println!("cargo:warning=Building without icon, manifest and version info: {reason}");
         }
     }
@@ -85,7 +88,7 @@ fn add_resources(project: &Path, out: &Path) -> Result<(), String> {
     let mut compiled = Vec::new();
     for (binary, description) in BINARIES {
         let script = out.join(format!("{binary}.rc"));
-        let text = resource_script(binary, description, &version, icon.as_deref(), &manifest);
+        let text = resource_script(binary, description, &version, &icon, &manifest);
         write(&script, text.as_bytes())?;
         compiled.push((binary, compile(&compiler, &script)?));
     }
@@ -98,18 +101,16 @@ fn add_resources(project: &Path, out: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Turns the PNG into an .ico, or returns `None` when there is no usable PNG.
-fn prepare_icon(png_path: &Path, out: &Path) -> Result<Option<PathBuf>, String> {
+/// Turns the application PNG into an icon for the resource compiler.
+fn prepare_icon(png_path: &Path, out: &Path) -> Result<PathBuf, String> {
     watch(png_path);
-    let Ok(png) = fs::read(png_path) else {
-        return Ok(None);
-    };
+    let png = fs::read(png_path).map_err(|e| format!("cannot read {}: {e}", png_path.display()))?;
     if !png.starts_with(PNG_SIGNATURE) {
-        return Ok(None);
+        return Err(format!("{} is not a PNG", png_path.display()));
     }
     let ico_path = out.join("icon.ico");
     write(&ico_path, &wrap_png_as_ico(&png)?)?;
-    Ok(Some(ico_path))
+    Ok(ico_path)
 }
 
 /// Windows accepts a PNG as is inside an .ico, so only a header is needed.
@@ -211,10 +212,10 @@ fn resource_script(
     binary: &str,
     description: &str,
     version: &str,
-    icon: Option<&Path>,
+    icon: &Path,
     manifest: &Path,
 ) -> String {
-    let icon_line = icon.map_or(String::new(), |path| format!("1 ICON {}\n", quoted(path)));
+    let icon_line = format!("1 ICON {}\n", quoted(icon));
     let manifest_path = quoted(manifest);
     let version_info = version_info(binary, description, version);
     // Resource type 24 is a manifest, and id 1 is the one Windows reads when it
