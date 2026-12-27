@@ -2,6 +2,7 @@
 //! Nothing stays in memory afterwards.
 
 pub mod built_in;
+pub mod by_app;
 mod models;
 
 use std::path::Path;

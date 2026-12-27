@@ -56,7 +56,7 @@ use rewarp::pace::Pacer;
 use rewarp::recorder::RecordingSpooler;
 use rewarp::ring_buffer::{EncodedPacket, Overflow, Room, StreamFormat};
 use rewarp::win_ffi::{
-    parse_hotkey_combo, qpc_now_100ns, set_start_with_windows, to_wide_null, unix_now_secs,
+    parse_hotkey_combo, qpc_now_100ns, to_wide_null, unix_now_secs,
 };
 
 use self::audio_loop::*;
@@ -92,24 +92,16 @@ fn main() {
     // on the PC.
     let scripted = rewarp::scripted::alone();
     let restarted = crash::was_restarted();
-    let elevated = rewarp::win_ffi::is_elevated();
-    if elevated && !scripted {
-        rewarp::library::rights::let_user_change(Path::new(&AppConfig::load_from_dir(&AppConfig::app_data_dir()).library.folder));
-    }
-    if !scripted && (rewarp::old_name::hand_over(elevated) || elevated && goes_on_as_user()) {
-        return;
-    }
     let Some(_only_one) = OnlyOne::claim(scripted, restarted) else { return };
 
     rewarp::log::install_panic_hook("rewarp-recorder");
     rewarp::log::starting();
-    if elevated {
+    if rewarp::win_ffi::is_elevated() {
         rewarp::log::info("daemon", "running as administrator, which it does not need");
     }
     crash::restart_after_crash();
     if !scripted {
         window::close_outdated();
-        rewarp::screenshot::app::offer_at_start();
     }
 
     let core = Arc::new(Mutex::new(DaemonCore::new()));
@@ -127,23 +119,6 @@ fn main() {
     drop(hook);
     shut_down(&core, &stop, threads);
     rewarp::log::info("daemon", "rewarp-recorder exited cleanly");
-}
-
-/// Up to 2.5.1 a task started the recorder as administrator. Registered hotkeys
-/// work without that, also while a game that runs as administrator is in front.
-/// So the task goes, and a normal recorder takes over. True when that runs.
-fn goes_on_as_user() -> bool {
-    let Ok(me) = std::env::current_exe() else { return false };
-    // A window from before the update may have admin rights too. Then only
-    // somebody who has them can close it.
-    window::close_outdated();
-    if !rewarp::win_ffi::leave_admin_task(&me) || !rewarp::win_ffi::start_as_user(&me) {
-        return false;
-    }
-    (0..100).any(|_| {
-        thread::sleep(Duration::from_millis(100));
-        rewarp::ipc::is_recorder_running()
-    })
 }
 
 /// The named mutex that keeps a second recorder away. The installer and the
@@ -233,9 +208,7 @@ impl Threads {
             always("graphics cards", watch_hardware),
         ];
         if !scripted {
-            others.push(once("startup", keep_startup));
-            // Not waited for: it does not know about the stop.
-            spawn("old name", rewarp::old_name::clean_up);
+            others.push(once("startup", follow_startup_list));
         }
         let (shared, stopping) = (core.clone(), stop.clone());
         others.push(spawn("recovery", move || {

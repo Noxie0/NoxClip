@@ -111,17 +111,6 @@ pub(super) fn move_patiently(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
-/// A virus scanner or a program that is just closing may hold the file a moment.
-pub(super) fn write_patiently(path: &Path, data: &[u8]) -> io::Result<()> {
-    for _ in 0..4 {
-        if fs::write(path, data).is_ok() {
-            return Ok(());
-        }
-        sleep(Duration::from_millis(150));
-    }
-    fs::write(path, data)
-}
-
 /// A file that is gone already is fine.
 pub(super) fn remove_patiently(path: &Path) -> io::Result<()> {
     for _ in 0..10 {

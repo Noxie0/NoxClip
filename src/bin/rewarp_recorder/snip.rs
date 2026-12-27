@@ -208,7 +208,7 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
     drop(frozen);
     let (scale, room) = scale_at(POINT { x: area.right - 1 + all.left, y: area.bottom - 1 + all.top });
     if taken.take == bar::Take::Text {
-        let words = rewarp::read_text::built_in::words_in(&picture);
+        let words = std::env::current_exe().ok().and_then(|me| rewarp::read_text::by_app::ask(&me.with_file_name("rewarp.exe"), &picture));
         let copied = words.as_ref().is_some_and(|words| copy_text_to_clipboard(words));
         if copied {
             play(Chime::Screenshot);

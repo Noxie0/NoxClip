@@ -48,4 +48,6 @@ who did not write it. Every point comes from a real bug or a rule of the app.
 
 - No hidden command-line tools such as `schtasks`, `taskkill` or `powershell`.
   Use `win_ffi::tasks` and `game_detector::end_programs_in`.
+- The recorder only records: no tasks, admin rights, startup entries, file
+  associations or folder rights in there. Setup or the window does that.
 - Nothing packed, encrypted or hidden in the installer.

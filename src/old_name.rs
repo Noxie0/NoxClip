@@ -72,35 +72,8 @@ fn rename_patiently(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
-/// The update leaves the new recorder under its old name too: the old task in
-/// Windows starts that one as administrator, and nobody else may remove the
-/// task. All it does then is that, and start the new name as a normal program.
-/// True when this was it.
-pub fn hand_over(elevated: bool) -> bool {
-    let Ok(me) = std::env::current_exe() else { return false };
-    if !me.file_name().is_some_and(|n| n.eq_ignore_ascii_case(RECORDER_EXE)) {
-        return false;
-    }
-    let here = me.parent().unwrap_or(Path::new(""));
-    let places = [renamed(here), here.to_owned()];
-    let Some(dir) = places.into_iter().find(|d| d.join(crate::ipc::RECORDER_EXE).exists()) else { return false };
-    let new = dir.join(crate::ipc::RECORDER_EXE);
-    if elevated {
-        match crate::win_ffi::set_start_with_windows(true, &new) {
-            Ok(()) => crate::win_ffi::remove_task_of(STARTUP_TASK, &me),
-            Err(e) => crate::log::warn("startup", &e),
-        }
-    }
-    if !(elevated && crate::win_ffi::start_as_user(&new)) {
-        if let Err(e) = std::process::Command::new(&new).current_dir(&dir).spawn() {
-            crate::log::error("startup", &format!("the recorder could not be started: {e}"));
-        }
-    }
-    true
-}
-
 /// What the update could not remove yet because it was in use. For the
-/// recorder; waits until that should be over.
+/// window; waits until that should be over.
 pub fn clean_up() {
     let Some(dir) = std::env::current_exe().ok().and_then(|me| me.parent().map(Path::to_path_buf)) else { return };
     remove_replaced(&dir);

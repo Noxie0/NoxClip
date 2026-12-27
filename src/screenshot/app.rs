@@ -34,17 +34,9 @@ fn is_offered(recorder: &Path) -> bool {
     now.is_some_and(|now| now.eq_ignore_ascii_case(&command(recorder)))
 }
 
-/// Puts Rewarp on the list in the Windows settings. A portable copy only gets
-/// there once the user asks for it.
-pub fn offer_at_start() {
-    if let Ok(me) = std::env::current_exe() {
-        if !me.with_file_name("portable.flag").is_file() {
-            offer(&me);
-        }
-    }
-}
-
-/// Offers Rewarp to Windows. `recorder` is the program it is to start.
+/// Puts Rewarp on the list in the Windows settings. Setup does it; a portable
+/// copy only gets there once the user asks for it. `recorder` is the program
+/// Windows is to start.
 pub fn offer(recorder: &Path) {
     if is_offered(recorder) && reg_string(HKEY_CURRENT_USER, APPS, "Rewarp").is_some() {
         return;

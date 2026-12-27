@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use rewarp::log;
-use rewarp::win_ffi::{keep_from_starting, keep_start_with_windows, switched_in_windows};
+use rewarp::win_ffi::switched_in_windows;
 use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
 };
@@ -184,11 +184,11 @@ fn starts_with_windows(setting: bool, in_windows: Option<bool>, at_start: bool) 
     }
 }
 
-/// Keeps the setting, Windows' own list and what Windows does at sign-in in
-/// line with each other.
-pub(super) fn keep_startup(core: &Core, stop: &AtomicBool) {
+/// Takes over what was switched in Windows' own list. The recorder only reads
+/// it: the entry itself is made by Setup and by the switch in the window.
+pub(super) fn follow_startup_list(core: &Core, stop: &AtomicBool) {
     let Ok(program) = std::env::current_exe() else {
-        log::warn("startup", "our own path is unknown; the startup entry is left alone");
+        log::warn("startup", "our own path is unknown; the startup list is not followed");
         return;
     };
     let mut at_start = true;
@@ -202,16 +202,7 @@ pub(super) fn keep_startup(core: &Core, stop: &AtomicBool) {
             c.config.app.start_with_windows = on;
             c.save_settings();
         }
-        let done = match (on, in_windows) {
-            (true, _) => keep_start_with_windows(&program),
-            // It stays in the list, where it can be switched on again.
-            (false, Some(_)) => Ok(()),
-            (false, None) => if at_start { keep_from_starting(&program) } else { Ok(()) },
-        };
         at_start = false;
-        if let Err(e) = done {
-            log::warn("startup", &e);
-        }
         sleep_unless_stopped(stop, STARTUP_CHECK);
     }
 }
