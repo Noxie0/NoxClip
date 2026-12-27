@@ -17,7 +17,7 @@ use rewarp::win_ffi::reveal_in_explorer;
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{DT_CENTER, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, SetCapture, VK_LBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, GetCursorPos, PostMessageW, PostQuitMessage, SetTimer, MA_NOACTIVATE,
     WM_CAPTURECHANGED, WM_CLOSE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER,
@@ -30,6 +30,8 @@ const STAYS: Duration = Duration::from_secs(5);
 const STAYS_IN_GAME: Duration = Duration::from_secs(3);
 /// After a click, long enough to read what came of it.
 const STAYS_AFTER: Duration = Duration::from_secs(2);
+/// The menu goes when the pointer has been away from it for this long.
+const MENU_STAYS: Duration = Duration::from_millis(700);
 
 const BACK: Rgb = [30, 30, 33];
 const INSET: Rgb = [10, 10, 11];
@@ -109,8 +111,8 @@ pub(super) struct Card {
     /// The window, and the place of the card on screen.
     hwnd: HWND,
     corner: POINT,
-    /// The left button was down at the last look.
-    was_down: bool,
+    /// Since when the pointer is away from the card and its menu.
+    away: Option<Instant>,
     /// Where it was pressed on the card, and whether that became a swipe.
     held: Option<(i32, bool)>,
     /// How far it is pushed to the right, and since when it glides back.
@@ -158,7 +160,7 @@ impl Card {
             motion: Motion::new(),
             hwnd: HWND::default(),
             corner: POINT::default(),
-            was_down: false,
+            away: None,
             held: None,
             pushed: 0.0,
             returns: None,
@@ -368,19 +370,16 @@ impl Card {
     /// Some twenty times a second: what is under the pointer, and the end.
     fn tick(&mut self) {
         let mut at = POINT::default();
-        // SAFETY: the out parameter outlives the call; the other only asks.
-        let down = unsafe {
-            let _ = GetCursorPos(&mut at);
-            // Also when it went down and up again since the last look.
-            GetAsyncKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8001 != 0
-        };
+        // SAFETY: the out parameter outlives the call.
+        let _ = unsafe { GetCursorPos(&mut at) };
         let size = self.canvas.whole();
         let own = POINT { x: at.x - self.corner.x, y: at.y - self.corner.y };
         let over = (0..size.right).contains(&own.x) && (0..size.bottom).contains(&own.y);
-        let pressed = down && !std::mem::replace(&mut self.was_down, down);
         if let Some(popup) = &mut self.popup {
             popup.point(at);
-            if pressed && !over && !popup.covers(at) {
+            if over || popup.covers(at) {
+                self.away = None;
+            } else if self.away.get_or_insert_with(Instant::now).elapsed() >= MENU_STAYS {
                 popup.motion.leave();
             }
             self.ends = self.ends.max(Instant::now() + STAYS_AFTER);
@@ -418,6 +417,7 @@ impl Card {
         if let Some(popup) = &mut self.popup {
             return popup.motion.leave();
         }
+        self.away = None;
         match Popup::open(corner, self.lang, self.scale, Some(on_menu_message)) {
             Ok(popup) => self.popup = Some(popup),
             Err(e) => rewarp::log::warn("screenshot", &format!("no menu: {e}")),

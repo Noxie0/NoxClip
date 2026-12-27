@@ -26,10 +26,6 @@ pub fn set_mic_on(on: bool) {
     MIC_ON.store(on, Ordering::Relaxed);
 }
 
-pub fn gate_open() -> bool {
-    GATE_OPEN.load(Ordering::Relaxed)
-}
-
 pub struct MicFx {
     denoise: Option<Box<DenoiseState<'static>>>,
     /// Mono samples waiting for a full frame.

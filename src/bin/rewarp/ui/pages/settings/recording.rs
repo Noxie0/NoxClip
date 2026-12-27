@@ -487,7 +487,7 @@ pub(super) fn hotkey_row(ui: &mut Ui, state: &mut RewarpUiState, target: Hotkey)
     let desc = if rewarp::win_ffi::is_windows_shortcut(&combo) {
         tr_ui(crate::state::TAKEN_BY_WINDOWS)
     } else if state.hotkey_taken(&combo) {
-        tr_ui("Another app uses this key too.")
+        tr_ui("Another app uses this key. Choose another one.")
     } else {
         tr_ui(desc)
     };

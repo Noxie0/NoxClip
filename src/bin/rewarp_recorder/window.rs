@@ -3,15 +3,16 @@
 //! happens on the thread with the tray icon and the hotkeys.
 
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+
+use super::lifecycle::Claim;
 
 /// A click opens the existing window or starts one off the tray thread.
 pub(super) fn open() {
     static OPENING: AtomicBool = AtomicBool::new(false);
-    if OPENING.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    std::thread::spawn(|| {
+    let Some(opening) = Claim::take(&OPENING) else { return };
+    std::thread::spawn(move || {
+        let _opening = opening;
         if !rewarp::win_ffi::show_existing_window() {
             let started = std::env::current_exe()
                 .and_then(|me| Command::new(me.with_file_name("rewarp.exe")).spawn());
@@ -20,7 +21,6 @@ pub(super) fn open() {
                 Err(e) => rewarp::log::error("daemon", &format!("the window could not be started: {e}")),
             }
         }
-        OPENING.store(false, Ordering::Release);
     });
 }
 

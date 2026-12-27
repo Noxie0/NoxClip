@@ -204,6 +204,9 @@ impl OpenedFor {
 /// long means the GPU or the encoder is gone (driver reset, sleep).
 const STALLED: Duration = Duration::from_secs(3);
 const LOOK_FOR_SCREEN: Duration = Duration::from_secs(1);
+/// While nothing is recorded a change wakes the capture at once. This is in
+/// case one was missed.
+const LOOK_AGAIN: Duration = Duration::from_secs(2);
 const RETRY: Duration = Duration::from_secs(2);
 
 struct Capture {
@@ -304,8 +307,8 @@ pub(super) fn run_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &Arc<AtomicB
         match &live {
             None => thread::sleep(Duration::from_millis(50)),
             Some(live) if !live.capturing => {
-                let expires = capture.rest(live);
-                VIDEO_CHANGE.wait(expires);
+                let expires = capture.rest(live).unwrap_or(LOOK_AGAIN);
+                VIDEO_CHANGE.wait(Some(expires.min(LOOK_AGAIN)));
             }
             Some(live) => {
                 if refreshed {

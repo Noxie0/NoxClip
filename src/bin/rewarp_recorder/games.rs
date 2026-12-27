@@ -116,7 +116,7 @@ impl GameWatch {
         }
 
         let front = detect_foreground_game(&known.custom, &known.ignored);
-        super::hotkeys::foreground_game(front.as_ref().map(|game| game.hwnd));
+        super::hotkeys::game_in_front(front.is_some());
         let chosen = choose_capture_game(known.pinned.as_deref(), front, &self.running);
         // Without a game in front the tracked one stays: its window is alive.
         if let Some(game) = chosen.filter(|game| known.hwnd != Some(game.hwnd)) {

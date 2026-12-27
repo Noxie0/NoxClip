@@ -24,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::core::{hold, Core, DaemonCore};
-use super::hotkeys::{self, WM_REBIND_HOTKEYS, WM_RETRY_HOTKEYS};
+use super::hotkeys::{self, WM_GAME_HOTKEYS, WM_REBIND_HOTKEYS, WM_RETRY_HOTKEYS};
 use super::menu::{self, Action};
 use super::recording::toggle_recording;
 use super::saving::trigger_save_clip;
@@ -236,6 +236,7 @@ unsafe extern "system" fn on_message(
             }
             WM_TIMER if wparam.0 == ICON_TIMER => add_icon(hwnd),
             WM_HOTKEY => hotkeys::hotkey_message(wparam.0 as i32),
+            WM_GAME_HOTKEYS => hotkeys::follow_game(hwnd),
             WM_REBIND_HOTKEYS | WM_RETRY_HOTKEYS => {
                 if let Some(core) = core {
                     let config = hold(core).config.clone();

@@ -49,6 +49,7 @@ pub(super) fn run_upkeep(core: &Arc<Mutex<DaemonCore>>, stop: &AtomicBool) {
     let mut to_check: Vec<i64> = Vec::new();
     let (mut room, mut warned) = (Every::new(LOOK_FOR_ROOM), std::collections::HashSet::new());
     let mut health = rewarp::health::Health::default();
+    let mut tell_taken = TellTaken::default();
     while !stop.load(Ordering::Acquire) {
         if let (Ok(lib), Ok(cfg)) = (ClipLibrary::open_own(), core.lock().map(|g| g.config.clone())) {
             let root = PathBuf::from(&cfg.library.folder);
@@ -77,9 +78,8 @@ pub(super) fn run_upkeep(core: &Arc<Mutex<DaemonCore>>, stop: &AtomicBool) {
             let kept = kept.and_then(|sink| sink.lock().ok().map(|s| s.ring_buffer.memory_bytes() >> 20)).unwrap_or(0);
             format!("; {kept} MB of it are the replay")
         });
-        if !taken_hotkeys().is_empty() {
-            post_to_tray(WM_RETRY_HOTKEYS);
-        }
+        let language = hold(core).config.app.language;
+        tell_taken.look(language);
         sleep_unless_stopped(stop, TICK);
     }
 }

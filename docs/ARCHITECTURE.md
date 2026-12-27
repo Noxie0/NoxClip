@@ -26,7 +26,8 @@ keeps running if the daemon restarts.
 | `upkeep` | Every few seconds, whether a window is open or not: missing files, details in clip files, the backup shortly after every change, the Trash. Uses its own database connection; slow library work belongs here, never under the core lock. |
 | `games` | Reacts to foreground and pin changes, with a periodic check for closed windows. |
 | `lifecycle` | Wakes idle capture, audio and Discord workers on source or settings changes. Shutdown releases all waits. |
-| `hotkeys` | Registers shortcuts and sleeps until a game is in front, a shortcut is taken or push to talk needs its key. The window chooses shortcuts from its own winit messages. |
+| `hotkeys` | Registers the hotkeys with Windows (in games also with Shift and Ctrl held) and says when another program has one. The keyboard is never read; the window chooses hotkeys from its own messages. |
+| `talk_key` | Push to talk: looks at that one key, only while it is on and the microphone is recorded. |
 | `tray`, `menu`, `window` | The tray icon and its menu, and opening the Rewarp window on click. A second launch brings the existing window forward if Windows allows it. |
 | `hardware`, `discord` | Encoder checks, Discord status. |
 | `auto_clips` | Automatic clips, only built with Cargo feature `auto-clips`: asks League for its events, takes the game state CS2 and Dota 2 post to `127.0.0.1:3721`, and saves a clip after a kill. |

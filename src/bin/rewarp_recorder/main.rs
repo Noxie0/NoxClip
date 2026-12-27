@@ -22,6 +22,7 @@ mod saving;
 mod screen_words;
 mod screenshot;
 mod snip;
+mod talk_key;
 #[cfg(test)]
 mod testing;
 mod tray;
@@ -38,9 +39,7 @@ use std::time::{Duration, Instant};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN,
-    VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU,
-    VK_RSHIFT, VK_RWIN, VK_SHIFT,
+    RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetMessagePos, WM_APP};
 
@@ -200,7 +199,6 @@ impl Threads {
         ];
         let mut others = vec![
             always("upkeep", |core, stop| upkeep::run_upkeep(core, stop)),
-            always("hotkeys", |_, stop| watch_hotkeys(stop)),
             always("discord", |core, stop| run_discord_rpc_loop(core, stop)),
             #[cfg(feature = "auto-clips")]
             always("auto clips", |core, stop| auto_clips::run_auto_clips_loop(core, stop)),

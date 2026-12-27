@@ -2,9 +2,11 @@
 
 use std::sync::mpsc::SyncSender;
 
+use rewarp::win_ffi::is_rewarp_ui_open;
 use windows::core::w;
 use windows::Win32::System::Threading::{AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW};
 
+use super::talk_key::TalkKey;
 use super::*;
 
 /// Has Windows treat this thread as one that must not miss a beat, until it
@@ -27,10 +29,12 @@ impl Drop for ProAudio {
 }
 
 pub(super) fn run_audio_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &impl Fn() -> bool, packets: &SyncSender<SinkMsg>) {
-    /// How often the settings learn what can be chosen there.
+    /// How often the settings learn what can be chosen there, while the
+    /// window is open.
     const LIST: Duration = Duration::from_secs(4);
     let _priority = ProAudio::start();
     let mut sounds = AudioCaptureManager::new();
+    let mut talk = TalkKey::default();
     let mut live: Option<Live> = None;
     let mut listed: Option<Instant> = None;
     while !stop() {
@@ -40,7 +44,7 @@ pub(super) fn run_audio_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &impl 
         }
         let capturing = live.as_ref().filter(|l| l.capturing);
         let lost = capturing.is_some_and(|l| sounds.refresh(&l.cfg));
-        if listed.is_none_or(|t| t.elapsed() >= LIST) {
+        if listed.is_none_or(|t| t.elapsed() >= LIST) && is_rewarp_ui_open() {
             listed = Some(Instant::now());
             list_sounds(core, if capturing.is_some() { sounds.apps().to_vec() } else { enumerate_active_audio_apps() });
         }
@@ -55,6 +59,7 @@ pub(super) fn run_audio_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &impl 
         if std::mem::take(&mut sounds.fell_back) {
             tell(core, "Game audio: per-app capture unavailable, using system audio for this session");
         }
+        talk.look(&live.cfg);
         let read = sounds.read(&live.cfg, qpc_now_100ns());
         if !read.is_empty() {
             if packets.try_send(SinkMsg::Packets(read)).is_err() {
