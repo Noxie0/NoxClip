@@ -122,7 +122,7 @@ pub(super) fn judge_program(
     };
     let Some(exe) = exe else { return by_look };
     let is_ours = ["noxclip.exe", "rewarp.exe", crate::ipc::RECORDER_EXE].iter().any(|own| exe.eq_ignore_ascii_case(own));
-    if is_ours || is_browser(exe) || ignored.iter().any(|entry| entry_matches(entry, exe)) {
+    if is_ours || is_steam(exe) || is_browser(exe) || ignored.iter().any(|entry| entry_matches(entry, exe)) {
         return None;
     }
     let program = |display_name| Look { exe_name: normalize_game_entry(exe), display_name };
@@ -132,6 +132,12 @@ pub(super) fn judge_program(
     let roblox = is_roblox(exe)
         && !ignored.iter().any(|entry| entry.to_ascii_lowercase().contains("roblox"));
     by_look.or_else(|| roblox.then(|| program("Roblox".to_owned())))
+}
+
+/// Steam itself with its menus and small windows, not the games it starts.
+fn is_steam(exe: &str) -> bool {
+    let name = normalize_game_entry(exe).to_ascii_lowercase();
+    matches!(name.as_str(), "steam.exe" | "steamwebhelper.exe" | "gameoverlayui.exe" | "gameoverlayui64.exe")
 }
 
 fn is_roblox(exe: &str) -> bool {
@@ -275,6 +281,17 @@ mod tests {
             let look = judge_look("NoxClip Photo", "Window Class", true, &[], &[]);
             assert_eq!(judge_program(look, Some(own), &[], &[]), None);
         }
+    }
+
+    /// Its menus are windows of a kind that games use.
+    #[test]
+    fn steam_is_no_game_but_its_games_are() {
+        let look = judge_look("Menu", "SDL_app", false, &[], &[]);
+        for own in ["steam.exe", "steamwebhelper.exe", "SteamWebHelper.exe", "gameoverlayui64.exe"] {
+            assert_eq!(judge_program(look.clone(), Some(own), &[], &[]), None, "{own}");
+        }
+        let game = judge_program(look, Some("steamworld.exe"), &[], &[]);
+        assert_eq!(game.map(|game| game.display_name).as_deref(), Some("Menu"));
     }
 
     #[test]
