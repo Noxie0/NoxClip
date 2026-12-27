@@ -14,6 +14,7 @@ mod kit;
 mod game_lists;
 mod game_profiles;
 mod open_apps;
+mod overlay;
 mod performance;
 mod recording;
 mod screenshots;
@@ -23,6 +24,7 @@ pub(super) mod setup_pages;
 pub(crate) use backups::Backups;
 pub(crate) use game_lists::TypedGame;
 pub(crate) use open_apps::OpenApps;
+pub(crate) use overlay::Helper;
 pub(in crate::ui) use kit::slider as settings_slider;
 
 use rewarp::auto_clip::IS_OUT;
@@ -48,6 +50,7 @@ const GROUPS: [(&str, &[SettingsCategory]); 3] = [
             SettingsCategory::Capture,
             SettingsCategory::Audio,
             SettingsCategory::Games,
+            SettingsCategory::Overlay,
         ],
     ),
     ("Clips and screenshots", &[SettingsCategory::Clipping, SettingsCategory::Screenshots, SettingsCategory::Hotkeys]),
@@ -108,6 +111,13 @@ fn meta(cat: SettingsCategory) -> PageMeta {
             "Game list and per-game settings.",
             &["Game list", "Per-game settings"],
             "game settings per game custom own length resolution frame rate detection ignored excluded exe executable app",
+        ),
+        C::Overlay => (
+            icons::SPEED,
+            "Overlay",
+            "Frame rate, usage and temperatures over your game.",
+            &[],
+            "overlay fps counter frame rate performance monitor cpu gpu usage load temperature temp vram ram memory stats hud 1% low frametime clock power network",
         ),
         C::Storage => (
             icons::STORAGE,
@@ -355,6 +365,7 @@ fn page_body(ui: &mut Ui, state: &mut RewarpUiState, cat: SettingsCategory, tab:
         (C::Screenshots, _) => screenshots::page(ui, state, now),
         (C::Games, 0) => game_lists::page(ui, state, now),
         (C::Games, _) => game_profiles::profiles(ui, state, now),
+        (C::Overlay, _) => overlay::page(ui, state, now),
         (C::Storage, 0) => {
             app::space(ui, state, now);
             app::folder(ui, state, now);

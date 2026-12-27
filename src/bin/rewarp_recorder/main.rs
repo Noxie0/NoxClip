@@ -21,6 +21,7 @@ mod saving;
 mod screen_words;
 mod screenshot;
 mod snip;
+mod stats_overlay;
 #[cfg(test)]
 mod testing;
 mod tray;
@@ -239,6 +240,7 @@ impl Threads {
             always("auto clips", |core, stop| auto_clips::run_auto_clips_loop(core, stop)),
             always("pipe", serve_pipe),
             always("graphics cards", watch_hardware),
+            always("overlay", |core, stop| stats_overlay::run(core, stop)),
         ];
         if rewarp::fork::DISCORD {
             others.push(always("discord", |core, stop| run_discord_rpc_loop(core, stop)));

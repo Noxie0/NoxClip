@@ -1,6 +1,6 @@
 //! The parts of the window's state, one for each thing on screen.
 
-use crate::ui::pages::settings::{OpenApps, TypedGame};
+use crate::ui::pages::settings::{Helper, OpenApps, TypedGame};
 use rewarp::config::Hotkey;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32};
@@ -190,6 +190,7 @@ pub struct SettingsPage {
     /// A sound file the user chose, once it was read.
     pub own_sound: Option<Receiver<Result<rewarp::config::OwnSound, String>>>,
     pub update: UpdateStatus,
+    pub helper: Helper,
 }
 
 impl Default for SettingsPage {
@@ -207,6 +208,7 @@ impl Default for SettingsPage {
             find_profile: String::new(),
             own_sound: None,
             update: UpdateStatus::Idle,
+            helper: Helper::default(),
         }
     }
 }

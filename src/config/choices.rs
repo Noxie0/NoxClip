@@ -87,6 +87,28 @@ choices! {
 }
 
 choices! {
+    /// How much the overlay over a game tells.
+    OverlayMode {
+        /// The frame rate and nothing else.
+        Simple = "Simple",
+        /// And how busy and warm the PC is.
+        Advanced = "Advanced",
+        /// Everything there is.
+        Expanded = "Expanded",
+    }
+}
+
+choices! {
+    /// Where the overlay with the frame rate is in a game.
+    OverlayPlace {
+        TopLeft = "Top left",
+        TopRight = "Top right",
+        BottomLeft = "Bottom left",
+        BottomRight = "Bottom right",
+    }
+}
+
+choices! {
     /// How the bar looks while a screenshot is taken.
     SnipBar {
         /// A button for everything.
@@ -120,5 +142,6 @@ choices! {
         Screenshot = "Take screenshot",
         QuickScreenshot = "Quick screenshot",
         PushToTalk = "Push to talk key",
+        Overlay = "Show or hide the overlay",
     }
 }

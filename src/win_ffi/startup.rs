@@ -235,7 +235,7 @@ fn once_as_user(exe: &Path, user: &str) -> String {
 
 /// The user signed in at this session. Not necessarily the one this process
 /// runs as: a UAC prompt may have been answered with another account.
-fn session_user() -> Option<String> {
+pub fn session_user() -> Option<String> {
     #[link(name = "wtsapi32")]
     extern "system" {
         fn WTSQuerySessionInformationW(server: isize, session: u32, class: i32, buf: *mut *mut u16, bytes: *mut u32) -> i32;

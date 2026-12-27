@@ -7,7 +7,7 @@
 use super::paths::default_clips_folder;
 use super::{
     ScreenshotCard, SnipBar, AppLanguage, AutoKeep, ClipLength, ContainerFormat, EcoMode,
-    FrameRate, Hotkey, RateControl, Resolution, SharpenLevel, UiSound, VideoCodec,
+    FrameRate, Hotkey, OverlayMode, OverlayPlace, RateControl, Resolution, SharpenLevel, UiSound, VideoCodec,
 };
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +48,7 @@ group! {
         games: GameSettings = GameSettings::default(),
         sharing: SharingSettings = SharingSettings::default(),
         screenshots: ScreenshotSettings = ScreenshotSettings::default(),
+        overlay: OverlaySettings = OverlaySettings::default(),
         app: AppSettings = AppSettings::default(),
         limits: LimitSettings = LimitSettings::default(),
         window: WindowSettings = WindowSettings::default(),
@@ -153,6 +154,7 @@ group! {
         mic: String = "Ctrl+M".to_owned(),
         replay: String = NO_HOTKEY.to_owned(),
         talk: String = NO_HOTKEY.to_owned(),
+        overlay: String = NO_HOTKEY.to_owned(),
     }
 }
 
@@ -169,6 +171,7 @@ impl std::ops::Index<Hotkey> for Hotkeys {
             Hotkey::Screenshot => &self.screenshot,
             Hotkey::QuickScreenshot => &self.quick_screenshot,
             Hotkey::PushToTalk => &self.talk,
+            Hotkey::Overlay => &self.overlay,
         }
     }
 }
@@ -184,6 +187,7 @@ impl Hotkeys {
             Hotkey::Screenshot => &mut self.screenshot,
             Hotkey::QuickScreenshot => &mut self.quick_screenshot,
             Hotkey::PushToTalk => &mut self.talk,
+            Hotkey::Overlay => &mut self.overlay,
         };
         *place = keys;
     }
@@ -302,6 +306,15 @@ group! {
         /// Opens the editor right away instead of the card.
         edit: bool = false,
         pointer: bool = false,
+    }
+}
+
+group! {
+    /// The panel over a game with its frame rate and how busy the PC is.
+    OverlaySettings {
+        on: bool = false,
+        mode: OverlayMode = OverlayMode::Advanced,
+        place: OverlayPlace = OverlayPlace::TopLeft,
     }
 }
 

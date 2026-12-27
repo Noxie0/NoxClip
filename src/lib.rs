@@ -55,6 +55,7 @@ pub mod limits;
 pub mod log;
 pub mod mf;
 pub mod pace;
+pub mod stats;
 pub mod threads;
 pub mod win_ffi;
 

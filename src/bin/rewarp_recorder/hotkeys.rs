@@ -234,6 +234,10 @@ fn run(action: Hotkey, core: &'static Arc<Mutex<DaemonCore>>, at: i64) {
             with_core(&|g| g.set_replay(!g.config.replay.on));
             play(Chime::Clip);
         }
+        Hotkey::Overlay => with_core(&|g| {
+            g.config.overlay.on = !g.config.overlay.on;
+            g.save_settings();
+        }),
         // Held, not pressed; see the gate of the microphone.
         Hotkey::PushToTalk => {}
     }
@@ -395,6 +399,7 @@ mod tests {
             &mut cfg.keys.replay,
             &mut cfg.keys.screenshot,
             &mut cfg.keys.quick_screenshot,
+            &mut cfg.keys.overlay,
         ] {
             *other = "None".to_owned();
         }
