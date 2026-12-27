@@ -8,7 +8,6 @@ use crate::config::AppConfig;
 use crate::https::{self, Patience};
 use crate::{log, win_ffi};
 use serde_json::Value;
-use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::os::windows::fs::OpenOptionsExt;
@@ -41,7 +40,8 @@ const MIN_INSTALLER_BYTES: usize = 100_000;
 /// Others may read an open file, but not write, rename or delete it.
 const FILE_SHARE_READ: u32 = 1;
 
-const NO_INSTALLER: &str = "No installer .exe found on release";
+const NO_INSTALLER: &str = "this version has no Setup";
+const NEEDS_ADMIN: &str = "Rewarp is in a folder that needs administrator rights. Run the new Setup as administrator.";
 
 /// A published version and where to get it.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -120,10 +120,16 @@ impl CheckedInstaller {
 }
 
 /// Downloads the installer of `info` and checks it. Blocks until that is done.
+/// Where Rewarp can't update by itself, it opens the page with the versions.
 pub fn download_installer(info: &ReleaseInfo) -> Result<CheckedInstaller, String> {
-    if info.installer.is_none() {
+    let by_hand = match &info.installer {
+        None => Some(NO_INSTALLER),
+        Some(_) if own_folder().is_ok_and(|folder| needs_admin(&folder)) => Some(NEEDS_ADMIN),
+        Some(_) => None,
+    };
+    if let Some(why) = by_hand {
         open_url(page_or_default(Some(&info.page)));
-        return Err(format!("{NO_INSTALLER}; opened Releases page."));
+        return Err(why.to_owned());
     }
     let result = install(info, &updates_dir());
     if let Err(why) = &result {
@@ -237,7 +243,7 @@ fn parse_release(json: &[u8]) -> Result<Option<ReleaseInfo>, String> {
         return Ok(None);
     };
     let assets = trusted_assets(&release["assets"]);
-    let installer = find_installer(&assets).map(|asset| Installer {
+    let installer = find_named(&assets, INSTALLER_NAME).map(|asset| Installer {
         url: asset.url.to_owned(),
         sha256: asset.digest.and_then(sha256_from_digest),
         checksums: find_checksum_list(&assets, asset.name),
@@ -273,11 +279,6 @@ fn find_named<'a, 'b>(assets: &'b [Asset<'a>], name: &str) -> Option<&'b Asset<'
     assets
         .iter()
         .find(|asset| asset.name.eq_ignore_ascii_case(name))
-}
-
-fn find_installer<'a, 'b>(assets: &'b [Asset<'a>]) -> Option<&'b Asset<'a>> {
-    let is_exe = |asset: &&Asset| asset.name.to_ascii_lowercase().ends_with(".exe");
-    find_named(assets, INSTALLER_NAME).or_else(|| assets.iter().rfind(is_exe))
 }
 
 fn find_checksum_list(assets: &[Asset], installer: &str) -> Option<String> {
@@ -489,27 +490,25 @@ fn sha256(data: &[u8]) -> Result<String, String> {
     Ok(hash.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// Starts the checked installer for the folder this program runs from.
-/// `checked` is only let go once Windows has loaded the file.
+/// The folder this program runs from.
+fn own_folder() -> std::io::Result<PathBuf> {
+    let program = std::env::current_exe()?;
+    Ok(program.parent().unwrap_or(Path::new("")).to_owned())
+}
+
+/// Starts the checked installer for the folder this program runs from. It
+/// only shows its progress. `checked` is only let go once Windows has loaded
+/// the file.
 fn launch(path: &Path, checked: File) -> Result<(), String> {
-    let failed = |why: std::io::Error| format!("Failed to launch installer: {why}");
-    let program = std::env::current_exe().map_err(failed)?;
-    let folder = program.parent().unwrap_or(Path::new(""));
-    if !needs_admin(folder) {
-        Command::new(path)
-            .args([OsStr::new("--dir"), folder.as_os_str()])
-            .spawn()
-            .map_err(failed)?;
-    } else if !win_ffi::can_be_admin() || !win_ffi::start_as_admin(path, &format!("--dir \"{}\"", folder.display())) {
-        return Err("the folder of Rewarp needs admin rights".to_owned());
-    }
+    let start = || Command::new(path).args(["/SILENT", "/NOCANCEL", "--dir"]).arg(own_folder()?).spawn();
+    start().map_err(|why| format!("Failed to launch installer: {why}"))?;
     drop(checked);
     Ok(())
 }
 
 /// Whether only an administrator may change files in the folder, as under
 /// Program Files.
-pub fn needs_admin(folder: &Path) -> bool {
+fn needs_admin(folder: &Path) -> bool {
     const DELETE_ON_CLOSE: u32 = 0x0400_0000;
     let probe = folder.join(format!("rewarp-{}.tmp", std::process::id()));
     let made = OpenOptions::new().write(true).create_new(true).custom_flags(DELETE_ON_CLOSE).open(probe);

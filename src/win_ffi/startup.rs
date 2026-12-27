@@ -1,35 +1,22 @@
 //! Starting with Windows: the usual entry for this user, which Windows shows
 //! under Settings > Apps > Startup and in the Task Manager. It needs no admin
-//! rights, and neither does the recorder. Setup and the window make and remove it.
-//!
-//! Up to 2.5.1 a scheduled task started the recorder as administrator, from a
-//! folder every program of the user can write to. Setup removes that task.
+//! rights, and neither does the recorder. The switch in the settings makes and
+//! removes it, and so does Setup.
 
 use std::path::Path;
 
-use windows::core::{w, PCWSTR};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-use super::{reg_delete_value, reg_first_byte, reg_set_string, reg_string, tasks, to_wide_null};
+use super::{reg_delete_value, reg_first_byte, reg_set_string, reg_string};
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Where Windows notes what is on and off in its own list.
 const SWITCHED_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-/// Our entry, and the task of older versions.
-pub const STARTUP_NAME: &str = "RewarpCaptureDaemon";
+/// Our entry. Setup knows it by this name too.
+const STARTUP_NAME: &str = "RewarpCaptureDaemon";
 
 fn entry() -> Option<String> {
     reg_string(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME)
-}
-
-fn entry_for(exe: &Path) -> String {
-    format!("\"{}\"", exe.to_string_lossy())
-}
-
-fn is_for(entry: &str, exe: &Path) -> bool {
-    entry.eq_ignore_ascii_case(&entry_for(exe))
 }
 
 /// The mark of our entry in Windows' list, if it has one.
@@ -66,7 +53,8 @@ pub fn set_start_with_windows(on: bool, exe: &Path) -> Result<(), String> {
         return Ok(());
     }
     if on {
-        return keep_start_with_windows(exe);
+        let made = reg_set_string(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME, &format!("\"{}\"", exe.to_string_lossy()));
+        return if made { Ok(()) } else { Err("Couldn't set Rewarp to start with Windows".to_owned()) };
     }
     reg_delete_value(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME);
     if entry().is_some() {
@@ -75,135 +63,9 @@ pub fn set_start_with_windows(on: bool, exe: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Makes sure the entry starts this program, which may have moved. Does not
-/// touch what the user has chosen in Windows' list.
-pub fn keep_start_with_windows(exe: &Path) -> Result<(), String> {
-    if is_being_developed(exe) {
-        return Ok(());
-    }
-    let known = entry();
-    if known.as_deref().is_some_and(|e| is_for(e, exe)) {
-        return Ok(());
-    }
-    if !reg_set_string(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME, &entry_for(exe)) {
-        return Err("Couldn't set Rewarp to start with Windows".to_owned());
-    }
-    crate::log::info("startup", if known.is_some() { "startup entry repaired" } else { "startup entry made" });
-    Ok(())
-}
-
-/// Makes sure nothing starts this program. The entry of another copy of Rewarp,
-/// maybe a portable one, stays.
-pub fn keep_from_starting(exe: &Path) -> Result<(), String> {
-    if entry().is_some_and(|e| is_for(&e, exe)) {
-        return set_start_with_windows(false, exe);
-    }
-    Ok(())
-}
-
-// ---- The task of older versions ----
-
-fn tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
-    let start = xml.find(&format!("<{name}>"))? + name.len() + 2;
-    Some(xml[start..].split('<').next()?.trim())
-}
-
-/// Whether the task starts this file. Letters outside ASCII came back garbled
-/// from the console, so only the rest is compared.
-fn starts(xml: &str, exe: &Path) -> bool {
-    let plain = |s: &str| -> String {
-        s.chars().filter(|c| c.is_ascii() && !matches!(c, '"' | '?')).collect::<String>().to_ascii_lowercase()
-    };
-    tag(xml, "Command").is_some_and(|c| plain(&c.replace("&quot;", "").replace("&amp;", "&")) == plain(&exe.to_string_lossy()))
-}
-
-/// Whether there is such a task, and it starts this file.
-pub fn has_task_for(name: &str, exe: &Path) -> bool {
-    tasks::xml_of(name).is_some_and(|xml| starts(&xml, exe))
-}
-
-/// Removes a task, if it starts this file. One that runs as administrator only
-/// goes with the same rights.
-pub fn remove_task_of(name: &str, exe: &Path) {
-    if has_task_for(name, exe) {
-        if let Err(e) = tasks::delete(name) {
-            crate::log::warn("startup", &format!("the old startup task cannot be removed: {e}"));
-        }
-    }
-}
-
-/// Starts a program as administrator. Windows asks the user first; false if the
-/// answer was no.
-pub fn start_as_admin(exe: &Path, args: &str) -> bool {
-    let (exe, args) = (to_wide_null(&exe.to_string_lossy()), to_wide_null(args));
-    // SAFETY: the texts live until the call returns, which is after the answer.
-    let started = unsafe {
-        let (exe, args) = (PCWSTR(exe.as_ptr()), PCWSTR(args.as_ptr()));
-        ShellExecuteW(None, w!("runas"), exe, args, PCWSTR::null(), SW_SHOWNORMAL)
-    };
-    // 32 and less are errors.
-    started.0 as isize > 32
-}
-
-/// Whether this process runs as administrator.
-pub fn is_elevated() -> bool {
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-    let mut token = HANDLE::default();
-    let mut elevation = TOKEN_ELEVATION::default();
-    let size = std::mem::size_of::<TOKEN_ELEVATION>() as u32;
-    // SAFETY: room for exactly the struct that is asked for.
-    unsafe {
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
-            return false;
-        }
-        let out = std::ptr::from_mut(&mut elevation).cast();
-        let known = GetTokenInformation(token, TokenElevation, Some(out), size, &mut 0).is_ok();
-        let _ = CloseHandle(token);
-        known && elevation.TokenIsElevated != 0
-    }
-}
-
-/// Whether the user of this process is an administrator, but it runs without
-/// those rights. Anybody else has to sign in as another user for them.
-pub fn can_be_admin() -> bool {
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows::Win32::Security::{
-        GetTokenInformation, TokenElevationType, TokenElevationTypeLimited, TOKEN_ELEVATION_TYPE, TOKEN_QUERY,
-    };
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-    let mut token = HANDLE::default();
-    let mut kind = TOKEN_ELEVATION_TYPE::default();
-    let size = std::mem::size_of::<TOKEN_ELEVATION_TYPE>() as u32;
-    // SAFETY: room for exactly the value that is asked for.
-    unsafe {
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
-            return false;
-        }
-        let known = GetTokenInformation(token, TokenElevationType, Some(std::ptr::from_mut(&mut kind).cast()), size, &mut 0).is_ok();
-        let _ = CloseHandle(token);
-        known && kind == TokenElevationTypeLimited
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const EXE: &str = r"C:\Users\Jörg & Co\Programs\Rewarp\rewarp-recorder.exe";
-
-    /// The task of 2.5.1, shortened, as the console gave it back.
-    const OLD: &str = r#"<Task><Principals><Principal id="Author"><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Actions><Exec><Command>"C:\Users\J?rg &amp; Co\Programs\Rewarp\Rewarp-Recorder.exe"</Command></Exec></Actions></Task>"#;
-
-    #[test]
-    fn the_old_task_is_known_by_the_program_it_starts() {
-        assert!(starts(OLD, Path::new(EXE)));
-        assert!(starts(&OLD.replace('?', "\u{FFFD}"), Path::new(EXE)));
-        assert!(!starts(OLD, Path::new(r"D:\New\rewarp-recorder.exe")), "moved");
-        assert!(!starts("<Task></Task>", Path::new(EXE)));
-    }
 
     #[test]
     fn the_mark_of_windows_is_understood() {
@@ -226,13 +88,7 @@ mod tests {
             assert!(is_being_developed(Path::new(exe)));
         }
         let before = entry();
-        set_start_with_windows(true, Path::new(EXE)).unwrap();
-        keep_start_with_windows(Path::new(EXE)).unwrap();
+        set_start_with_windows(true, Path::new(r"C:\Programs\Rewarp\Rewarp-Recorder.exe")).unwrap();
         assert_eq!(entry(), before, "tests are debug builds");
-    }
-
-    #[test]
-    fn nobody_becomes_admin_twice() {
-        assert!(!(is_elevated() && can_be_admin()));
     }
 }

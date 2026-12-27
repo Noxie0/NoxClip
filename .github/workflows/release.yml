@@ -29,9 +29,9 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      # The installer carries the programs inside itself, so they are signed
-      # before it is built, and the checksums come last of all.
-      - name: Build release binaries and self-contained installer
+      # Setup has the programs inside, so they are signed before it is made, and
+      # the checksums come last of all.
+      - name: Build the programs and Setup
         shell: pwsh
         env:
           CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
@@ -45,9 +45,8 @@ jobs:
           Copy-Item target/release/rewarp-recorder.exe dist/rewarp-recorder.exe -Force
           ./tools/sign.ps1 dist/rewarp.exe dist/rewarp-recorder.exe
           Confirm-Ok
-          cargo build --release --locked --bin Rewarp-Setup
+          ./tools/setup.ps1
           Confirm-Ok
-          Copy-Item target/release/Rewarp-Setup.exe dist/Rewarp-Setup-x64.exe -Force
           ./tools/sign.ps1 dist/Rewarp-Setup-x64.exe
           Confirm-Ok
           $hash = (Get-FileHash -Algorithm SHA256 dist/Rewarp-Setup-x64.exe).Hash.ToLower()

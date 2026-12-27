@@ -1,5 +1,5 @@
-//! Everything the window, the recorder and the installer share. Each program
-//! has a folder of its own in `src/bin/`. See `docs/ARCHITECTURE.md`.
+//! Everything the window and the recorder share. Each program has a folder of
+//! its own in `src/bin/`. See `docs/ARCHITECTURE.md`.
 
 // Recording.
 pub mod audio;
@@ -29,7 +29,6 @@ pub mod config;
 pub mod game_detector;
 pub mod library;
 pub mod local_game_icons;
-pub mod old_name;
 
 // Between the programs, and with the world.
 pub mod discord_rpc;
@@ -44,7 +43,6 @@ pub mod i18n;
 pub mod ui_kit;
 
 // Windows and the PC.
-pub mod compat;
 pub mod gpu;
 pub mod health;
 pub mod limits;

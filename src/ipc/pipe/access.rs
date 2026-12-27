@@ -21,31 +21,12 @@ pub(super) fn own_folder() -> Option<PathBuf> {
     Some(program.parent()?.to_path_buf())
 }
 
-/// Our own programs count only from our own folder; the installer from any.
+/// Only our own programs, and only from our own folder.
 pub(super) fn is_trusted_program(program: &Path, own_folder: Option<&Path>) -> bool {
-    // Some RAM and network drives cannot resolve links. An installer is known
-    // by its name alone, so the plain path will do.
-    let real = program.canonicalize().ok();
-    let shown = real.as_deref().unwrap_or(program);
-    let Some(name) = shown.file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
-    if is_installer_name(name) {
-        return true;
-    }
-    let ours = ["rewarp.exe", RECORDER_EXE, "rewarp-uninstall.exe"];
-    if !ours.iter().any(|own| name.eq_ignore_ascii_case(own)) {
-        return false;
-    }
-    match (real.as_deref().and_then(Path::parent), own_folder) {
-        (Some(folder), Some(own)) => same_folder(folder, own),
-        _ => false,
-    }
-}
-
-fn is_installer_name(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    name.starts_with("rewarp-setup") && name.ends_with(".exe")
+    let Ok(real) = program.canonicalize() else { return false };
+    let is_named = |own: &&str| real.file_name().is_some_and(|name| name.eq_ignore_ascii_case(own));
+    let is_ours = ["rewarp.exe", RECORDER_EXE].iter().any(is_named);
+    is_ours && real.parent().zip(own_folder).is_some_and(|(folder, own)| same_folder(folder, own))
 }
 
 fn same_folder(a: &Path, b: &Path) -> bool {
@@ -129,23 +110,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn installers_are_known_by_name() {
-        for name in [
-            "rewarp-setup.exe",
-            "rewarp-setup-x64.exe",
-            "Rewarp-Setup-x64 (1).exe",
-            "rewarp-setup-2.1.0-4711.exe",
-        ] {
-            assert!(is_installer_name(name), "{name}");
-            let elsewhere = Path::new(r"C:\nowhere").join(name);
-            assert!(is_trusted_program(&elsewhere, None), "{name}");
-        }
-        for name in ["rewarp.exe", "other-rewarp-setup.exe", "rewarp-setup.dll"] {
-            assert!(!is_installer_name(name), "{name}");
-        }
-    }
-
-    #[test]
     fn own_programs_count_only_from_the_own_folder() {
         let base = std::env::temp_dir().join(format!("rewarp-pipe-{}", std::process::id()));
         let (own, other) = (base.join("Own"), base.join("other"));
@@ -161,7 +125,7 @@ mod tests {
         assert!(trusted(base.join("OWN").join("REWARP-recorder.exe")));
         assert!(!trusted(own.join("someone.exe")));
         assert!(!trusted(other.join("rewarp.exe")));
-        assert!(!trusted(own.join("rewarp-uninstall.exe")), "does not exist");
+        assert!(!trusted(own.join("rewarp-setup.exe")), "does not exist");
         assert!(!is_trusted_program(&own.join("rewarp.exe"), None));
         std::fs::remove_dir_all(&base).unwrap();
     }

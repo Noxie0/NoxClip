@@ -154,7 +154,7 @@ impl Startup {
         self.changing = change.is_some();
         let repaint = ctx.clone();
         std::thread::spawn(move || {
-            use rewarp::win_ffi::{is_start_with_windows_enabled, set_start_with_windows};
+            use rewarp::win_ffi::{is_start_with_windows_enabled, open_windows_settings, set_start_with_windows};
             let result = change.map(|on| {
                 let me = std::env::current_exe().map_err(|e| e.to_string())?;
                 set_start_with_windows(on, &me.with_file_name(rewarp::ipc::RECORDER_EXE))
@@ -166,13 +166,7 @@ impl Startup {
                     Some("Couldn’t change startup settings.")
                 }
                 Some(Ok(())) if needs_windows(change, actual) => {
-                    use windows::core::{w, PCWSTR};
-                    use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-                    // SAFETY: Windows opens a fixed Settings page, with no arguments.
-                    unsafe {
-                        ShellExecuteW(None, w!("open"), w!("ms-settings:startupapps"),
-                            PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
-                    }
+                    open_windows_settings("ms-settings:startupapps");
                     Some("Turn on Rewarp in Windows startup apps.")
                 }
                 _ => None,

@@ -77,8 +77,8 @@ and a whole-file format buries the real change. Format only what you touch.
 - Look at "Shared helpers" in `docs/ARCHITECTURE.md` before writing a helper.
   The second place that needs the same code moves it there.
 - Every file starts with a `//!` line that says what it is for.
-- Shared logic goes in the lib crate (`src/lib.rs` modules) so the app, the
-  daemon and the installer can all use it.
+- Shared logic goes in the lib crate (`src/lib.rs` modules) so the app and the
+  daemon can both use it.
 - The UI process never blocks on disk, network or the daemon. Slow work runs
   in the daemon or a background thread and reports back.
 

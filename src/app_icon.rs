@@ -1,9 +1,5 @@
 //! The logo, drawn at any size.
 
-use std::io::Cursor;
-
-use image::{ImageFormat, RgbaImage};
-
 // Accumulate the exact horizontal overlap of a span with each pixel.
 fn add_span(row: &mut [f32], left: f32, right: f32) {
     let scale = row.len() as f32 / 64.0;
@@ -68,33 +64,61 @@ pub fn render_icon_rgba(size: u32) -> Vec<u8> {
     rgba
 }
 
-/// The logo as an .ico file, for shortcuts.
-pub fn ico_bytes() -> Vec<u8> {
-    let png = |size: u32| {
-        let mut png = Cursor::new(Vec::new());
-        let picture = RgbaImage::from_raw(size, size, render_icon_rgba(size))?;
-        picture.write_to(&mut png, ImageFormat::Png).ok()?;
-        Some((size, png.into_inner()))
-    };
-    let pictures: Vec<(u32, Vec<u8>)> = [256, 64, 48, 32, 16].into_iter().filter_map(png).collect();
-
-    let mut ico = vec![0, 0, 1, 0];
-    ico.extend((pictures.len() as u16).to_le_bytes());
-    let mut offset = 6 + 16 * pictures.len() as u32;
-    for (size, png) in &pictures {
-        // 256 is written as 0; then one plane of 32 bits per pixel.
-        ico.extend([*size as u8, *size as u8, 0, 0, 1, 0, 32, 0]);
-        ico.extend((png.len() as u32).to_le_bytes());
-        ico.extend(offset.to_le_bytes());
-        offset += png.len() as u32;
-    }
-    pictures.iter().for_each(|(_, png)| ico.extend(png));
-    ico
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::{ImageFormat, RgbaImage};
+
+    /// The icon of the programs and of Setup.
+    const ICON_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon.ico");
+
+    /// The way Windows has always kept small icons: rows from the bottom up,
+    /// blue first, and then a mask that no longer counts.
+    fn bitmap(size: u32) -> Vec<u8> {
+        let header = [40, size, size * 2, 32 << 16 | 1, 0, 0, 0, 0, 0, 0];
+        let mut bitmap: Vec<u8> = header.into_iter().flat_map(u32::to_le_bytes).collect();
+        for row in render_icon_rgba(size).chunks(size as usize * 4).rev() {
+            bitmap.extend(row.chunks(4).flat_map(|p| [p[2], p[1], p[0], p[3]]));
+        }
+        bitmap.resize(bitmap.len() + (size.div_ceil(32) * 4 * size) as usize, 0);
+        bitmap
+    }
+
+    fn png(size: u32) -> Vec<u8> {
+        let mut png = std::io::Cursor::new(Vec::new());
+        RgbaImage::from_raw(size, size, render_icon_rgba(size)).unwrap().write_to(&mut png, ImageFormat::Png).unwrap();
+        png.into_inner()
+    }
+
+    fn ico_bytes() -> Vec<u8> {
+        let mut pictures = vec![(256, png(256))];
+        pictures.extend([64, 48, 40, 32, 24, 20, 16].map(|size| (size, bitmap(size))));
+        let mut ico = vec![0, 0, 1, 0];
+        ico.extend((pictures.len() as u16).to_le_bytes());
+        let mut offset = 6 + 16 * pictures.len() as u32;
+        for (size, picture) in &pictures {
+            // 256 is written as 0; then one plane of 32 bits per pixel.
+            ico.extend([*size as u8, *size as u8, 0, 0, 1, 0, 32, 0]);
+            ico.extend((picture.len() as u32).to_le_bytes());
+            ico.extend(offset.to_le_bytes());
+            offset += picture.len() as u32;
+        }
+        pictures.iter().for_each(|(_, picture)| ico.extend(picture));
+        ico
+    }
+
+    // After a change of the logo:
+    // cargo test --lib app_icon::tests::write_the_icon_file -- --ignored
+    #[test]
+    #[ignore = "writes assets/icon.ico"]
+    fn write_the_icon_file() {
+        std::fs::write(ICON_FILE, ico_bytes()).unwrap();
+    }
+
+    #[test]
+    fn the_icon_file_is_the_logo() {
+        assert!(std::fs::read(ICON_FILE).unwrap() == ico_bytes(), "write it again");
+    }
 
     #[test]
     fn small_icon_preserves_the_chevrons_and_counter() {
@@ -105,15 +129,6 @@ mod tests {
         assert!(icon[(5, 7)][0] < 64);
         assert_eq!(icon[(7, 7)].0, [236, 236, 239, 255]);
         assert_eq!(icon[(10, 6)].0, [12, 12, 13, 255]);
-    }
-
-    #[test]
-    fn the_ico_file_holds_every_size() {
-        let ico = ico_bytes();
-        let sizes: Vec<u8> = (0..5).map(|i| ico[6 + 16 * i]).collect();
-        assert_eq!(sizes, [0, 64, 48, 32, 16]);
-        let last = u32::from_le_bytes(ico[6 + 16 * 4 + 12..][..4].try_into().unwrap()) as usize;
-        assert_eq!(&ico[last + 1..last + 4], b"PNG");
     }
 
     // cargo test --lib app_icon::tests::write_logo_previews -- --ignored

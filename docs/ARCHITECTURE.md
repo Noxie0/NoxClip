@@ -1,12 +1,12 @@
 # Architecture
 
-Rewarp is three Windows executables built from one Cargo package.
+Rewarp is two Windows programs built from one Cargo package, and a Setup.
 
 | Binary | Source | Role |
 |---|---|---|
 | `rewarp.exe` | `src/bin/rewarp/` | The window: library, player, editor, settings. |
 | `rewarp-recorder.exe` | `src/bin/rewarp_recorder/` | Windowless background service: capture, replay buffer, saving clips, the clip database. |
-| `Rewarp-Setup.exe` | `src/bin/rewarp_installer/` | Installer (`main` is its window, `install` does the work). Never touches clips. |
+| `Rewarp-Setup-x64.exe` | `installer/setup.iss` | Setup, made with [Inno Setup](https://jrsoftware.org/isinfo.php) by `tools/setup.ps1`. Installs, updates and removes both programs for one user, without an administrator. Closes them the way the tray menu does and never touches clips. `tools/test-setup.ps1` tries it out. |
 
 The UI and the daemon talk over a named pipe using the types in `src/ipc.rs`
 (`Request` → daemon, `Reply` with a state snapshot ← daemon). The UI
@@ -77,7 +77,7 @@ Shared by all three binaries.
 | `pace` | Keeps a loop at a steady number of frames per second. |
 | `screen` | Whether the screen slows down with our window (G-SYNC for windows), found out by a short trial. The window then draws steadily while it is in front. |
 | `health` | A line in the log now and then: memory, graphics memory, open videos, slow pictures. |
-| `win_ffi::startup` | The entry behind "Start with Windows". Setup and the window manage the Run entry. The window reads Windows’ approval and opens Startup Apps if it is disabled there. The recorder has no startup task. Setup also removes the task that versions up to 2.5.1 used (`install/old_task`). |
+| `win_ffi::startup` | The entry behind "Start with Windows". Setup and the window manage the Run entry. The window reads Windows’ approval and opens Startup Apps if it is disabled there. The recorder has no startup task. Setup also removes the task that versions up to 2.5.1 used. |
 | `ui_kit` | Shared UI: theme tokens, fonts, icons, button, dialog, toggle, tick box, and `media` (progress line, icon button, level slider). |
 | `audio::mic_meter` | Live level for "Test microphone"; closes itself when nobody reads it. |
 | `player::scrub` | Frame-exact pictures for dragging and hovering (viewer, strip, library cards). The player only seeks when the pointer rests. |

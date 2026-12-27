@@ -2,8 +2,7 @@
 
 use windows::core::PCWSTR;
 use windows::Win32::System::Registry::{
-    RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY, REG_DWORD, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD,
-    RRF_RT_REG_SZ,
+    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
 
 use super::to_wide_null;
@@ -49,17 +48,14 @@ pub fn reg_first_byte(hive: HKEY, key: &str, name: &str) -> Option<u8> {
 pub fn reg_set_string(hive: HKEY, key: &str, name: &str, text: &str) -> bool {
     let text = to_wide_null(text);
     let bytes = std::mem::size_of_val(&text[..]) as u32;
-    reg_set(hive, key, name, REG_SZ.0, text.as_ptr().cast(), bytes)
+    // SAFETY: `text` has as many bytes as that.
+    unsafe { reg_set(hive, key, name, REG_SZ.0, text.as_ptr().cast(), bytes) }
 }
 
-pub fn reg_set_number(hive: HKEY, key: &str, name: &str, number: u32) -> bool {
-    reg_set(hive, key, name, REG_DWORD.0, std::ptr::from_ref(&number).cast(), 4)
-}
-
-fn reg_set(hive: HKEY, key: &str, name: &str, kind: u32, data: *const std::ffi::c_void, bytes: u32) -> bool {
+/// SAFETY: `data` must point to `bytes` bytes.
+unsafe fn reg_set(hive: HKEY, key: &str, name: &str, kind: u32, data: *const std::ffi::c_void, bytes: u32) -> bool {
     let (key, name) = (to_wide_null(key), to_wide_null(name));
-    // SAFETY: `data` points to `bytes` bytes, see the two callers.
-    unsafe { RegSetKeyValueW(hive, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()), kind, Some(data), bytes).is_ok() }
+    RegSetKeyValueW(hive, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()), kind, Some(data), bytes).is_ok()
 }
 
 pub fn reg_delete_value(hive: HKEY, key: &str, name: &str) -> bool {
@@ -68,27 +64,32 @@ pub fn reg_delete_value(hive: HKEY, key: &str, name: &str) -> bool {
     unsafe { RegDeleteKeyValueW(hive, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr())).is_ok() }
 }
 
-/// Removes a key and everything in it.
-pub fn reg_delete_key(hive: HKEY, key: &str) -> bool {
+/// Removes a key and everything in it. Only tests need that.
+#[cfg(test)]
+pub(crate) fn reg_delete_key(hive: HKEY, key: &str) -> bool {
     let key = to_wide_null(key);
     // SAFETY: the text ends in 0.
-    unsafe { RegDeleteTreeW(hive, PCWSTR(key.as_ptr())).is_ok() }
+    unsafe { windows::Win32::System::Registry::RegDeleteTreeW(hive, PCWSTR(key.as_ptr())).is_ok() }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_BINARY};
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_BINARY, REG_DWORD};
 
     #[test]
     fn values_come_back_and_can_be_removed() {
         let key = format!(r"Software\RewarpTest{}", std::process::id());
         assert!(reg_set_string(HKEY_CURRENT_USER, &key, "Name", "Größe 1"));
-        assert!(reg_set_number(HKEY_CURRENT_USER, &key, "Number", 7));
+        // SAFETY: each is as long as it says.
+        let set = |name, kind, data: &[u8]| unsafe {
+            reg_set(HKEY_CURRENT_USER, &key, name, kind, data.as_ptr().cast(), data.len() as u32)
+        };
+        assert!(set("Number", REG_DWORD.0, &7_u32.to_le_bytes()));
         assert_eq!(reg_string(HKEY_CURRENT_USER, &key, "Name").as_deref(), Some("Größe 1"));
         assert_eq!(reg_string(HKEY_CURRENT_USER, &key, "Number"), None, "not a text");
-        let bytes = [3_u8, 0, 0, 0, 9, 9, 9, 9, 9, 9, 9, 9];
-        assert!(reg_set(HKEY_CURRENT_USER, &key, "Bytes", REG_BINARY.0, bytes.as_ptr().cast(), 12));
+        assert_eq!(reg_number(HKEY_CURRENT_USER, &key, "Number"), Some(7));
+        assert!(set("Bytes", REG_BINARY.0, &[3, 0, 0, 0, 9, 9, 9, 9, 9, 9, 9, 9]));
         assert_eq!(reg_first_byte(HKEY_CURRENT_USER, &key, "Bytes"), Some(3));
         assert_eq!(reg_first_byte(HKEY_CURRENT_USER, &key, "Name"), None, "not bytes");
         assert!(reg_delete_value(HKEY_CURRENT_USER, &key, "Name"));

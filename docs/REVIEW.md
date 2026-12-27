@@ -46,9 +46,14 @@ who did not write it. Every point comes from a real bug or a rule of the app.
 
 ## Virus scanners
 
-- No hidden command-line tools such as `schtasks`, `taskkill` or `powershell`.
-  Use `win_ffi::tasks` and `game_detector::end_programs_in`.
-- The recorder only records: no tasks, admin rights, startup entries, file
-  associations or folder rights in there. Setup or the window does
-  that, and only what somebody needs.
-- Nothing packed, encrypted or hidden in the installer.
+- No command-line tools such as `schtasks`, `taskkill` or `powershell`, and
+  no program ends another one. Setup has the only exception: the task of versions
+  up to 2.5.1, which it removes after asking.
+- Nothing asks for administrator rights.
+- The keyboard is never read. Hotkeys come from Windows (`hotkeys`); only push to
+  talk looks at its own key.
+- The recorder only records: no tasks, startup entries, file associations or
+  folder rights in there. Setup or the window does that, and only what somebody
+  needs.
+- Setup is a plain Inno Setup one. Nothing in it is packed again, encrypted or
+  hidden.

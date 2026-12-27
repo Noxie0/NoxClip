@@ -17,10 +17,6 @@ path = "src/bin/rewarp/main.rs"
 name = "rewarp-recorder"
 path = "src/bin/rewarp_recorder/main.rs"
 
-[[bin]]
-name = "Rewarp-Setup"
-path = "src/bin/rewarp_installer/main.rs"
-
 [features]
 auto-clips = []
 dev = []
@@ -59,7 +55,6 @@ windows = { version = "0.58", features = [
     "Win32_System_ProcessStatus",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
-    "Win32_System_TaskScheduler",
     "Win32_System_Threading",
     "Win32_System_Time",
     "Win32_System_Diagnostics_ToolHelp",

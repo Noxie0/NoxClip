@@ -1,8 +1,6 @@
 //! Running programs.
 
-use std::path::{Path, PathBuf};
-
-use windows::Win32::System::Threading::{TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE};
+use std::path::PathBuf;
 
 use super::*;
 
@@ -42,45 +40,6 @@ pub(super) fn processes() -> Vec<(u32, u32, String)> {
     all
 }
 
-pub fn is_program_running(exe_name: &str) -> bool {
-    !running_ids(&[exe_name]).is_empty()
-}
-
-/// The ids of all programs with one of these names.
-pub fn running_ids(names: &[&str]) -> Vec<u32> {
-    processes().into_iter().filter(|(_, _, name)| names.iter().any(|n| name.eq_ignore_ascii_case(n))).map(|p| p.0).collect()
-}
-
-/// The same, but only of programs whose file is in `dir`. One that was renamed
-/// there while it runs still counts.
-pub fn running_ids_in(dir: &Path, names: &[&str]) -> Vec<u32> {
-    running_ids(names).into_iter().filter(|&pid| runs_from(pid, dir)).collect()
-}
-
-/// Whether the file of a running program is in `dir`. Not when Windows does not
-/// say where it is.
-pub fn runs_from(pid: u32, dir: &Path) -> bool {
-    // The same folder can be written in many ways.
-    let real = |dir: &Path| std::fs::canonicalize(dir).ok();
-    program_path(pid).and_then(|exe| real(exe.parent()?)).is_some_and(|of| real(dir) == Some(of))
-}
-
-/// Ends the programs in `dir` with one of these names, as far as Windows lets
-/// us. Others can have the same names: BioBuch's Rewind does.
-pub fn end_programs_in(dir: &Path, names: &[&str]) {
-    for pid in running_ids(names) {
-        // SAFETY: the handle is ours until it is closed.
-        unsafe {
-            let Ok(program) = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) else { continue };
-            // Looked at only now: its id cannot go to another program any more.
-            if runs_from(pid, dir) && TerminateProcess(program, 1).is_ok() {
-                WaitForSingleObject(program, 2000);
-            }
-            let _ = CloseHandle(program);
-        }
-    }
-}
-
 /// For each program: its id, its name, and the topmost program of the same
 /// name that started it (browsers and games split themselves into many).
 pub fn build_process_tree_roots(pids: &[u32]) -> Vec<(u32, String, u32)> {
@@ -114,40 +73,6 @@ pub fn build_process_tree_roots(pids: &[u32]) -> Vec<(u32, String, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn ends_only_programs_of_that_name_in_that_folder() {
-        let root = crate::test_dir::TestDir::new("end_programs");
-        let (ours, other) = (root.join("Ours"), root.join("Other"));
-        let name = format!("rewarp-end-{}.exe", std::process::id());
-        let ping = crate::win_ffi::system_exe("PING.EXE");
-        let files = [ours.join(&name), ours.join(format!("not-{name}")), other.join(&name)];
-        let mut all = files.clone().map(|file| {
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::copy(&ping, &file).unwrap();
-            std::process::Command::new(file)
-                .args(["-n", "30", "127.0.0.1"])
-                .stdout(std::process::Stdio::null())
-                .spawn()
-                .unwrap()
-        });
-        let asked = name.to_uppercase();
-        assert_eq!(running_ids(&[&asked]).len(), 2);
-        assert_eq!(running_ids_in(&ours, &[&asked]), [all[0].id()]);
-        // As an update does with one that does not close.
-        std::fs::rename(&files[0], files[0].with_extension("replaced")).unwrap();
-        // The same folder, written in another way.
-        let ours = other.join("..").join("OURS");
-        assert_eq!(running_ids_in(&ours, &[&asked]), [all[0].id()]);
-        end_programs_in(&ours, &[&asked]);
-        // Not from the list of programs: one that has ended can still be in it.
-        let ended = all.each_mut().map(|program| program.try_wait().unwrap().is_some());
-        for program in &mut all {
-            let _ = program.kill();
-            let _ = program.wait();
-        }
-        assert_eq!(ended, [true, false, false]);
-    }
 
     #[test]
     fn only_accessible_process_paths_are_returned() {

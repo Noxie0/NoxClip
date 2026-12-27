@@ -37,6 +37,8 @@ $recorder = Start-Process "$dir\rewarp-recorder.exe" -WindowStyle Hidden -PassTh
 try {
     & "$dir\rewarp.exe" --ignored --nocapture --exact ipc::live::records_and_saves
     $failed = $LASTEXITCODE
+    # Closes its window, like Setup does.
+    taskkill /PID $recorder.Id | Out-Null
     if (-not $recorder.WaitForExit(15000)) { Write-Host 'The recorder did not end.'; $failed = 1 }
     elseif ($recorder.ExitCode) { Write-Host "The recorder crashed: $($recorder.ExitCode)"; $failed = 1 }
 } finally {

@@ -1,6 +1,6 @@
 //! Files as the user meets them in Explorer: show, copy, hide, throw away.
 
-use super::{find_own_main_hwnd, os_to_wide_null, verbatim_path, windows_dir, ComApartment};
+use super::{find_own_main_hwnd, os_to_wide_null, to_wide_null, verbatim_path, windows_dir, ComApartment};
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -20,9 +20,21 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    SHFileOperationW, SHOpenFolderAndSelectItems, SHParseDisplayName, FOF_ALLOWUNDO,
+    SHFileOperationW, SHOpenFolderAndSelectItems, SHParseDisplayName, ShellExecuteW, FOF_ALLOWUNDO,
     FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW,
 };
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+/// Opens a page of the Windows settings, like `ms-settings:startupapps`. Only
+/// ones named in our code, never text from elsewhere.
+pub fn open_windows_settings(page: &'static str) {
+    if !page.starts_with("ms-settings:") {
+        return;
+    }
+    let page = to_wide_null(page);
+    // SAFETY: the text lives until the call returns.
+    unsafe { ShellExecuteW(None, w!("open"), PCWSTR(page.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+}
 
 /// Clipboard format for a list of files.
 const CF_HDROP: u32 = 15;
@@ -123,12 +135,6 @@ fn select_argument(path: &Path) -> OsString {
     let mut text = OsString::from("/select,");
     text.push(quoted(path));
     text
-}
-
-/// Starts a program the way a double-click does. So it has the rights of the
-/// user, also when this program runs as administrator.
-pub fn start_as_user(exe: &Path) -> bool {
-    start_explorer(&quoted(exe))
 }
 
 /// Starts Explorer with an argument it gets letter for letter. Explorer reads

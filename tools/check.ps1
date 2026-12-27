@@ -19,7 +19,7 @@ Invoke-Step 'cargo clippy (likely bugs)' { cargo clippy --workspace --all-target
 $filters = @()
 if ($SkipDesktopTests) {
     $filters = @('--skip', 'values_come_back_and_can_be_removed',
-                 '--skip', 'a_task_comes_runs_and_goes',
+
                  '--skip', 'the_window_gives_what_was_marked',
                  '--skip', 'the_window_opens_and_can_be_closed')
 }

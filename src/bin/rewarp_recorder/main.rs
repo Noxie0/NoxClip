@@ -98,13 +98,7 @@ fn main() {
 
     rewarp::log::install_panic_hook("rewarp-recorder");
     rewarp::log::starting();
-    if rewarp::win_ffi::is_elevated() {
-        rewarp::log::info("daemon", "running as administrator, which it does not need");
-    }
     crash::restart_after_crash();
-    if !scripted {
-        window::close_outdated();
-    }
 
     let core = Arc::new(Mutex::new(DaemonCore::new()));
     let stop = Arc::new(AtomicBool::new(false));
@@ -123,8 +117,8 @@ fn main() {
     rewarp::log::info("daemon", "rewarp-recorder exited cleanly");
 }
 
-/// The named mutex that keeps a second recorder away. The installer and the
-/// window look for its name.
+/// The named mutex that keeps a second recorder away. Setup and the window look
+/// for its name.
 struct OnlyOne(HANDLE);
 
 impl OnlyOne {
@@ -218,7 +212,7 @@ impl Threads {
 
 fn serve_pipe(core: &Core, stop: &Arc<AtomicBool>) {
     let name = rewarp::ipc::pipe_name();
-    rewarp::ipc::run_pipe_server(name, stop, |request| handle_ipc_request(request, core, stop));
+    rewarp::ipc::run_pipe_server(name, stop, |request| handle_ipc_request(request, core));
 }
 
 /// One missing thread is no reason to end the recorder.

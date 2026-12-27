@@ -1,0 +1,94 @@
+# Installs, updates and removes Rewarp with dist\Rewarp-Setup-x64.exe, and looks
+# at what is there after each step. It does so in the Windows account it runs in,
+# so it refuses where Rewarp is in use. Meant for a GitHub PC.
+#   powershell -ExecutionPolicy Bypass -File tools/test-setup.ps1
+$ErrorActionPreference = 'Stop'
+Set-Location (Split-Path $PSScriptRoot -Parent)
+
+$setup = (Resolve-Path 'dist\Rewarp-Setup-x64.exe').Path
+$version = (Get-Item 'dist\rewarp.exe').VersionInfo.FileVersion
+$folder = "$env:LOCALAPPDATA\Programs\Rewarp"
+$settings = "$env:APPDATA\Rewarp"
+$desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Rewarp.lnk'
+$startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Rewarp\Rewarp.lnk'
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$appKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Rewarp_is1'
+
+if ((Test-Path $folder) -or (Test-Path $settings) -or (Get-Process rewarp*)) {
+    Write-Host 'Rewarp is on this PC already. This would change it.'
+    exit 1
+}
+
+$script:wrong = 0
+function Confirm-That([string]$what, $is) {
+    if ($is) { Write-Host "  ok     $what" } else { Write-Host "  WRONG  $what" -ForegroundColor Red; $script:wrong++ }
+}
+
+# Its exit code. Only waits for the program itself, not for what it starts.
+function Invoke-Program([string]$file, [string]$with) {
+    $program = Start-Process $file $with -PassThru
+    $null = $program.Handle
+    if ($program.WaitForExit(120000)) { return $program.ExitCode }
+    $program.Kill()
+    'it did not end'
+}
+
+function Wait-Until([scriptblock]$is) {
+    for ($i = 0; $i -lt 100 -and -not (& $is); $i++) { Start-Sleep -Milliseconds 200 }
+    & $is
+}
+
+function Get-Recorder([string]$in = $folder) {
+    Get-Process rewarp-recorder -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$in\Rewarp-Recorder.exe" }
+}
+
+function Get-StartEntry { (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).RewarpCaptureDaemon }
+
+Write-Host "Installing $version"
+Confirm-That 'Setup ends well' ((Invoke-Program $setup '/SILENT /SUPPRESSMSGBOXES') -eq 0)
+foreach ($name in 'Rewarp.exe', 'Rewarp-Recorder.exe') {
+    Confirm-That "$name is there" ((Get-Item "$folder\$name" -ErrorAction SilentlyContinue).VersionInfo.FileVersion -eq $version)
+}
+Confirm-That 'a desktop shortcut' (Test-Path $desktop)
+Confirm-That 'a Start menu shortcut' (Test-Path $startMenu)
+Confirm-That 'starts with Windows' ((Get-StartEntry) -eq "`"$folder\Rewarp-Recorder.exe`"")
+Confirm-That 'is in the list of apps' ((Get-ItemProperty $appKey).InstallLocation -eq "$folder\")
+Confirm-That 'the recorder runs' (Wait-Until { Get-Recorder })
+Confirm-That 'the recorder has its folder' (Wait-Until { Test-Path $settings })
+
+Write-Host 'Updating while it runs, without the shortcut and the start with Windows'
+Remove-Item $desktop
+Remove-ItemProperty $runKey RewarpCaptureDaemon
+$before = (Get-Recorder).Id
+Confirm-That 'Setup ends well' ((Invoke-Program $setup "/SILENT /SUPPRESSMSGBOXES /NOCANCEL --dir `"$folder`"") -eq 0)
+Confirm-That 'a new recorder runs' (Wait-Until { $now = Get-Recorder; $now -and $now.Id -ne $before })
+Confirm-That 'the desktop shortcut stays away' (-not (Test-Path $desktop))
+Confirm-That 'the Start menu shortcut stays' (Test-Path $startMenu)
+Confirm-That 'still does not start with Windows' (-not (Get-StartEntry))
+
+Write-Host 'Updating as versions up to 2.5.5 do'
+$before = (Get-Recorder).Id
+Confirm-That 'Setup goes on by itself' ((Invoke-Program $setup "--dir `"$folder`"") -eq 0)
+Confirm-That 'a new recorder runs' (Wait-Until { $now = Get-Recorder; $now -and $now.Id -ne $before })
+
+Write-Host 'Removing'
+Confirm-That 'it ends well' ((Invoke-Program "$folder\unins000.exe" '/SILENT /SUPPRESSMSGBOXES') -eq 0)
+Confirm-That 'the folder is gone' (Wait-Until { -not (Test-Path $folder) })
+Confirm-That 'nothing runs' (-not (Get-Process rewarp*))
+Confirm-That 'the Start menu shortcut is gone' (-not (Test-Path (Split-Path $startMenu)))
+Confirm-That 'is not in the list of apps' (-not (Test-Path $appKey))
+Confirm-That 'the settings stay' (Test-Path $settings)
+
+Write-Host 'Updating one that keeps everything in its folder'
+$portable = Join-Path $env:TEMP "rewarp-portable-$PID"
+New-Item -ItemType Directory $portable | Out-Null
+Set-Content "$portable\rewarp.exe" 'an old one'
+Set-Content "$portable\portable.flag" ''
+Confirm-That 'Setup ends well' ((Invoke-Program $setup "/SILENT /SUPPRESSMSGBOXES /NOCANCEL --dir `"$portable`"") -eq 0)
+Confirm-That 'it is the new one' ((Get-Item "$portable\Rewarp.exe").VersionInfo.FileVersion -eq $version)
+Confirm-That 'its recorder runs' (Wait-Until { Get-Recorder $portable })
+Confirm-That 'nothing is in Windows' (-not ((Test-Path $appKey) -or (Test-Path $startMenu) -or (Test-Path $desktop) -or (Get-StartEntry)))
+Confirm-That 'there is nothing to remove it with' (-not (Test-Path "$portable\unins000.exe"))
+
+if ($script:wrong) { Write-Host "$script:wrong of these are wrong." -ForegroundColor Red; exit 1 }
+Write-Host 'Setup works.' -ForegroundColor Green

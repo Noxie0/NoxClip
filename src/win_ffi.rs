@@ -14,7 +14,7 @@ mod keys;
 mod monitors;
 mod registry;
 mod startup;
-pub mod tasks;
+
 mod timer;
 mod window;
 
@@ -27,10 +27,7 @@ pub use instance::*;
 pub use keys::*;
 pub use monitors::*;
 pub use registry::*;
-pub use startup::{
-    can_be_admin, has_task_for, is_elevated, is_start_with_windows_enabled, keep_from_starting, keep_start_with_windows,
-    remove_task_of, set_start_with_windows, start_as_admin, STARTUP_NAME,
-};
+pub use startup::{is_start_with_windows_enabled, set_start_with_windows};
 pub use timer::*;
 pub use window::*;
 
@@ -181,7 +178,6 @@ pub fn verbatim_path(path: &Path) -> PathBuf {
         .collect();
     OsString::from_wide(&wide).into()
 }
-
 
 /// Memory this process has in RAM, in MiB; 0.0 if Windows does not say.
 pub fn current_process_ram_mb() -> f32 {
