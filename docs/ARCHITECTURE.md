@@ -25,7 +25,8 @@ keeps running if the daemon restarts.
 | `requests` + `requests/` | Answers each `Request` from the UI: `clips`, `edits`, `settings`. |
 | `upkeep` | Every few seconds, whether a window is open or not: missing files, details in clip files, the backup shortly after every change, the Trash. Uses its own database connection; slow library work belongs here, never under the core lock. |
 | `games` | Which game is running and in front. |
-| `hotkeys`, `tray`, `menu`, `window` | Keys, the tray icon and its menu, and opening the Rewarp window on click. A second launch brings the existing window forward if Windows allows it. |
+| `hotkeys` | Registers shortcuts and sleeps until a game is in front, a shortcut is taken or push to talk needs its key. The window chooses shortcuts from its own winit messages. |
+| `tray`, `menu`, `window` | The tray icon and its menu, and opening the Rewarp window on click. A second launch brings the existing window forward if Windows allows it. |
 | `hardware`, `discord` | Encoder checks, Discord status. |
 | `auto_clips` | Automatic clips, only built with Cargo feature `auto-clips`: asks League for its events, takes the game state CS2 and Dota 2 post to `127.0.0.1:3721`, and saves a clip after a kill. |
 | `crash` | Starts the recorder again when all of it crashes; single threads are restarted by `supervised` in `main`. |

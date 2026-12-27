@@ -30,7 +30,7 @@ mod window;
 
 // Many modules begin with `use super::*`, so what they share is imported here.
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -237,6 +237,7 @@ fn shut_down(core: &Core, stop: &AtomicBool, threads: Threads) {
     crash::ENDING.store(true, Ordering::Release);
     hold(core).shutting_down = true;
     stop.store(true, Ordering::Release);
+    wake_hotkeys();
     if !join_all(threads.recording, CAPTURE_ENDS_WITHIN) {
         rewarp::log::warn("daemon", "the capture does not end; going on without it");
     }
