@@ -36,7 +36,6 @@ pub mod discord_rpc;
 pub mod https;
 pub mod ipc;
 pub mod report;
-pub mod standby;
 pub mod updater;
 
 // Look and language.

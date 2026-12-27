@@ -513,8 +513,10 @@ fn span(n: usize, step: f32, size: usize) -> std::ops::Range<usize> {
 /// Opens it in our photo editor, in a window of its own.
 pub(super) fn edit(file: &std::path::Path) {
     let exe = std::env::current_exe().ok().map(|exe| exe.with_file_name("rewarp.exe"));
-    let started = exe.map(|exe| std::process::Command::new(exe).arg(rewarp::standby::PHOTO_ARG).arg(file).spawn());
-    if !matches!(started, Some(Ok(_))) {
+    let started = exe.map(|exe| std::process::Command::new(exe).arg(rewarp::photo::PHOTO_ARG).arg(file).spawn());
+    if let Some(Ok(child)) = started {
+        rewarp::win_ffi::allow_foreground(child.id());
+    } else {
         rewarp::log::warn("screenshot", "the photo editor did not open");
     }
 }

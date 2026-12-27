@@ -18,7 +18,6 @@ use windows::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONULL,
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumThreadWindows, GetClientRect, GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect,
     InternalGetWindowText, IsIconic, IsWindowVisible, IsZoomed, SetForegroundWindow,
@@ -187,12 +186,8 @@ pub fn bring_own_window_to_front() {
         return;
     }
     if let Some(hwnd) = find_own_main_hwnd() {
-        // Windows lets a program come to the front that has just made an input,
-        // here a mouse that does not move.
-        let still = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
         // SAFETY: Windows checks the handle and may refuse, which is fine.
         unsafe {
-            SendInput(&[still], std::mem::size_of::<INPUT>() as i32);
             let _ = SetForegroundWindow(hwnd);
         }
     }

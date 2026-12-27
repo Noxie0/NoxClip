@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetMessageW, KillTimer, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     SetTimer, TranslateMessage, HICON, IDI_APPLICATION, MSG, MSGFLT_ALLOW, SW_SHOWNORMAL, WINDOW_EX_STYLE,
     WM_APP, WM_CLOSE, WM_DESTROY, WM_DRAWITEM, WM_HOTKEY, WM_LBUTTONUP, WM_MEASUREITEM,
-    WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
+    WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
 };
 
 use super::core::{hold, Core, DaemonCore};
@@ -219,7 +219,6 @@ unsafe extern "system" fn on_message(
         match message {
             WM_TRAY_ICON => match lparam.0 as u32 {
                 WM_LBUTTONUP | NIN_BALLOONUSERCLICK => window::open(),
-                WM_MOUSEMOVE => window::get_ready(),
                 WM_RBUTTONUP => {
                     if let Some(core) = core {
                         show_menu(hwnd, core);

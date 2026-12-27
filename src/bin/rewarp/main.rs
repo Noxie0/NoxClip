@@ -8,7 +8,7 @@ mod state;
 mod ui;
 mod window_place;
 
-use rewarp::{standby, win_ffi};
+use rewarp::win_ffi;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
@@ -22,13 +22,10 @@ fn main() {
     if scripted {
         rewarp::audio::out::SILENT.store(true, Ordering::Relaxed);
     }
-    let photo = photo_to_edit(&args);
-    let role = match photo {
-        Some(path) => Some(Role::Photo(path)),
-        None => claim_role(has(&args, standby::ARG), scripted),
-    };
-    let Some(role) = role else {
-        return;
+    let role = match photo_to_edit(&args) {
+        Some(path) => Role::Photo(path),
+        None if scripted || win_ffi::become_the_window() => Role::Window,
+        None => return,
     };
     rewarp::log::install_panic_hook("ui");
     rewarp::log::starting();
@@ -42,39 +39,18 @@ fn main() {
     app::run(role, scripted, setup_step(&args));
 }
 
-fn has(args: &[String], wanted: &str) -> bool {
-    args.iter().any(|a| a == wanted)
-}
-
 /// What this process is for.
 pub(crate) enum Role {
     /// Shows its window right away.
     Window,
-    /// Loads everything, then stays hidden until somebody asks for a window.
-    Standby(standby::Waiting),
     /// Only the photo editor, beside whatever else is open.
     Photo(PathBuf),
 }
 
 /// `--photo <file>`, from the card after a screenshot.
 fn photo_to_edit(args: &[String]) -> Option<PathBuf> {
-    let at = args.iter().position(|a| a == standby::PHOTO_ARG)?;
+    let at = args.iter().position(|a| a == rewarp::photo::PHOTO_ARG)?;
     args.get(at + 1).map(PathBuf::from).filter(|path| path.is_file())
-}
-
-/// `None` means another process already does the job and this one ends.
-fn claim_role(ready: bool, scripted: bool) -> Option<Role> {
-    if ready {
-        let waiting = standby::Waiting::new()?;
-        if !scripted && win_ffi::is_rewarp_ui_open() {
-            return None;
-        }
-        return Some(Role::Standby(waiting));
-    }
-    if !scripted && (standby::wake() || !win_ffi::become_the_window()) {
-        return None;
-    }
-    Some(Role::Window)
 }
 
 /// The step asked for with `--onboarding` or `--onboarding=N`.
