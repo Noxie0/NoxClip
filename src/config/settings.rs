@@ -155,6 +155,7 @@ group! {
         replay: String = NO_HOTKEY.to_owned(),
         talk: String = NO_HOTKEY.to_owned(),
         overlay: String = NO_HOTKEY.to_owned(),
+        overlay_mode: String = NO_HOTKEY.to_owned(),
     }
 }
 
@@ -172,6 +173,7 @@ impl std::ops::Index<Hotkey> for Hotkeys {
             Hotkey::QuickScreenshot => &self.quick_screenshot,
             Hotkey::PushToTalk => &self.talk,
             Hotkey::Overlay => &self.overlay,
+            Hotkey::OverlayMode => &self.overlay_mode,
         }
     }
 }
@@ -188,6 +190,7 @@ impl Hotkeys {
             Hotkey::QuickScreenshot => &mut self.quick_screenshot,
             Hotkey::PushToTalk => &mut self.talk,
             Hotkey::Overlay => &mut self.overlay,
+            Hotkey::OverlayMode => &mut self.overlay_mode,
         };
         *place = keys;
     }
@@ -318,6 +321,21 @@ group! {
     }
 }
 
+impl OverlaySettings {
+    /// What its key does: the next mode, or while it is hidden, shows it again
+    /// as it was.
+    pub fn next_mode(&mut self) {
+        if !std::mem::replace(&mut self.on, true) {
+            return;
+        }
+        self.mode = match self.mode {
+            OverlayMode::Simple => OverlayMode::Advanced,
+            OverlayMode::Advanced => OverlayMode::Expanded,
+            OverlayMode::Expanded => OverlayMode::Simple,
+        };
+    }
+}
+
 group! {
     /// Where the window was and what it showed.
     WindowSettings {
@@ -386,6 +404,19 @@ pub struct TrashedSubfolder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_overlay_key_goes_through_all_modes() {
+        let mut overlay = OverlaySettings { on: false, mode: OverlayMode::Expanded, ..Default::default() };
+        let mut press = || {
+            overlay.next_mode();
+            (overlay.on, overlay.mode)
+        };
+        assert_eq!(press(), (true, OverlayMode::Expanded), "shown again as it was");
+        assert_eq!(press(), (true, OverlayMode::Simple));
+        assert_eq!(press(), (true, OverlayMode::Advanced));
+        assert_eq!(press(), (true, OverlayMode::Expanded));
+    }
 
     #[test]
     fn values_are_saved_under_their_variant_names() {

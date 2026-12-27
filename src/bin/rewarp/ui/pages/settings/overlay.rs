@@ -81,7 +81,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         ui.ctx().request_repaint_after(Duration::from_millis(250));
     }
     card(ui, "", |ui| {
-        row(ui, "Show the overlay", tr_ui("Over your game, but not in your clips."), |ui| {
+        row(ui, "Show the overlay", tr_ui("Not in your clips. If a game in full screen hides it, set the game to borderless."), |ui| {
             if ui.add(Toggle::new(&mut state.snapshot.config.overlay.on, color::ACCENT_DEFAULT)).changed() {
                 let missing = matches!(state.settings.helper.stand, Some(Stand::Missing | Stand::Old));
                 if state.snapshot.config.overlay.on && missing {
@@ -92,6 +92,8 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         });
         divider(ui);
         hotkey_row(ui, state, Hotkey::Overlay);
+        divider(ui);
+        hotkey_row(ui, state, Hotkey::OverlayMode);
         divider(ui);
         let mode = state.snapshot.config.overlay.mode;
         let about = match mode {

@@ -75,6 +75,8 @@ Turn it on in **Settings → Overlay**. It is over your game but not in your cli
 | Advanced | FPS, GPU and CPU usage and temperature, VRAM, RAM |
 | Expanded | Also average FPS, 1% and 0.1% lows, frame times with a graph, clocks, power, fan, busiest core, memory of the game, network, resolution and time |
 
+In **Settings → Hotkeys** you can set a key that shows or hides it, and one that goes to the next mode.
+
 - FPS, CPU temperature and CPU power need a small helper program, because Windows only gives them to
   administrators. Windows asks once when you turn the overlay on. The helper is in Program Files, runs
   only while the overlay is shown, and can be removed on the same page.

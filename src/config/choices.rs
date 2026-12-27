@@ -143,5 +143,6 @@ choices! {
         QuickScreenshot = "Quick screenshot",
         PushToTalk = "Push to talk key",
         Overlay = "Show or hide the overlay",
+        OverlayMode = "Next overlay mode",
     }
 }

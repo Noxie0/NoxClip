@@ -238,6 +238,10 @@ fn run(action: Hotkey, core: &'static Arc<Mutex<DaemonCore>>, at: i64) {
             g.config.overlay.on = !g.config.overlay.on;
             g.save_settings();
         }),
+        Hotkey::OverlayMode => with_core(&|g| {
+            g.config.overlay.next_mode();
+            g.save_settings();
+        }),
         // Held, not pressed; see the gate of the microphone.
         Hotkey::PushToTalk => {}
     }
@@ -400,6 +404,7 @@ mod tests {
             &mut cfg.keys.screenshot,
             &mut cfg.keys.quick_screenshot,
             &mut cfg.keys.overlay,
+            &mut cfg.keys.overlay_mode,
         ] {
             *other = "None".to_owned();
         }
