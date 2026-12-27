@@ -72,29 +72,6 @@ fn rename_patiently(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
-/// What the update could not remove yet because it was in use. For the
-/// window; waits until that should be over.
-pub fn clean_up() {
-    let Some(dir) = std::env::current_exe().ok().and_then(|me| me.parent().map(Path::to_path_buf)) else { return };
-    remove_replaced(&dir);
-    let old_dir = dir.with_file_name(NAME);
-    let beside = old_dir != dir && dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Rewarp"));
-    let dirs: Vec<&Path> = if beside { vec![&dir, &old_dir] } else { vec![&dir] };
-    for dir in dirs {
-        // With its window still there it is not a leftover.
-        if dir.join(RECORDER_EXE).exists() && !dir.join(APP_EXE).exists() {
-            std::thread::sleep(Duration::from_secs(3));
-            let _ = fs::remove_file(dir.join(RECORDER_EXE));
-            let _ = fs::remove_dir(dir);
-        }
-    }
-    let data = crate::config::AppConfig::app_data_dir().with_file_name(NAME);
-    if !crate::config::AppConfig::exists_in(&data) {
-        remove_downloads(&data.join("updates"));
-        let _ = fs::remove_dir(&data);
-    }
-}
-
 const REPLACED: &str = ".replaced";
 
 /// Where an update puts a program file that still runs.
@@ -121,15 +98,6 @@ pub fn window_is_outdated(dir: &Path) -> bool {
         let name = file.file_name().to_string_lossy().to_ascii_lowercase();
         name.starts_with("rewarp.exe.") && name.ends_with(REPLACED)
     })
-}
-
-fn remove_downloads(dir: &Path) {
-    for file in fs::read_dir(dir).into_iter().flatten().flatten() {
-        if file.file_name().to_string_lossy().starts_with("Rewind-Setup-") {
-            let _ = fs::remove_file(file.path());
-        }
-    }
-    let _ = fs::remove_dir(dir);
 }
 
 #[cfg(test)]

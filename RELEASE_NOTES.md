@@ -3,7 +3,9 @@ Safer updates and fewer background starts.
 ### Improved
 - App window no longer started in the background when Windows starts
 - Hotkeys no longer need to read every key press
-- Recorder no longer changes Windows startup, tasks or folder permissions
+- Rewarp no longer changes folder permissions or creates Windows tasks
+- Recorder no longer changes the Windows startup list
+- Rewarp only offers itself for Win + Shift + S when you ask for it in Screenshots settings
 - VirusTotal scan of the app and the recorder, not only the installer
 
 ### Fixed

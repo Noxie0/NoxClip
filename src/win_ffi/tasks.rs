@@ -3,7 +3,7 @@
 use windows::core::{Result, BSTR, VARIANT};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::TaskScheduler::{
-    ITaskFolder, ITaskService, TaskScheduler, TASK_CREATE_OR_UPDATE, TASK_LOGON_INTERACTIVE_TOKEN,
+    ITaskFolder, ITaskService, TaskScheduler,
 };
 
 use crate::mf::Com;
@@ -30,7 +30,9 @@ pub fn xml_of(name: &str) -> Option<String> {
 }
 
 /// Makes the task, or replaces the one of that name.
-pub fn create(name: &str, xml: &str) -> Result<()> {
+#[cfg(test)]
+fn create(name: &str, xml: &str) -> Result<()> {
+    use windows::Win32::System::TaskScheduler::{TASK_CREATE_OR_UPDATE, TASK_LOGON_INTERACTIVE_TOKEN};
     let nothing = VARIANT::default();
     in_folder(|folder| {
         // SAFETY: plain call; who it is for is in the XML.
@@ -49,7 +51,8 @@ pub fn create(name: &str, xml: &str) -> Result<()> {
     })
 }
 
-pub fn run(name: &str) -> Result<()> {
+#[cfg(test)]
+fn run(name: &str) -> Result<()> {
     // SAFETY: plain calls.
     in_folder(|folder| unsafe { folder.GetTask(&BSTR::from(name))?.Run(&VARIANT::default()) }.map(drop))
 }

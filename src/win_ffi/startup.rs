@@ -7,7 +7,6 @@
 //! folder every program of the user can write to. Setup removes that task.
 
 use std::path::Path;
-use std::time::Duration;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
@@ -126,10 +125,6 @@ fn tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     Some(xml[start..].split('<').next()?.trim())
 }
 
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
-
 /// Whether the task starts this file. Letters outside ASCII came back garbled
 /// from the console, so only the rest is compared.
 fn starts(xml: &str, exe: &Path) -> bool {
@@ -154,18 +149,6 @@ pub fn remove_task_of(name: &str, exe: &Path) {
     }
 }
 
-/// Starts a program as the signed-in user, without the admin rights this one
-/// has. Windows does that through a task, which is gone again at once.
-pub fn start_as_user(exe: &Path) -> bool {
-    let Some(user) = session_user() else { return false };
-    let name = format!("RewarpStart{}", std::process::id());
-    let started = tasks::create(&name, &once_as_user(exe, &user)).is_ok() && tasks::run(&name).is_ok();
-    // It is on its way once Windows has taken the order.
-    std::thread::sleep(Duration::from_millis(300));
-    let _ = tasks::delete(&name);
-    started
-}
-
 /// Starts a program as administrator. Windows asks the user first; false if the
 /// answer was no.
 pub fn start_as_admin(exe: &Path, args: &str) -> bool {
@@ -177,67 +160,6 @@ pub fn start_as_admin(exe: &Path, args: &str) -> bool {
     };
     // 32 and less are errors.
     started.0 as isize > 32
-}
-
-/// `user` is the one to start for, as `DOMAIN\name`.
-fn once_as_user(exe: &Path, user: &str) -> String {
-    let folder = exe.parent().unwrap_or(Path::new("")).to_string_lossy().into_owned();
-    let (exe, folder, user) = (escape(&exe.to_string_lossy()), escape(&folder), escape(user));
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo>
-    <Author>Rewarp</Author>
-    <Description>Starts Rewarp once, without administrator rights.</Description>
-  </RegistrationInfo>
-  <Principals>
-    <Principal id="Author">
-      <UserId>{user}</UserId>
-      <LogonType>InteractiveToken</LogonType>
-      <RunLevel>LeastPrivilege</RunLevel>
-    </Principal>
-  </Principals>
-  <Settings>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <AllowStartOnDemand>true</AllowStartOnDemand>
-    <Enabled>true</Enabled>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <Priority>4</Priority>
-  </Settings>
-  <Actions Context="Author">
-    <Exec>
-      <Command>"{exe}"</Command>
-      <WorkingDirectory>{folder}</WorkingDirectory>
-    </Exec>
-  </Actions>
-</Task>
-"#
-    )
-}
-
-/// The user signed in at this session. Not necessarily the one this process
-/// runs as: a UAC prompt may have been answered with another account.
-fn session_user() -> Option<String> {
-    #[link(name = "wtsapi32")]
-    extern "system" {
-        fn WTSQuerySessionInformationW(server: isize, session: u32, class: i32, buf: *mut *mut u16, bytes: *mut u32) -> i32;
-        fn WTSFreeMemory(p: *mut std::ffi::c_void);
-    }
-    /// The session this process is in.
-    const CURRENT_SESSION: u32 = u32::MAX;
-    const USER_NAME: i32 = 5;
-    const DOMAIN_NAME: i32 = 7;
-    let ask = |class| unsafe {
-        let (mut p, mut bytes) = (std::ptr::null_mut(), 0);
-        if WTSQuerySessionInformationW(0, CURRENT_SESSION, class, &mut p, &mut bytes) == 0 || p.is_null() {
-            return None;
-        }
-        let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, bytes as usize / 2));
-        WTSFreeMemory(p.cast());
-        Some(s.trim_end_matches('\0').to_owned()).filter(|s| !s.is_empty())
-    };
-    Some(format!("{}\\{}", ask(DOMAIN_NAME)?, ask(USER_NAME)?))
 }
 
 /// Whether this process runs as administrator.
@@ -301,17 +223,6 @@ mod tests {
     }
 
     #[test]
-    fn it_is_started_again_without_admin_rights() {
-        let xml = once_as_user(Path::new(EXE), r"PC\Jörg");
-        assert_eq!(tag(&xml, "RunLevel"), Some("LeastPrivilege"));
-        assert_eq!(tag(&xml, "ExecutionTimeLimit"), Some("PT0S"), "it is not ended after three days");
-        assert_eq!(tag(&xml, "UserId"), Some(r"PC\Jörg"));
-        assert!(starts(&xml, Path::new(EXE)));
-        assert!(xml.contains("Jörg &amp; Co"));
-        assert!(!xml.contains("Trigger"), "never by itself");
-    }
-
-    #[test]
     fn the_mark_of_windows_is_understood() {
         assert!([0x03, 0x07, 0x09].into_iter().all(means_off));
         assert!(![0x02, 0x06, 0x00].into_iter().any(means_off));
@@ -342,12 +253,5 @@ mod tests {
     #[test]
     fn nobody_becomes_admin_twice() {
         assert!(!(is_elevated() && can_be_admin()));
-    }
-
-    #[test]
-    fn the_signed_in_user_is_known() {
-        let user = session_user().expect("a session user");
-        let name = std::env::var("USERNAME").unwrap_or_default();
-        assert!(user.ends_with(&format!("\\{name}")), "{user}");
     }
 }

@@ -32,17 +32,6 @@ fn main() {
     };
     rewarp::log::install_panic_hook("ui");
     rewarp::log::starting();
-    if !scripted && win_ffi::is_elevated() {
-        // A recorder that runs already has fewer rights and could not do it.
-        std::thread::spawn(|| {
-            use rewarp::config::AppConfig;
-            let folder = AppConfig::load_from_dir(&AppConfig::app_data_dir()).library.folder;
-            rewarp::library::rights::let_user_change(std::path::Path::new(&folder));
-        });
-    }
-    if !scripted {
-        std::thread::spawn(keep_startup_entry);
-    }
     std::thread::spawn(|| {
         let mut health = rewarp::health::Health::default();
         loop {
@@ -51,18 +40,6 @@ fn main() {
         }
     });
     app::run(role, scripted, setup_step(&args));
-}
-
-/// The folder of a portable copy may have moved since the entry was made.
-fn keep_startup_entry() {
-    use rewarp::config::AppConfig;
-    let data = AppConfig::app_data_dir();
-    let Ok(me) = std::env::current_exe() else { return };
-    if AppConfig::exists_in(&data) && AppConfig::load_from_dir(&data).app.start_with_windows {
-        if let Err(e) = win_ffi::keep_start_with_windows(&me.with_file_name(rewarp::ipc::RECORDER_EXE)) {
-            rewarp::log::warn("startup", &e);
-        }
-    }
 }
 
 fn has(args: &[String], wanted: &str) -> bool {
