@@ -292,7 +292,6 @@ impl RewarpUiState {
     pub fn apply_rebind(&mut self, combo: String, now_secs: f64) {
         if rewarp::win_ffi::is_windows_shortcut(&combo) {
             if self.settings.rebind.is_some() {
-                self.settings.rebind_after_release = true;
                 self.banner = Some((TAKEN_BY_WINDOWS.to_owned(), now_secs));
             }
             return;

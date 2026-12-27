@@ -763,7 +763,7 @@ fn a_shortcut_of_windows_is_no_hotkey() {
     let before = state.snapshot.config.keys.save_clip.clone();
     state.settings.rebind = Some(Hotkey::SaveClip);
     state.apply_rebind("Win+Shift+S".into(), 0.0);
-    assert_eq!((state.settings.rebind, state.settings.rebind_after_release), (Some(Hotkey::SaveClip), true));
+    assert_eq!(state.settings.rebind, Some(Hotkey::SaveClip));
     assert!(state.snapshot.config.keys.save_clip == before && recorder.requests.try_recv().is_err());
     assert!(state.banner.as_ref().is_some_and(|(text, _)| text == TAKEN_BY_WINDOWS));
 }

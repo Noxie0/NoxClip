@@ -179,6 +179,12 @@ pub fn own_client_origin() -> Option<(i32, i32)> {
     ok.then_some((corner.x, corner.y))
 }
 
+/// For foreground input sent to winit's helper window on the same thread.
+pub fn own_window_is_foreground() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    find_own_main_hwnd().is_some_and(|ours| ours == unsafe { GetForegroundWindow() })
+}
+
 /// Brings our window in front of the others. Scripted checks must not take the
 /// focus from the user, so nothing happens in them.
 pub fn bring_own_window_to_front() {

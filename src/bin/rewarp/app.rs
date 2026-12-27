@@ -48,6 +48,15 @@ pub fn run(role: Role, scripted: bool, setup_step: Option<usize>) {
     dev::boot_mark("icon drawn");
 
     let options = eframe::NativeOptions {
+        event_loop_builder: Some(Box::new(|builder| {
+            use winit::platform::windows::EventLoopBuilderExtWindows;
+            builder.with_msg_hook(|msg| {
+                // SAFETY: winit supplies a Win32 MSG valid during the hook.
+                let msg = unsafe { &*msg.cast::<windows::Win32::UI::WindowsAndMessaging::MSG>() };
+                ui::hotkey_capture::message(msg);
+                false
+            });
+        })),
         viewport: viewport(place.size).with_title(title).with_icon(icon),
         ..Default::default()
     };
