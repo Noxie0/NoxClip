@@ -69,6 +69,17 @@ jobs:
             dist/Rewarp-Setup-x64.exe.sha256
             dist/Rewarp-Setup-x64.exe.md5
 
+      # For the workflow that scans again, and to report a false positive in one of
+      # them: the file that is reported has to be the very same one.
+      - name: Keep the programs inside the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: programs-${{ github.event.inputs.tag }}
+          path: |
+            dist/rewarp.exe
+            dist/rewarp-recorder.exe
+          if-no-files-found: error
+
       - name: Scan with VirusTotal
         shell: bash
         env:
@@ -77,4 +88,4 @@ jobs:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           if [ -z "$VT_API_KEY" ]; then echo "::error::No VirusTotal key, so the draft is not scanned."; exit 1; fi
-          bash tools/virustotal.sh dist/Rewarp-Setup-x64.exe "$TAG"
+          bash tools/virustotal.sh dist/Rewarp-Setup-x64.exe "$TAG" dist/rewarp.exe dist/rewarp-recorder.exe
