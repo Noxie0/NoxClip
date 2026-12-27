@@ -58,6 +58,7 @@ pub fn run(role: Role, scripted: bool, setup_step: Option<usize>) {
             });
         })),
         viewport: viewport(place.size).with_title(title).with_icon(icon),
+        vsync: dev::v_sync(),
         ..Default::default()
     };
     let opened = eframe::run_native(
