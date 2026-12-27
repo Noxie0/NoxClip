@@ -41,9 +41,13 @@ pub fn folder() -> Option<PathBuf> {
     }
 }
 
+/// Of any version.
+pub fn is_there() -> bool {
+    folder().is_some_and(|folder| folder.join(EXE).is_file())
+}
+
 pub fn stand() -> Stand {
-    let there = folder().is_some_and(|folder| folder.join(EXE).is_file());
-    if !there {
+    if !is_there() {
         return Stand::Missing;
     }
     tasks::xml_of(TASK).map_or(Stand::Missing, |xml| stand_of(&xml))
@@ -211,5 +215,59 @@ mod tests {
     #[test]
     fn an_empty_helper_is_not_installed() {
         assert!(set_up(&[]).is_err());
+    }
+
+    /// The helper that is installed on this PC against a window that shows a
+    /// known number of pictures, far away from every screen.
+    #[test]
+    #[ignore = "needs the helper to be installed"]
+    fn the_helper_counts_our_pictures() {
+        use super::super::link::{Board, Wanted};
+        use std::time::Instant;
+        use windows::core::{w, Interface};
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+        use windows::Win32::Graphics::Dxgi::{
+            IDXGIDevice, IDXGIFactory2, DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE};
+
+        assert_eq!(stand(), Stand::Ready);
+        let _wanted = Wanted::new().unwrap();
+        assert!(start());
+        let (device, _context) = crate::gpu::create_device(None).unwrap();
+        // SAFETY: COM calls with checked results; the window ends with the test.
+        let chain = unsafe {
+            let hwnd = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("STATIC"), w!(""), WS_POPUP | WS_VISIBLE, -9000, -9000, 64, 64, None, None, None, None).unwrap();
+            let factory: IDXGIFactory2 = device.cast::<IDXGIDevice>().unwrap().GetAdapter().unwrap().GetParent().unwrap();
+            let like = DXGI_SWAP_CHAIN_DESC1 {
+                Width: 64,
+                Height: 64,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                BufferCount: 2,
+                SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                ..Default::default()
+            };
+            factory.CreateSwapChainForHwnd(&device, hwnd, &like, None, None).unwrap()
+        };
+        let began = Instant::now();
+        let mut shown = 0;
+        let mut pace = crate::pace::Pacer::new(100);
+        while began.elapsed() < Duration::from_secs(8) {
+            pace.wait();
+            // SAFETY: as above.
+            let _ = unsafe { chain.Present(0, DXGI_PRESENT(0)) };
+            shown += 1;
+        }
+        let really = shown as f32 / began.elapsed().as_secs_f32();
+        let sensors = Board::open().and_then(|board| board.read()).expect("the helper runs");
+        let ours = sensors.frames_of(std::process::id()).expect("our pictures were seen");
+        println!("shown {really:.1}, measured {:.1}, average {:.1}, 1% low {:.1}", ours.fps, ours.average, ours.low_1);
+        println!("processor: {:?} °C, {:?} W", sensors.cpu_temperature, sensors.cpu_watts);
+        for frames in &sensors.programs {
+            println!("  {} {:.1}", crate::game_detector::resolve_pid_exe_name(frames.pid).unwrap_or_default(), frames.fps);
+        }
+        assert!((ours.fps - really).abs() < really * 0.05);
     }
 }

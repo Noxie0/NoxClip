@@ -45,7 +45,7 @@ pub(super) fn is_trusted_program(program: &Path, own_folder: Option<&Path>) -> b
 
 fn is_installer_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    name.starts_with("rewarp-setup") && name.ends_with(".exe")
+    (name.starts_with("noxclip-setup") || name.starts_with("rewarp-setup")) && name.ends_with(".exe")
 }
 
 fn same_folder(a: &Path, b: &Path) -> bool {
@@ -132,6 +132,8 @@ mod tests {
     fn installers_are_known_by_name() {
         for name in [
             "rewarp-setup.exe",
+            "NoxClip-Setup.exe",
+            "NoxClip-Setup-x64 (1).exe",
             "rewarp-setup-x64.exe",
             "Rewarp-Setup-x64 (1).exe",
             "rewarp-setup-2.1.0-4711.exe",

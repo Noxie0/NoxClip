@@ -21,6 +21,12 @@ fn main() {
         rewarp::log::install_panic_hook("updater");
         return self_update::run(&PathBuf::from(dir));
     }
+    // After an update that was not made by Setup, its entry still has the old one.
+    std::thread::spawn(|| {
+        if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(std::path::Path::parent) {
+            rewarp::installed::keep_version(dir, &rewarp::fork::version());
+        }
+    });
     dev::boot_mark("main");
     let scripted = dev::window_pos().is_some();
     if scripted {

@@ -22,6 +22,10 @@ path = "src/bin/rewarp_recorder/main.rs"
 name = "noxclip-sensors"
 path = "src/bin/noxclip_sensors/main.rs"
 
+[[bin]]
+name = "noxclip-setup"
+path = "src/bin/noxclip_setup/main.rs"
+
 [dependencies]
 ab_glyph = "0.2"
 eframe = "0.29"

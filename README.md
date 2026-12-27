@@ -7,7 +7,7 @@
 Instant replay for Windows 11, written in Rust.<br />
 Press a key and the last seconds of your game are saved.
 
-[Download](../../releases/latest) · [Keys](#keys) · [Build it](#build-it) · [License](#license)
+[Download](../../releases/latest) · [Overlay](#overlay) · [Keys](#keys) · [Build it](#build-it) · [License](#license)
 
 <img src="docs/images/noxclip-home.png" alt="The NoxClip home page with the latest clip, recent clips and instant replay switched on" width="100%" />
 
@@ -25,6 +25,8 @@ is being recorded, and has its own look.
 | **Clip saved** | A card in the corner shows the new clip. If saving failed, it says why. |
 | **Not recording** | When no new picture arrives for ten seconds, you get a card, a tray notice, a red light on the tray icon and a sound. |
 | **Restarts** | The recorder starts again after a crash, however often that happens. |
+| **Overlay** | FPS, usage and temperatures over your game, in three sizes. Off by default. See [Overlay](#overlay). |
+| **Setup** | One program that installs, updates, repairs and uninstalls NoxClip. |
 | **Discord** | A status with the game you clip, shown only while a game runs. On by default, with a switch in the settings. |
 | **Look** | [Catppuccin](https://catppuccin.com) Mocha with mauve. |
 | **Updates** | Finds new releases of NoxClip here. One click downloads, checks and installs them. |
@@ -47,13 +49,37 @@ sounds switched on in the settings if you play that way.
 
 ## Install
 
-1. Download `NoxClip-…-x64.zip` from the [latest release](../../releases/latest).
-2. Unpack it to a folder of its own. Both programs have to stay together.
-3. Start `noxclip.exe`.
+1. Download `NoxClip-Setup-x64.exe` from the [latest release](../../releases/latest).
+2. Start it and click **Install**. It needs no admin rights.
+
+To update, repair or uninstall, open Setup again, or find NoxClip under **Settings → Apps → Installed
+apps** in Windows. Setup looks for the newest version and installs that. Your clips always stay, and
+your settings stay unless you choose otherwise.
+
+Without installing: unpack `NoxClip-…-x64.zip` to a folder of its own and start `noxclip.exe`.
 
 You need Windows 11 and a graphics card from NVIDIA, AMD or Intel. The programs are not signed, so
 Windows may show a warning: choose **More info**, then **Run anyway**. `SHA256SUMS.txt` in the
-release has the checksum of the zip.
+release has the checksums of all files.
+
+## Overlay
+
+Turn it on in **Settings → Overlay**. It is over your game but not in your clips.
+
+| Mode | What it shows |
+| --- | --- |
+| Simple | FPS |
+| Advanced | FPS, GPU and CPU usage and temperature, VRAM, RAM |
+| Expanded | Also average FPS, 1% and 0.1% lows, frame times with a graph, clocks, power, fan, busiest core, memory of the game, network, resolution and time |
+
+- FPS, CPU temperature and CPU power need a small helper program, because Windows only gives them to
+  administrators. Windows asks once when you turn the overlay on. The helper is in Program Files, runs
+  only while the overlay is shown, and can be removed on the same page.
+- CPU temperature and power also need the [PawnIO](https://pawnio.eu) driver. NoxClip does not install
+  it. Without it, those two values stay empty.
+- Nothing is put into the game. Because of that the overlay is not seen over games in exclusive full
+  screen; use borderless or windowed there.
+- GPU clock and power are only shown for NVIDIA cards.
 
 ## Keys
 
@@ -99,6 +125,9 @@ together, and [AGENTS.md](AGENTS.md) has the rules for code and design. Both com
 still use its name.
 
 ## License
+
+The overlay helper contains two modules from [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules)
+by namazso ([LGPL 2.1](assets/pawnio/COPYING)).
 
 [GPL v3](LICENSE) with the [extra terms](NOTICE.md) of the original: keep the credit, say that it is
 changed, use your own name and logo. If you pass NoxClip on, its source has to come with it.

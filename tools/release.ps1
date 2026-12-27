@@ -4,8 +4,7 @@
 #   pwsh -File tools/release.ps1 -Notes notes.md    notes from a file
 #
 # Versions are the Rewarp version and a number of our own: v2.5.2-noxclip.1,
-# v2.5.2-noxclip.2 and so on. It is made on this computer, not by GitHub: the
-# workflows of the original build its installer, which NoxClip does not have.
+# v2.5.2-noxclip.2 and so on. It is made on this computer, not by GitHub.
 param([string]$Notes)
 $ErrorActionPreference = 'Stop'
 if ($Notes) { $Notes = (Resolve-Path $Notes).Path }
@@ -52,10 +51,12 @@ New-Item -ItemType Directory -Force $folder | Out-Null
 Copy-Item target\release\noxclip.exe, target\release\noxclip-recorder.exe, LICENSE, NOTICE.md $folder
 $zip = Join-Path $out "NoxClip-$version-x64.zip"
 Compress-Archive -Path $folder -DestinationPath $zip
+$setup = Join-Path $out 'NoxClip-Setup-x64.exe'
+Copy-Item target\release\noxclip-setup.exe $setup
 $sums = Join-Path $out 'SHA256SUMS.txt'
 # By themselves too: the update in the program takes these two.
 $programs = 'noxclip.exe', 'noxclip-recorder.exe' | ForEach-Object { Join-Path $folder $_ }
-@($zip) + $programs | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $(Split-Path -Leaf $_)" } | Set-Content $sums
+@($setup, $zip) + $programs | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $(Split-Path -Leaf $_)" } | Set-Content $sums
 
 if (-not $Notes) {
     $Notes = Join-Path $out 'notes.md'
@@ -72,5 +73,5 @@ Invoke-Native "Tag $tag" {
     if ($LASTEXITCODE -eq 0) { git push --quiet origin "refs/tags/$tag" }
 }
 Invoke-Native 'GitHub release' {
-    gh release create $tag $zip $sums @programs --repo $repo --verify-tag --latest --title "NoxClip $version" --notes-file $Notes
+    gh release create $tag $setup $zip $sums @programs --repo $repo --verify-tag --latest --title "NoxClip $version" --notes-file $Notes
 }

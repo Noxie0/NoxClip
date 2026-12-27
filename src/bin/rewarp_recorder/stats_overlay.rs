@@ -642,4 +642,42 @@ mod tests {
             }
         }
     }
+
+    /// All of it for real, over a window far away from every screen.
+    #[test]
+    #[ignore = "needs a graphics card, and the helper for the last part"]
+    fn it_follows_a_window() {
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsWindowVisible, WS_VISIBLE};
+        // SAFETY: windows of this thread, which end with it.
+        unsafe {
+            let make = |x| CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("STATIC"), w!(""), WS_POPUP | WS_VISIBLE, x, -9000, 1280, 720, None, None, None, None).unwrap();
+            let game = make(-9000);
+            let mut settings = OverlaySettings { on: true, ..Default::default() };
+            let mut shown = Shown::open().unwrap();
+            for mode in OverlayMode::ALL {
+                for place in OverlayPlace::ALL {
+                    (settings.mode, settings.place) = (mode, place);
+                    shown.look(game.0 as isize, &settings, AppLanguage::English);
+                    let mut at = RECT::default();
+                    GetWindowRect(shown.window.hwnd, &mut at).unwrap();
+                    assert!(IsWindowVisible(shown.window.hwnd).as_bool());
+                    let (area, scale) = area_of(game).unwrap();
+                    let size = shown.window.picture.as_ref().unwrap().size();
+                    let corner = corner_of(area, place, size, (FROM_EDGE * scale).round() as i32);
+                    assert_eq!((at.left, at.top, at.right - at.left, at.bottom - at.top), (corner.x, corner.y, size.0, size.1), "{mode:?} {place:?}");
+                }
+            }
+            let mut slowest = Duration::ZERO;
+            for _ in 0..30 {
+                thread::sleep(LOOK_EVERY);
+                let began = Instant::now();
+                shown.look(game.0 as isize, &settings, AppLanguage::English);
+                slowest = slowest.max(began.elapsed());
+            }
+            println!("slowest look {slowest:?}\n{:#?}", shown.lines.iter().filter(|l| matches!(l, Line::Words { .. })).collect::<Vec<_>>());
+            shown.window.hide();
+            assert!(!IsWindowVisible(shown.window.hwnd).as_bool());
+            let _ = DestroyWindow(game);
+        }
+    }
 }

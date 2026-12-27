@@ -86,7 +86,7 @@ pub fn is_newer_version(remote_tag: &str, current: &str) -> bool {
 
 /// The same for versions of NoxClip, such as `v2.5.2-noxclip.3`. False for a
 /// tag without our number: that is not a release of ours.
-fn is_newer_build(remote_tag: &str, current: &str) -> bool {
+pub fn is_newer_build(remote_tag: &str, current: &str) -> bool {
     let parse = |text: &str| {
         let (base, build) = text.trim().split_once(BUILD_MARK)?;
         Some((Version::parse(base)?, whole_number(build)?))
@@ -430,6 +430,23 @@ fn install(info: &ReleaseInfo, folder: &Path) -> Result<CheckedInstaller, String
             Err(why)
         }
     }
+}
+
+/// The new `noxclip.exe` and the recorder of a release, checked. Blocks until
+/// both are here. For Setup, which puts them in place itself.
+pub fn fetch_programs(info: &ReleaseInfo) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let folder = std::env::temp_dir().join(format!("NoxClip-Setup-{}", std::process::id()));
+    let result = install(info, &folder).and_then(|mut checked| {
+        // From the files that were checked and are still held open.
+        let read = |file: &mut File| {
+            let mut data = Vec::new();
+            std::io::Seek::rewind(file).and_then(|()| file.read_to_end(&mut data)).map_err(|why| format!("Downloaded file unreadable: {why}"))?;
+            Ok::<_, String>(data)
+        };
+        Ok((read(&mut checked.file)?, read(&mut checked.recorder)?))
+    });
+    let _ = fs::remove_dir_all(&folder);
+    result
 }
 
 fn fetch(program: &Installer, to: &Path) -> Result<File, String> {

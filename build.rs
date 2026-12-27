@@ -9,12 +9,20 @@ const COPYRIGHT: &str = "Changed version of Rewarp. Copyright 2026 reqonn and co
 const COMMENTS: &str = "Open-source game clipper (GPL-3.0)";
 
 /// Each binary with the description Windows shows for it.
-const BINARIES: [(&str, &str); 3] =
-    [("noxclip", "NoxClip"), ("noxclip-recorder", "NoxClip Recorder"), ("noxclip-sensors", "NoxClip Sensors")];
+const BINARIES: [(&str, &str); 4] = [
+    ("noxclip", "NoxClip"),
+    ("noxclip-recorder", "NoxClip Recorder"),
+    ("noxclip-sensors", "NoxClip Sensors"),
+    ("noxclip-setup", "NoxClip Setup"),
+];
 
 /// Programs that others have in them, by the variable that says where the
 /// finished one is. tools/build.ps1 sets them; other builds go without.
-const INSIDE: [(&str, &str); 1] = [("NOXCLIP_SENSORS", "noxclip-sensors.exe")];
+const INSIDE: [(&str, &str); 3] = [
+    ("NOXCLIP_SENSORS", "noxclip-sensors.exe"),
+    ("NOXCLIP_APP", "noxclip.exe"),
+    ("NOXCLIP_RECORDER", "noxclip-recorder.exe"),
+];
 
 const DEFAULT_PROGRAM_FILES: &str = r"C:\Program Files (x86)";
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";

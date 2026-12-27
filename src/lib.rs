@@ -35,6 +35,7 @@ pub mod old_name;
 pub mod discord_rpc;
 pub mod fork;
 pub mod https;
+pub mod installed;
 pub mod ipc;
 pub mod report;
 pub mod self_update;

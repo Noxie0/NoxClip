@@ -63,6 +63,23 @@ fn update(dir: &Path) -> Result<(), String> {
     let read = |path: &Path| fs::read(path).map_err(|why| format!("The new version could not be read: {why}"));
     let me = std::env::current_exe().map_err(|why| why.to_string())?;
     let (new_app, new_recorder) = (read(&me)?, read(&recorder_beside(&me))?);
+    replace(dir, &new_app, &new_recorder)
+}
+
+/// Closes the NoxClip in `dir`, if it runs, and puts these programs there.
+pub fn replace(dir: &Path, new_app: &[u8], new_recorder: &[u8]) -> Result<(), String> {
+    close(dir)?;
+    old_name::remove_replaced(dir);
+    put_in_place(&[(&dir.join(APP_EXE), new_app), (&dir.join(RECORDER_EXE), new_recorder)])
+}
+
+/// Ends the recorder in `dir` without losing anything, and asks the window to
+/// close. Does nothing if neither runs.
+pub fn close(dir: &Path) -> Result<(), String> {
+    let (app, recorder) = (dir.join(APP_EXE), dir.join(RECORDER_EXE));
+    if running_from(&app).is_empty() && running_from(&recorder).is_empty() {
+        return Ok(());
+    }
     if crate::photo::window_is_open() {
         return Err(PHOTO.to_owned());
     }
@@ -73,16 +90,15 @@ fn update(dir: &Path) -> Result<(), String> {
     if !runs().is_empty() {
         return Err(STILL_RUNS.to_owned());
     }
-    old_name::remove_replaced(dir);
-    put_in_place(&[(&app, &new_app), (&recorder, &new_recorder)])
+    Ok(())
 }
 
 /// The ids of the programs that run from this very file.
-fn running_from(exe: &Path) -> Vec<u32> {
+pub fn running_from(exe: &Path) -> Vec<u32> {
     let name = exe.file_name().unwrap_or_default().to_string_lossy();
-    let wanted = exe.canonicalize().ok();
+    let Ok(wanted) = exe.canonicalize() else { return Vec::new() };
     let mut ids = running_ids(&[&name]);
-    ids.retain(|id| program_path(*id).and_then(|path| path.canonicalize().ok()) == wanted);
+    ids.retain(|id| program_path(*id).and_then(|path| path.canonicalize().ok()).as_ref() == Some(&wanted));
     ids
 }
 

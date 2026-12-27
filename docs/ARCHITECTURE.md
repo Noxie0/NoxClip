@@ -6,6 +6,11 @@ Rewarp is three Windows executables built from one Cargo package.
 |---|---|---|
 | `rewarp.exe` | `src/bin/rewarp/` | The window: library, player, editor, settings. |
 | `rewarp-recorder.exe` | `src/bin/rewarp_recorder/` | Windowless background service: capture, replay buffer, saving clips, the clip database. |
+| `noxclip-sensors.exe` | `src/bin/noxclip_sensors/` | NoxClip only. Runs as administrator while the overlay is shown: counts pictures (ETW) and reads the processor (PawnIO). Takes no orders, see `stats::link`. |
+| `noxclip-setup.exe` | `src/bin/noxclip_setup/` | NoxClip only. Installs, updates, repairs and removes. |
+
+`noxclip.exe` has the helper in it and Setup has the window and the recorder in it, so
+`tools/build.ps1` builds in three rounds.
 
 The UI and the daemon talk over a named pipe using the types in `src/ipc.rs`
 (`Request` → daemon, `Reply` with a state snapshot ← daemon). The UI
@@ -26,6 +31,7 @@ keeps running if the daemon restarts.
 | `games` | Which game is running and in front. |
 | `hotkeys`, `tray`, `menu`, `window` | Keys, the tray icon and its menu, and opening the Rewarp window. |
 | `hardware`, `discord` | Encoder checks, Discord status. |
+| `stats_overlay` | The panel over a game with frame rate and usage, from `stats`. |
 | `auto_clips` | Automatic clips, switched off until `auto_clip::IS_OUT` is true: asks League for its events, takes the game state CS2 and Dota 2 post to `127.0.0.1:3721`, and saves a clip after a kill. |
 | `crash` | Starts the recorder again when all of it crashes; single threads are restarted by `supervised` in `main`. |
 
@@ -68,6 +74,8 @@ Shared by all three binaries.
 | `ipc` + `ipc/` | UI ⇄ daemon message types, the pipe (`pipe`), and starting the recorder (`start`). |
 | `i18n` | Translations (English, German, Greek), one line each in `i18n/texts.rs`. |
 | `win_ffi` + `win_ffi/` | Win32 helpers, one file per topic: pickers, window state, monitors, keys, registry, timers. Look here before calling Windows directly. |
+| `stats` + `stats/` | How busy the PC is: `nvidia` (NVML), `other_cards`, `counters` and `details` (Windows' own counters). `helper` puts the program with admin rights in place, `link` is the memory it writes to. |
+| `installed` | The entry in Windows' list of apps. |
 | `standby` | The window that waits hidden for up to 20 s so the tray can open Rewarp at once. |
 | `mf` | Media Foundation helpers for everybody: keeping it running, opening and seeking clips, finding encoders. |
 | `pace` | Keeps a loop at a steady number of frames per second. |

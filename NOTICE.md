@@ -25,3 +25,10 @@ If you share this program, or anything that uses its code or design files:
 
 As the GPL already says, your version has to stay under the GPL, with its full
 source code available to everyone you give it to.
+
+## Parts by others in NoxClip
+
+`assets/pawnio/AMDFamily17.bin` and `assets/pawnio/IntelMSR.bin` are unchanged modules of
+[PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) 0.2.12, copyright © namazso,
+under the [GNU Lesser General Public License 2.1 or later](assets/pawnio/COPYING). Their
+source code is on that page. They are in `noxclip-sensors.exe`, which is in `noxclip.exe`.
