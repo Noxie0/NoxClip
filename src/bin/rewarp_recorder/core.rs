@@ -325,6 +325,7 @@ impl DaemonCore {
     }
 
     pub(super) fn track_game(&mut self, game: &DetectedGame) {
+        super::lifecycle::source_changed();
         if self.active_game.as_ref() != Some(&game.display_name) {
             let before = self.active_game.replace(game.display_name.clone());
             // The desktop may have been recorded while a game was open.
@@ -338,6 +339,7 @@ impl DaemonCore {
     }
 
     pub(super) fn forget_game(&mut self) {
+        super::lifecycle::source_changed();
         self.remember_source();
         let before = self.recorded_game().map(str::to_owned);
         self.active_game = None;
@@ -437,6 +439,7 @@ impl DaemonCore {
         // A game that starts meanwhile does not take over.
         self.desktop_for_recording = true;
         self.area = Some(area);
+        super::lifecycle::source_changed();
         self.area_captured = None;
         Ok(())
     }
@@ -447,6 +450,7 @@ impl DaemonCore {
 
     /// Back to what was recorded before the area.
     pub(super) fn end_area(&mut self) {
+        super::lifecycle::source_changed();
         if self.area.take().is_none() {
             return;
         }
@@ -486,6 +490,7 @@ impl DaemonCore {
     // Small actions
 
     pub(super) fn set_replay(&mut self, on: bool) {
+        super::lifecycle::source_changed();
         self.config.replay.on = on;
         {
             let mut sink = hold(&self.packet_sink);

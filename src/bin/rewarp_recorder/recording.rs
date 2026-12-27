@@ -223,6 +223,7 @@ impl DaemonCore {
             self.desktop_for_recording = true;
         }
         self.recording_target = Some(plan.target.clone());
+        super::lifecycle::source_changed();
         self.recording_started_at_secs.store(unix_now_secs().max(0) as u64, Ordering::Relaxed);
         {
             let mut sink = hold(&self.packet_sink);
@@ -304,6 +305,7 @@ pub(super) fn stop_recording_locked(core: &mut DaemonCore) -> Option<RecordingSp
     }?;
     core.recording_started_at_secs.store(0, Ordering::Relaxed);
     core.area_recorded = core.area.is_some();
+    super::lifecycle::source_changed();
     let target = core.recording_target.take().unwrap_or_else(|| DESKTOP.to_owned());
     if std::mem::take(&mut core.desktop_for_recording) && core.records_desktop() {
         core.manual_source = None;

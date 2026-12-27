@@ -110,7 +110,7 @@ fn main() {
     let core = Arc::new(Mutex::new(DaemonCore::new()));
     let stop = Arc::new(AtomicBool::new(false));
     // On this thread, because the hook needs a message loop.
-    let hook = rewarp::game_detector::install_foreground_hook();
+    let hook = rewarp::game_detector::install_foreground_hook(|| GAME_CHANGE.wake());
     if hook.is_none() {
         rewarp::log::warn("daemon", "no foreground hook; games are found a little later");
     }
@@ -236,8 +236,7 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Option<thread::Joi
 fn shut_down(core: &Core, stop: &AtomicBool, threads: Threads) {
     crash::ENDING.store(true, Ordering::Release);
     hold(core).shutting_down = true;
-    stop.store(true, Ordering::Release);
-    wake_hotkeys();
+    stop_workers(stop);
     if !join_all(threads.recording, CAPTURE_ENDS_WITHIN) {
         rewarp::log::warn("daemon", "the capture does not end; going on without it");
     }

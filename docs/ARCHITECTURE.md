@@ -24,7 +24,8 @@ keeps running if the daemon restarts.
 | `screen_words` | Only with `auto-clips`. Reads the middle of the picture now and then for words like "ELIMINATED" (`auto_clip::words`, `read_text::built_in`). |
 | `requests` + `requests/` | Answers each `Request` from the UI: `clips`, `edits`, `settings`. |
 | `upkeep` | Every few seconds, whether a window is open or not: missing files, details in clip files, the backup shortly after every change, the Trash. Uses its own database connection; slow library work belongs here, never under the core lock. |
-| `games` | Which game is running and in front. |
+| `games` | Reacts to foreground and pin changes, with a periodic check for closed windows. |
+| `lifecycle` | Wakes idle capture, audio and Discord workers on source or settings changes. Shutdown releases all waits. |
 | `hotkeys` | Registers shortcuts and sleeps until a game is in front, a shortcut is taken or push to talk needs its key. The window chooses shortcuts from its own winit messages. |
 | `tray`, `menu`, `window` | The tray icon and its menu, and opening the Rewarp window on click. A second launch brings the existing window forward if Windows allows it. |
 | `hardware`, `discord` | Encoder checks, Discord status. |

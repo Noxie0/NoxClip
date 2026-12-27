@@ -18,7 +18,7 @@ use rewarp::ring_buffer::{useful_parts, Footage, FootagePart};
 use rewarp::win_ffi::unix_now_secs;
 
 use super::core::{hold, with_library, Core, DaemonCore, PacketSink, TICKS_PER_SEC};
-use super::lifecycle::in_background;
+use super::lifecycle::{in_background, wait_for_more};
 
 pub(super) use names::next_number;
 pub(super) use write::{free_space_near, write_part, ClipJob, Kind, Written};
@@ -102,14 +102,6 @@ pub(super) fn trigger_save_clip(core: &Core) -> Result<String, String> {
     } else {
         "Saving clip...".into()
     })
-}
-
-/// Lets the capture go on for a while; a closing recorder saves what it has.
-fn wait_for_more(core: &Core, how_long: Duration) {
-    let end = Instant::now() + how_long;
-    while Instant::now() < end && !hold(core).shutting_down {
-        thread::sleep(Duration::from_millis(50).min(how_long));
-    }
 }
 
 #[cfg(any(test, feature = "auto-clips"))]

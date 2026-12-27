@@ -211,6 +211,7 @@ fn pin_game(core: &Core, game: Option<String>) -> Answer {
         if c.preferred_game != game {
             c.preferred_game = game;
             PREFERRED_GAME_CHANGED.store(true, Ordering::Release);
+            GAME_CHANGE.wake();
         }
         leave
     };
@@ -241,7 +242,7 @@ fn shut_down(core: &Core, stop: &AtomicBool) -> Answer {
         // Set with the check, so that no recording can start in between.
         c.shutting_down = true;
     }
-    stop.store(true, Ordering::Release);
+    stop_workers(stop);
     post_to_tray(WM_CLOSE);
     Ok(Reply::ok("The recorder is closing"))
 }

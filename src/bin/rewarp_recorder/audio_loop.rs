@@ -46,7 +46,7 @@ pub(super) fn run_audio_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &impl 
         }
         let Some(live) = capturing else {
             sounds.clear();
-            thread::sleep(Duration::from_millis(200));
+            AUDIO_CHANGE.wait(Some(LIST));
             continue;
         };
         if lost {

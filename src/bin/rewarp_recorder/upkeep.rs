@@ -80,10 +80,7 @@ pub(super) fn run_upkeep(core: &Arc<Mutex<DaemonCore>>, stop: &AtomicBool) {
         if !taken_hotkeys().is_empty() {
             post_to_tray(WM_RETRY_HOTKEYS);
         }
-        let next = Instant::now() + TICK;
-        while Instant::now() < next && !stop.load(Ordering::Acquire) {
-            thread::sleep(Duration::from_millis(200));
-        }
+        sleep_unless_stopped(stop, TICK);
     }
 }
 
