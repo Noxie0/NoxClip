@@ -240,8 +240,7 @@ impl Threads {
         ];
         if !scripted {
             others.push(once("startup", keep_startup));
-            // Not waited for: neither knows about the stop.
-            spawn("scan", window::have_it_scanned);
+            // Not waited for: it does not know about the stop.
             spawn("old name", rewarp::old_name::clean_up);
         }
         let (shared, stopping) = (core.clone(), stop.clone());

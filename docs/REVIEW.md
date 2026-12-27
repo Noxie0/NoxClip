@@ -47,5 +47,5 @@ who did not write it. Every point comes from a real bug or a rule of the app.
 ## Virus scanners
 
 - No hidden command-line tools such as `schtasks`, `taskkill` or `powershell`.
-  Use `win_ffi::tasks` and `game_detector::end_programs`.
+  Use `win_ffi::tasks` and `game_detector::end_programs_in`.
 - Nothing packed, encrypted or hidden in the installer.

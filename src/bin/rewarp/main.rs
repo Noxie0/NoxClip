@@ -14,9 +14,6 @@ use std::sync::atomic::Ordering;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if has(&args, standby::SCAN_ARG) {
-        return;
-    }
     dev::boot_mark("main");
     let scripted = dev::window_pos().is_some();
     if scripted {

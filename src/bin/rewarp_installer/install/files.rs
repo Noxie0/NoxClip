@@ -3,9 +3,9 @@
 
 use super::*;
 
-/// Programs that are to be replaced are ended if they do not close by
+/// Programs in `dir` that are to be replaced are ended if they do not close by
 /// themselves. The file of one that runs cannot be written.
-pub(super) fn end_what_runs(exes: &[&Path]) {
+pub(super) fn end_what_runs(dir: &Path, exes: &[&Path]) {
     let runs = || exes.iter().any(|exe| exe.exists() && fs::File::options().write(true).open(exe).is_err());
     for _ in 0..5 {
         if !runs() {
@@ -13,7 +13,7 @@ pub(super) fn end_what_runs(exes: &[&Path]) {
         }
         sleep(Duration::from_millis(150));
     }
-    kill_rewarp();
+    kill_rewarp(dir);
 }
 
 /// Puts program files in place: all of them, or none. The new ones are written

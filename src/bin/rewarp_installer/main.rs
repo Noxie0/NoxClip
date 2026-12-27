@@ -340,7 +340,7 @@ fn main() -> eframe::Result<()> {
     rewarp::win_ffi::harden_dll_search_order();
     let asked = |names: &[&str]| std::env::args().skip(1).any(|a| names.iter().any(|n| a.eq_ignore_ascii_case(n)));
     if asked(&[install::END_PROGRAMS]) {
-        install::end_asked(std::env::args().skip(1));
+        install::end_asked(std::env::args());
         return Ok(());
     }
     let job = if asked(&["--uninstall"]) { Job::Remove } else { Job::Install };
