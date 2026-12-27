@@ -2,6 +2,7 @@ Safer updates and fewer background starts.
 
 ### Improved
 - App window no longer started in the background when Windows starts
+- Hotkeys no longer need to read every key press
 - VirusTotal scan of the app and the recorder, not only the installer
 
 ### Fixed
