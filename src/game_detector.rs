@@ -6,7 +6,7 @@ mod names;
 mod processes;
 
 pub use apps::*;
-pub use names::normalize_game_entry;
+pub use names::{is_listed, normalize_game_entry};
 pub use processes::*;
 
 use std::collections::HashMap;

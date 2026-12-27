@@ -176,6 +176,11 @@ fn readable_name(entry: &str) -> String {
     }
 }
 
+/// Whether a list of the user's has this game, by its program or its name.
+pub fn is_listed(entries: &[String], exe: Option<&str>, name: Option<&str>) -> bool {
+    entries.iter().any(|entry| [exe, name].into_iter().flatten().any(|known| entry_matches(entry, known)))
+}
+
 /// Whether an entry of the user's list means the thing called `name`.
 fn entry_matches(entry: &str, name: &str) -> bool {
     let (entry, name) = (match_key(entry), match_key(name));
@@ -343,6 +348,17 @@ mod tests {
         assert_eq!(readable_name("a--b__c.exe"), "a b c");
         assert_eq!(readable_name("-.exe"), "-.exe");
         assert_eq!(readable_name("é.exe"), "é");
+    }
+
+    #[test]
+    fn a_game_is_listed_by_program_or_name() {
+        let (exe, name) = (Some("RocketLeague.exe"), Some("Rocket League"));
+        assert!(is_listed(&list(&["rocketleague.exe"]), exe, None));
+        assert!(is_listed(&list(&["other.exe", "Rocket League"]), None, name));
+        assert!(is_listed(&list(&["Grand Theft Auto V"]), Some("GTA5.exe"), Some("Grand Theft Auto V")));
+        assert!(!is_listed(&list(&["other.exe"]), exe, name));
+        assert!(!is_listed(&[], exe, name));
+        assert!(!is_listed(&list(&["other.exe"]), None, None));
     }
 
     #[test]

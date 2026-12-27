@@ -9,6 +9,8 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("Over your game, but not in your clips.", "Über deinem Spiel, aber nicht in deinen Clips.", "Πάνω από το παιχνίδι σου, αλλά όχι στα κλιπ σου."),
     ("Make full screen games borderless", "Vollbildspiele randlos machen", "Παιχνίδια πλήρους οθόνης χωρίς πλαίσιο"),
     ("Full screen hides the overlay. Presses Alt+Enter in the game once.", "Vollbild verdeckt das Overlay. Drückt einmal Alt+Enter im Spiel.", "Η πλήρης οθόνη κρύβει την επικάλυψη. Πατά μία φορά Alt+Enter στο παιχνίδι."),
+    ("Excluded games", "Ausgeschlossene Spiele", "Εξαιρούμενα παιχνίδια"),
+    ("The overlay is never shown over these.", "Über diesen wird das Overlay nie angezeigt.", "Η επικάλυψη δεν εμφανίζεται ποτέ πάνω από αυτά."),
     ("Next overlay mode", "Nächster Overlay-Modus", "Επόμενη λειτουργία επικάλυψης"),
     ("Simple, Advanced, Expanded, and around again.", "Einfach, Erweitert, Ausführlich und wieder von vorn.", "Απλή, για προχωρημένους, αναλυτική και πάλι από την αρχή."),
     ("Show or hide the overlay", "Overlay ein- oder ausblenden", "Εμφάνιση ή απόκρυψη επικάλυψης"),

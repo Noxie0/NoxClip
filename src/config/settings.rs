@@ -321,6 +321,8 @@ group! {
         /// Games that have the screen to themselves are made borderless, or
         /// nothing could be seen over them.
         borderless: bool = true,
+        /// Programs or names of games it is never shown over.
+        excluded: Vec<String> = Vec::new(),
     }
 }
 

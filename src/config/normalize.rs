@@ -37,6 +37,7 @@ pub fn normalize_loaded_config(mut cfg: AppConfig) -> AppConfig {
     }
     limits.cpu_percent = limit(limits.cpu_percent, &(10..=100));
     cfg.sound.left_out = tidy_names(&cfg.sound.left_out);
+    cfg.overlay.excluded = tidy_names(&cfg.overlay.excluded);
     cfg.app.sounds_off = cfg.app.sounds_off.iter().flat_map(|s| s.split()).collect();
     cfg
 }

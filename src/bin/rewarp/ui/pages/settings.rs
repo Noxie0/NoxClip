@@ -117,7 +117,7 @@ fn meta(cat: SettingsCategory) -> PageMeta {
             "Overlay",
             "Frame rate, usage and temperatures over your game.",
             &[],
-            "overlay fps counter frame rate performance monitor cpu gpu usage load temperature temp vram ram memory stats hud 1% low frametime clock power network",
+            "overlay fps counter frame rate performance monitor cpu gpu usage load temperature temp vram ram memory stats hud 1% low frametime clock power network exclude excluded exclusion hide borderless",
         ),
         C::Storage => (
             icons::STORAGE,

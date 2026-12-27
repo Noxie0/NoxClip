@@ -11,6 +11,7 @@ use rewarp::ui_kit::theme::color;
 use rewarp::ui_kit::{Button, Toggle};
 
 use super::commit;
+use super::game_lists::{self, GameList};
 use super::kit::{self, card, divider, row};
 use super::recording::{hotkey_row, DD_W};
 use crate::state::RewarpUiState;
@@ -122,6 +123,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
             }
         });
     });
+    card(ui, "", |ui| game_lists::list(ui, state, now, GameList::NoOverlay, "Excluded games", "The overlay is never shown over these."));
     card(ui, "Frame rate and CPU temperature", |ui| helper_row(ui, state));
 }
 

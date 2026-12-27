@@ -76,6 +76,7 @@ Turn it on in **Settings → Overlay**. It is over your game but not in your cli
 | Expanded | Also average FPS, 1% and 0.1% lows, frame times with a graph, clocks, power, fan, busiest core, memory of the game, network, resolution and time |
 
 In **Settings → Hotkeys** you can set a key that shows or hides it, and one that goes to the next mode.
+Games under **Excluded games** on the overlay page never get the overlay.
 
 - FPS, CPU temperature and CPU power need a small helper program, because Windows only gives them to
   administrators. Windows asks once when you turn the overlay on. The helper is in Program Files, runs

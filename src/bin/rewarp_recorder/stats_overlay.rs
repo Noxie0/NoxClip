@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use rewarp::borderless;
 use rewarp::canvas::{Canvas, Font, Rgb};
 use rewarp::config::{AppLanguage, OverlayMode, OverlayPlace, OverlaySettings};
-use rewarp::game_detector::shown_pid;
+use rewarp::game_detector::{is_listed, resolve_pid_exe_name, shown_pid};
 use rewarp::stats::link::{Board, Frames, Sensors, Wanted};
 use rewarp::stats::{helper, memory_of, Fan, Memory, Meter, Reading};
 use rewarp::ui_kit::theme::{color, rgb};
@@ -99,16 +99,35 @@ impl Switch {
     }
 }
 
+/// The program of the window looked at last. Asking Windows ten times a second
+/// would be a waste.
+#[derive(Default)]
+struct Program(Option<(isize, Option<String>)>);
+
+impl Program {
+    fn is_excluded(&mut self, game: isize, name: Option<&str>, excluded: &[String]) -> bool {
+        if excluded.is_empty() {
+            return false;
+        }
+        if self.0.as_ref().is_none_or(|(window, _)| *window != game) {
+            self.0 = Some((game, shown_pid(game).and_then(resolve_pid_exe_name)));
+        }
+        is_listed(excluded, self.0.as_ref().and_then(|(_, exe)| exe.as_deref()), name)
+    }
+}
+
 pub(super) fn run(core: &Core, stop: &AtomicBool) {
     rewarp::win_ffi::lower_thread_priority();
     let mut shown: Option<Shown> = None;
     let mut switch = Switch::default();
+    let mut program = Program::default();
     while !stopped(stop) {
-        let (settings, language, game) = {
+        let (settings, language, game, name) = {
             let c = hold(core);
-            (c.config.overlay.clone(), c.config.app.language, c.active_hwnd)
+            (c.config.overlay.clone(), c.config.app.language, c.active_hwnd, c.active_game.clone())
         };
         let game = game.filter(|game| settings.on && is_in_front(*game));
+        let game = game.filter(|game| !program.is_excluded(*game, name.as_deref(), &settings.excluded));
         if let Some(game) = game.filter(|_| settings.borderless) {
             switch.look(core, game);
         }

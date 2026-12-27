@@ -1,5 +1,6 @@
 //! Settings > Games > Game list: what else counts as a game, and what never
 //! does. Both are chosen from the apps that are open, as a file, or by name.
+//! The Overlay page has such a list as well.
 
 use std::sync::{Arc, OnceLock};
 
@@ -23,6 +24,8 @@ pub enum GameList {
     Added,
     /// `config.games.ignored`: never treated as games.
     Ignored,
+    /// `config.overlay.excluded`: the overlay is never shown over these.
+    NoOverlay,
 }
 
 const FIELD_W: f32 = 260.0;
@@ -93,7 +96,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     kit::caption(ui, tr_ui("NoxClip only looks at window names. It never touches the game itself."));
 }
 
-fn list(ui: &mut Ui, state: &mut RewarpUiState, now: f64, which: GameList, title: &str, desc: &str) {
+pub(super) fn list(ui: &mut Ui, state: &mut RewarpUiState, now: f64, which: GameList, title: &str, desc: &str) {
     row(ui, title, tr_ui(desc), |ui| add_menu(ui, state, now, which));
     if state.settings.typing.as_ref().is_some_and(|typing| typing.list == which) {
         by_name(ui, state, now, which);
@@ -119,7 +122,7 @@ fn list(ui: &mut Ui, state: &mut RewarpUiState, now: f64, which: GameList, title
 }
 
 fn add_menu(ui: &mut Ui, state: &mut RewarpUiState, now: f64, which: GameList) {
-    let id = Id::new(("page_settings_dd", "open_apps", which == GameList::Added));
+    let id = Id::new(("page_settings_dd", "open_apps", which as u8));
     let (resp, open) = kit::dropdown_button(ui, id, tr_ui("Add"), 96.0);
     if resp.clicked() && open {
         state.settings.open_apps = OpenApps::look(ui.ctx(), Vec::new());
@@ -242,23 +245,27 @@ fn suggestions(ui: &Ui, state: &mut RewarpUiState, typing: &mut TypedGame, field
     picked
 }
 
-/// The list itself and the other one.
-fn lists(state: &mut RewarpUiState, which: GameList) -> (&mut Vec<String>, &mut Vec<String>) {
-    let games = &mut state.snapshot.config.games;
+/// The list itself, and the one that says the opposite.
+fn lists(state: &mut RewarpUiState, which: GameList) -> (&mut Vec<String>, Option<&mut Vec<String>>) {
+    let config = &mut state.snapshot.config;
+    let games = &mut config.games;
     match which {
-        GameList::Added => (&mut games.added, &mut games.ignored),
-        GameList::Ignored => (&mut games.ignored, &mut games.added),
+        GameList::Added => (&mut games.added, Some(&mut games.ignored)),
+        GameList::Ignored => (&mut games.ignored, Some(&mut games.added)),
+        GameList::NoOverlay => (&mut config.overlay.excluded, None),
     }
 }
 
-/// An app is only ever on one of them.
+/// An app is never on two lists that say the opposite.
 fn add(state: &mut RewarpUiState, which: GameList, raw: &str, now: f64) {
     let entry = normalize_game_entry(raw);
     if entry.is_empty() {
         return;
     }
     let (mine, other) = lists(state, which);
-    other.retain(|x| !x.eq_ignore_ascii_case(&entry));
+    if let Some(other) = other {
+        other.retain(|x| !x.eq_ignore_ascii_case(&entry));
+    }
     if !mine.iter().any(|x| x.eq_ignore_ascii_case(&entry)) {
         mine.push(entry);
     }
