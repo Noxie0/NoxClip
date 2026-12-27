@@ -49,6 +49,16 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --locked
 
+      - name: Install, update and remove it with Setup
+        shell: pwsh
+        run: |
+          cargo build --locked
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/debug/rewarp.exe, target/debug/rewarp-recorder.exe dist
+          ./tools/setup.ps1
+          if ($LASTEXITCODE) { exit 1 }
+          powershell -ExecutionPolicy Bypass -File tools/test-setup.ps1
+
   libraries:
     name: Known security problems
     runs-on: ubuntu-latest

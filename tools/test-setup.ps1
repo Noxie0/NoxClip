@@ -2,8 +2,25 @@
 # at what is there after each step. It does so in the Windows account it runs in,
 # so it refuses where Rewarp is in use. Meant for a GitHub PC.
 #   powershell -ExecutionPolicy Bypass -File tools/test-setup.ps1
+param([string]$Log)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
+
+# Setup does not open Rewarp for an administrator, which GitHub's user is. So
+# this starts once more as a normal user and shows what that one says.
+if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')) {
+    $Log = Join-Path $env:TEMP "test-setup-$PID.txt"
+    runas /trustlevel:0x20000 "powershell -ExecutionPolicy Bypass -File \`"$PSCommandPath\`" -Log \`"$Log\`"" | Out-Null
+    for ($i = 0; $i -lt 300 -and -not (Test-Path "$Log.done"); $i++) { Start-Sleep -Seconds 1 }
+    Get-Content $Log
+    exit $(if (Test-Path "$Log.done") { [int](Get-Content "$Log.done") } else { 1 })
+}
+if ($Log) { Start-Transcript $Log | Out-Null }
+function Stop-Test([int]$code) {
+    if ($Log) { Stop-Transcript | Out-Null; Set-Content "$Log.done" $code }
+    exit $code
+}
+trap { Write-Host $_ -ForegroundColor Red; Stop-Test 1 }
 
 $setup = (Resolve-Path 'dist\Rewarp-Setup-x64.exe').Path
 $version = (Get-Item 'dist\rewarp.exe').VersionInfo.FileVersion
@@ -16,7 +33,7 @@ $appKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Rewarp_is1'
 
 if ((Test-Path $folder) -or (Test-Path $settings) -or (Get-Process rewarp*)) {
     Write-Host 'Rewarp is on this PC already. This would change it.'
-    exit 1
+    Stop-Test 1
 }
 
 $script:wrong = 0
@@ -90,5 +107,6 @@ Confirm-That 'its recorder runs' (Wait-Until { Get-Recorder $portable })
 Confirm-That 'nothing is in Windows' (-not ((Test-Path $appKey) -or (Test-Path $startMenu) -or (Test-Path $desktop) -or (Get-StartEntry)))
 Confirm-That 'there is nothing to remove it with' (-not (Test-Path "$portable\unins000.exe"))
 
-if ($script:wrong) { Write-Host "$script:wrong of these are wrong." -ForegroundColor Red; exit 1 }
+if ($script:wrong) { Write-Host "$script:wrong of these are wrong." -ForegroundColor Red; Stop-Test 1 }
 Write-Host 'Setup works.' -ForegroundColor Green
+Stop-Test 0
