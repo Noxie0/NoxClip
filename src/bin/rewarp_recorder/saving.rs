@@ -112,6 +112,7 @@ fn wait_for_more(core: &Core, how_long: Duration) {
     }
 }
 
+#[cfg(any(test, feature = "auto-clips"))]
 /// Copies the footage and hands it to a thread that writes the files. An
 /// error here means there was no footage; later ones become events.
 pub(super) fn save_clip_named(core: &Core, title: Option<String>) -> Result<(), String> {

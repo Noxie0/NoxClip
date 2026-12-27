@@ -82,6 +82,7 @@ pub(super) fn toggle_recording(core: &Core) -> Result<String, String> {
     Ok(format!("Recording starts in {secs}s"))
 }
 
+#[cfg(feature = "auto-clips")]
 /// Starts a recording without a countdown, unless one runs already.
 pub(super) fn start_recording(core: &Core) -> Result<String, String> {
     {
@@ -97,6 +98,7 @@ pub(super) fn start_recording(core: &Core) -> Result<String, String> {
     start_claimed(core)
 }
 
+#[cfg(feature = "auto-clips")]
 /// Stops the recording that runs and saves it.
 pub(super) fn stop_recording(core: &Core) {
     let spooler = stop_recording_locked(&mut hold(core));
@@ -417,6 +419,7 @@ mod tests {
         core.wait_for_saves();
     }
 
+    #[cfg(feature = "auto-clips")]
     #[test]
     fn a_match_is_recorded_without_a_countdown() {
         let core = TestCore::new();

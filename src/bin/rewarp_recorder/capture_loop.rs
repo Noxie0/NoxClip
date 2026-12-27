@@ -396,6 +396,7 @@ impl Capture {
                 pipeline.request_screenshot(tx);
             }
         }
+        #[cfg(feature = "auto-clips")]
         if WORDS_REQUESTED.swap(false, Ordering::AcqRel) {
             if let Some(tx) = WORDS_PENDING.try_lock().ok().and_then(|mut s| s.take()) {
                 pipeline.request_part(tx, Some(rewarp::auto_clip::words::WHOLE));

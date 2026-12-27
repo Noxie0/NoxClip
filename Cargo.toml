@@ -21,6 +21,9 @@ path = "src/bin/rewarp_recorder/main.rs"
 name = "Rewarp-Setup"
 path = "src/bin/rewarp_installer/main.rs"
 
+[features]
+auto-clips = []
+
 [dependencies]
 ab_glyph = "0.2"
 eframe = "0.29"

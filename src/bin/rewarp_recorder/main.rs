@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio_loop;
+#[cfg(feature = "auto-clips")]
 mod auto_clips;
 mod capture_loop;
 mod core;
@@ -17,6 +18,7 @@ mod menu;
 mod recording;
 mod requests;
 mod saving;
+#[cfg(feature = "auto-clips")]
 mod screen_words;
 mod screenshot;
 mod snip;
@@ -70,6 +72,7 @@ use self::lifecycle::*;
 use self::recording::*;
 use self::requests::*;
 use self::saving::*;
+#[cfg(feature = "auto-clips")]
 use self::screen_words::{ScreenWords, WORDS_PENDING, WORDS_REQUESTED};
 use self::screenshot::*;
 use self::tray::*;
@@ -203,6 +206,7 @@ impl Threads {
             always("upkeep", |core, stop| upkeep::run_upkeep(core, stop)),
             always("hotkeys", |_, stop| watch_hotkeys(stop)),
             always("discord", |core, stop| run_discord_rpc_loop(core, stop)),
+            #[cfg(feature = "auto-clips")]
             always("auto clips", |core, stop| auto_clips::run_auto_clips_loop(core, stop)),
             always("pipe", serve_pipe),
             always("graphics cards", watch_hardware),
