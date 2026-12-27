@@ -41,12 +41,16 @@ function Confirm-That([string]$what, $is) {
     if ($is) { Write-Host "  ok     $what" } else { Write-Host "  WRONG  $what" -ForegroundColor Red; $script:wrong++ }
 }
 
-# Its exit code. Only waits for the program itself, not for what it starts.
+# Its exit code. Only waits for the program itself, not for what it starts. One
+# that still waits for somebody after a minute says why in its log.
 function Invoke-Program([string]$file, [string]$with) {
     $program = Start-Process $file $with -PassThru
     $null = $program.Handle
-    if ($program.WaitForExit(120000)) { return $program.ExitCode }
-    $program.Kill()
+    if ($program.WaitForExit(60000)) { return $program.ExitCode }
+    Write-Host '  It did not end. The end of its log:'
+    Get-ChildItem $env:TEMP -Filter 'Setup Log*' | Sort-Object LastWriteTime | Select-Object -Last 1 |
+        Get-Content -Tail 8 | ForEach-Object { Write-Host "    $_" }
+    Get-Process Rewarp-Setup*, _unins* | Where-Object StartTime -ge $program.StartTime | Stop-Process -Force
     'it did not end'
 }
 
@@ -83,9 +87,14 @@ Confirm-That 'the desktop shortcut stays away' (-not (Test-Path $desktop))
 Confirm-That 'the Start menu shortcut stays' (Test-Path $startMenu)
 Confirm-That 'still does not start with Windows' (-not (Get-StartEntry))
 
+# The window of Rewarp is only just opening here and can't be asked to close yet.
+# The other program is in place of the hidden window those have for a while.
 Write-Host 'Updating as versions up to 2.5.5 do'
 $before = (Get-Recorder).Id
+$hidden = Start-Process powershell '-Command $null = [Threading.EventWaitHandle]::new($false, 0, ''Local\RewarpUiShow''); Start-Sleep 8' -WindowStyle Hidden -PassThru
+$null = $hidden.Handle
 Confirm-That 'Setup goes on by itself' ((Invoke-Program $setup "--dir `"$folder`"") -eq 0)
+Confirm-That 'it waited for the hidden window' $hidden.HasExited
 Confirm-That 'a new recorder runs' (Wait-Until { $now = Get-Recorder; $now -and $now.Id -ne $before })
 
 Write-Host 'Removing'
@@ -106,6 +115,12 @@ Confirm-That 'it is the new one' ((Get-Item "$portable\Rewarp.exe").VersionInfo.
 Confirm-That 'its recorder runs' (Wait-Until { Get-Recorder $portable })
 Confirm-That 'nothing is in Windows' (-not ((Test-Path $appKey) -or (Test-Path $startMenu) -or (Test-Path $desktop) -or (Get-StartEntry)))
 Confirm-That 'there is nothing to remove it with' (-not (Test-Path "$portable\unins000.exe"))
+
+Write-Host 'Updating it after a virus scanner took the app away'
+Confirm-That 'the app is closed' (Wait-Until { Get-Process rewarp -ErrorAction SilentlyContinue | Where-Object Path -eq "$portable\Rewarp.exe" | Stop-Process; Remove-Item "$portable\Rewarp.exe" -ErrorAction SilentlyContinue; -not (Test-Path "$portable\Rewarp.exe") })
+Confirm-That 'Setup ends well' ((Invoke-Program $setup "/SILENT /SUPPRESSMSGBOXES /NOCANCEL --dir `"$portable`"") -eq 0)
+Confirm-That 'the app is there again' (Test-Path "$portable\Rewarp.exe")
+Confirm-That 'nothing else was installed' (-not ((Test-Path $folder) -or (Test-Path $appKey)))
 
 if ($script:wrong) { Write-Host "$script:wrong of these are wrong." -ForegroundColor Red; Stop-Test 1 }
 Write-Host 'Setup works.' -ForegroundColor Green

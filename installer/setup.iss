@@ -71,15 +71,10 @@ UninstallStatusLabel=This takes a few seconds.
 StatusUninstalling=Removing Rewarp
 UninstalledAll=Rewarp is removed. Your clips are still there.
 
-[InstallDelete]
-; Left by the Setup of 2.5.5 and before.
-Type: files; Name: "{app}\Rewarp-Uninstall.exe"
-Type: files; Name: "{app}\rewarp.exe.*.replaced"
-Type: files; Name: "{app}\rewarp-recorder.exe.*.replaced"
-
 [Files]
-Source: "dist\rewarp.exe"; DestDir: "{app}"; DestName: "Rewarp.exe"; Flags: ignoreversion
+; The app last. Until then it is the old one, which offers the update again.
 Source: "dist\rewarp-recorder.exe"; DestDir: "{app}"; DestName: "Rewarp-Recorder.exe"; Flags: ignoreversion
+Source: "dist\rewarp.exe"; DestDir: "{app}"; DestName: "Rewarp.exe"; Flags: ignoreversion
 
 [Icons]
 Name: "{autodesktop}\Rewarp"; Filename: "{app}\Rewarp.exe"; WorkingDir: "{app}"; Check: OnDesktop
@@ -104,23 +99,26 @@ const
   { The window and the recorder hold these while they run. }
   WindowRuns = 'Local\RewarpUiSingleInstance';
   RecorderRuns = 'Local\RewarpCaptureDaemonSingleton';
+  { Up to 2.5.5 a hidden window as well, which goes after 20 seconds. }
+  HiddenWindowRuns = 'Local\RewarpUiShow';
   { The entry that starts the recorder with Windows, and the task up to 2.5.1. }
   StartName = 'RewarpCaptureDaemon';
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   AppsKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\';
-  { Setup starts itself with this to remove that task. }
+  { Setup starts itself with this and the folder to remove that task. }
   RemovesTask = '--remove-task';
   SetupRuns = 'Local\RewarpSetup';
 
+  EditorIsOpen = 'The screenshot editor is open. Close it first.';
+  StillRuns = 'Rewarp is still running. Right-click its icon in the taskbar and choose Quit Rewarp first.';
+
   EVENT_MODIFY_STATE = 2;
   WM_CLOSE = $0010;
-  BM_CLICK = $00F5;
+  WM_COMMAND = $0111;
 
 var
   { Rewarp is there already. }
   Updates: Boolean;
-  { A task started it with Windows. }
-  HadTask: Boolean;
   { Why it can't go on. }
   Problem: String;
   { When removing: the settings go too. }
@@ -163,11 +161,12 @@ begin
     Result := RemoveBackslashUnlessRoot(Result);
 end;
 
-{ Of the Rewarp that is there, or the usual place. }
+{ Of the Rewarp that is there, or the usual place. The one that asks may have
+  lost its programs to a virus scanner. }
 function ProgramFolder(Param: String): String;
 begin
   Result := AskedFor;
-  if not HasRewarp(Result) then
+  if not DirExists(Result) then
     Result := Registered('Rewarp_is1');
   if not DirExists(Result) then
     Result := Registered('Rewarp');
@@ -204,20 +203,10 @@ begin
   Result := GetsShortcut(StartMenuSwitch, '{autoprograms}\Rewarp\Rewarp.lnk');
 end;
 
-function HasTask: Boolean;
-begin
-  Result := FileExists(ExpandConstant('{sys}\Tasks\') + StartName);
-end;
-
-{ An update leaves the entry as it is. One in place of the task it needs. }
+{ An update leaves the entry as it is. }
 function StartsWithWindows: Boolean;
 begin
-  if IsPortable then
-    Result := False
-  else if Updates then
-    Result := HadTask and not HasTask
-  else
-    Result := IsOn[StartupSwitch];
+  Result := not IsPortable and not Updates and IsOn[StartupSwitch];
 end;
 
 function OpensRewarp: Boolean;
@@ -237,70 +226,148 @@ end;
 
 { ---- Closing the Rewarp that runs ---- }
 
-function IsGone(Mutex: String; Seconds: Integer): Boolean;
+{ Whether a program holds the mutex or the event with this name. }
+function IsHeld(Name: String): Boolean;
+var
+  Event: THandle;
+begin
+  Event := OpenEvent(EVENT_MODIFY_STATE, False, Name);
+  if Event <> 0 then
+    CloseHandle(Event);
+  Result := (Event <> 0) or CheckForMutexes(Name);
+end;
+
+function IsGone(Name: String; Seconds: Integer): Boolean;
 var
   Left: Integer;
 begin
   Left := Seconds * 10;
-  while CheckForMutexes(Mutex) and (Left > 0) do begin
+  while IsHeld(Name) and (Left > 0) do begin
     if Closing <> nil then
       Closing.Animate;
     Sleep(100);
     Left := Left - 1;
   end;
-  Result := not CheckForMutexes(Mutex);
+  Result := not IsHeld(Name);
 end;
 
-{ Asks both to close. The recorder saves what it works on first, for two
-  minutes at most. The window goes before it, as it would start a new one. }
-function CloseRewarp: Boolean;
+{ False while it is only just starting, and if it runs as administrator and
+  Setup does not. }
+function AskToClose(Mutex: String): Boolean;
 var
   Quit: THandle;
   Recorder: HWND;
 begin
-  Quit := OpenEvent(EVENT_MODIFY_STATE, False, 'Local\RewarpUiQuit');
-  if Quit <> 0 then begin
-    SetEvent(Quit);
-    CloseHandle(Quit);
-  end;
-  Result := IsGone(WindowRuns, 10);
-  if Result then begin
+  if Mutex = WindowRuns then begin
+    Quit := OpenEvent(EVENT_MODIFY_STATE, False, 'Local\RewarpUiQuit');
+    Result := Quit <> 0;
+    if Result then begin
+      SetEvent(Quit);
+      CloseHandle(Quit);
+    end;
+  end else begin
     Recorder := FindWindowByClassName('RewarpTrayHostWnd');
-    { Refused if the recorder runs as administrator and Setup does not. }
-    if (Recorder <> 0) and PostMessage(Recorder, WM_CLOSE, 0, 0) then
-      IsGone(RecorderRuns, 120);
-    Result := IsGone(RecorderRuns, 2);
+    Result := (Recorder <> 0) and PostMessage(Recorder, WM_CLOSE, 0, 0);
   end;
 end;
 
-{ Up to 2.5.1 a task started Rewarp as administrator. Only an administrator can
-  close that one and remove the task. }
-procedure RemoveTask;
+{ Tries to ask for ten seconds, and then waits for as long as it may take. }
+function CloseOne(Mutex: String; Seconds: Integer): Boolean;
 var
-  Tasks: Variant;
+  Asked: Boolean;
+  Tries: Integer;
 begin
-  CloseRewarp;
-  try
-    Tasks := CreateOleObject('Schedule.Service');
-    Tasks.Connect();
-    Tasks.GetFolder('\').DeleteTask(StartName, 0);
-  except
-    Log('The task stays: ' + GetExceptionMessage);
+  Tries := 10;
+  repeat
+    Asked := AskToClose(Mutex);
+    if Asked then
+      Result := IsGone(Mutex, Seconds)
+    else
+      Result := IsGone(Mutex, 1);
+    Tries := Tries - 1;
+  until Result or Asked or (Tries = 0);
+end;
+
+{ The window goes first, as it would start a new recorder. The recorder saves
+  what it works on. }
+function CloseRewarp: Boolean;
+begin
+  Result := CloseOne(WindowRuns, 10);
+  if Result then
+    Result := CloseOne(RecorderRuns, 120);
+  if Result then
+    Result := IsGone(HiddenWindowRuns, 22);
+end;
+
+{ ---- The task up to 2.5.1 ---- }
+
+{ It started Rewarp as administrator. Only an administrator can close that one
+  and remove the task. }
+
+{ Whether the program this command starts is right in the folder. }
+function IsIn(Folder, Command: String): Boolean;
+begin
+  if Copy(Command, 1, 1) = '"' then begin
+    Delete(Command, 1, 1);
+    Command := Copy(Command, 1, Pos('"', Command + '"') - 1);
   end;
+  Result := CompareText(ExtractFileDir(Command), RemoveBackslashUnlessRoot(Folder)) = 0;
+end;
+
+function AllTasks: Variant;
+var
+  Service: Variant;
+begin
+  Service := CreateOleObject('Schedule.Service');
+  Service.Connect();
+  Result := Service.GetFolder('\');
+end;
+
+{ There is one for the whole PC, so it may be that of somebody else. }
+function HasTask(Folder: String): Boolean;
+begin
+  Result := False;
+  if FileExists(ExpandConstant('{sys}\Tasks\') + StartName) then
+    try
+      Result := IsIn(Folder, AllTasks.GetTask(StartName).Definition.Actions.Item(1).Path);
+    except
+      Log('The task can''t be read: ' + GetExceptionMessage);
+    end;
+end;
+
+procedure RemoveTask(Folder: String);
+begin
+  if HasTask(Folder) and CloseRewarp then
+    try
+      AllTasks.DeleteTask(StartName, 0);
+    except
+      Log('The task stays: ' + GetExceptionMessage);
+    end;
 end;
 
 { So Setup starts once more for that, and Windows asks for permission. }
-procedure RemoveTaskAsAdmin;
+procedure RemoveTaskAsAdmin(Folder: String);
 var
   Code: Integer;
 begin
   if IsAdmin then
-    RemoveTask
+    RemoveTask(Folder)
   else begin
     SuppressibleMsgBox('Your version of Rewarp starts through a Windows task. The new one does not need it.' + #13#10#13#10 +
       'Windows will now ask for permission to remove the task.', mbInformation, MB_OK, IDOK);
-    if not ShellExec('runas', ExpandConstant('{srcexe}'), RemovesTask, '', SW_SHOW, ewWaitUntilTerminated, Code) then
+    if not ShellExec('runas', ExpandConstant('{srcexe}'), RemovesTask + ' "' + Folder + '"', '', SW_SHOW, ewWaitUntilTerminated, Code) then
       Log('No permission to remove the task: ' + SysErrorMessage(Code));
+  end;
+end;
+
+{ The usual entry takes its place. It comes first, so that Rewarp starts with
+  Windows whatever goes wrong. }
+procedure ReplaceTask(Folder: String);
+begin
+  if RegWriteStringValue(HKCU, RunKey, StartName, '"' + AddBackslash(Folder) + 'Rewarp-Recorder.exe"') then begin
+    RemoveTaskAsAdmin(Folder);
+    if HasTask(Folder) then
+      RegDeleteValue(HKCU, RunKey, StartName);
   end;
 end;
 
@@ -310,7 +377,7 @@ function InitializeSetup: Boolean;
 begin
   Result := False;
   if ParamStr(1) = RemovesTask then
-    RemoveTask
+    RemoveTask(ParamStr(2))
   else if CheckForMutexes(SetupRuns) then
     SuppressibleMsgBox('Rewarp Setup is already open.', mbInformation, MB_OK, IDOK)
   else if not FileExists(ExpandConstant('{sys}\mfplat.dll')) or not FileExists(ExpandConstant('{sys}\mfreadwrite.dll')) then
@@ -325,7 +392,7 @@ end;
 
 procedure InitializeWizard;
 begin
-  Updates := HasRewarp(WizardDirValue);
+  Updates := HasRewarp(WizardDirValue) or (CompareText(WizardDirValue, AskedFor) = 0);
   Closing := CreateOutputMarqueeProgressPage('', '');
   MakeWindow;
 end;
@@ -343,9 +410,10 @@ begin
     wpSelectDir, wpReady: begin
       Problem := '';
       ShowStart;
-      { Rewarp asked for it, so nobody has to click. }
+      { Rewarp asked for it, so nobody has to click. This is what a click on
+        Next sends. }
       if (AskedFor <> '') and Updates and not WizardSilent then
-        PostMessage(WizardForm.NextButton.Handle, BM_CLICK, 0, 0);
+        PostMessage(WizardForm.NextButton.Parent.Handle, WM_COMMAND, 0, WizardForm.NextButton.Handle);
     end;
     wpPreparing:
       if Problem = '' then
@@ -376,29 +444,32 @@ var
 begin
   while not DirExists(Folder) and (ExtractFileDir(Folder) <> Folder) do
     Folder := ExtractFileDir(Folder);
-  Probe := AddBackslash(Folder) + 'rewarp-setup.tmp';
+  Probe := GenerateUniqueName(Folder, '.tmp');
   Result := SaveStringToFile(Probe, '', False);
   DeleteFile(Probe);
 end;
 
+{ It is a program of its own and not closed from here, as the picture in it may
+  not be saved. }
+function EditsPicture: Boolean;
+begin
+  Result := FindWindowByWindowName('Rewarp Photo') <> 0;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  Closed: Boolean;
 begin
   Result := '';
   if not CanWrite(WizardDirValue) then
     Result := 'Only an administrator can change this folder. Choose another one, or right-click Setup and choose "Run as administrator".'
-  else if FindWindowByWindowName('Rewarp Photo') <> 0 then
-    Result := 'The screenshot editor is open. Close it first.'
+  else if EditsPicture then
+    Result := EditorIsOpen
   else begin
     Closing.Show;
     try
-      HadTask := HasTask and not IsPortable;
-      if HadTask then
-        RemoveTaskAsAdmin;
-      Closed := CloseRewarp;
-      if not Closed then
-        Result := 'Rewarp is still running. Right-click its icon in the taskbar and choose Quit Rewarp first.';
+      if HasTask(WizardDirValue) then
+        ReplaceTask(WizardDirValue);
+      if not CloseRewarp then
+        Result := StillRuns;
     finally
       Closing.Hide;
     end;
@@ -406,11 +477,19 @@ begin
   Problem := Result;
 end;
 
+{ What the Setup of 2.5.5 and before left. }
+procedure RemoveOldSetup;
+begin
+  if CompareText(Registered('Rewarp'), ExpandConstant('{app}')) = 0 then
+    RegDeleteKeyIncludingSubkeys(HKCU, AppsKey + 'Rewarp');
+  DeleteFile(ExpandConstant('{app}\Rewarp-Uninstall.exe'));
+  DelTree(ExpandConstant('{app}\rewarp*.exe.*.replaced'), False, True, False);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  { The entry of the Setup before this one, which is gone now. }
-  if (CurStep = ssPostInstall) and (CompareText(Registered('Rewarp'), ExpandConstant('{app}')) = 0) then
-    RegDeleteKeyIncludingSubkeys(HKCU, AppsKey + 'Rewarp');
+  if CurStep = ssPostInstall then
+    RemoveOldSetup;
   if (CurStep = ssDone) and OpensRewarp and not CanStart then
     SuppressibleMsgBox('Rewarp is installed. You can open it now.', mbInformation, MB_OK, IDOK);
 end;
@@ -419,7 +498,7 @@ end;
 
 function IsOurs(Command: String): Boolean;
 begin
-  Result := Pos(Lowercase(ExpandConstant('{app}\')), Lowercase(Command)) > 0;
+  Result := IsIn(ExpandConstant('{app}'), Command);
 end;
 
 { What Rewarp itself put into Windows, if it was the one in this folder. }
@@ -436,7 +515,23 @@ begin
   end;
 end;
 
-{ Only what Rewarp made. Clips somebody keeps in there stay. }
+{ Whether the clips are in there as well. No other folder is in the settings. }
+function HoldsClips(Data: String): Boolean;
+var
+  Lines: TArrayOfString;
+  I: Integer;
+begin
+  Result := False;
+  if LoadStringsFromFile(Data + 'settings.toml', Lines) or LoadStringsFromFile(Data + 'config.toml', Lines) then
+    for I := 0 to GetArrayLength(Lines) - 1 do begin
+      StringChangeEx(Lines[I], '\\', '\', True);
+      StringChangeEx(Lines[I], '/', '\', True);
+      if Pos(Lowercase(RemoveBackslash(Data)), Lowercase(Lines[I])) > 0 then
+        Result := True;
+    end;
+end;
+
+{ Only what Rewarp made. }
 procedure ForgetSettings;
 var
   Data: String;
@@ -444,23 +539,31 @@ var
   I: Integer;
 begin
   Data := ExpandConstant('{userappdata}\Rewarp\');
-  Names := StringSplit('edits|exports|game_icons|logs|replay|small|sounds|text|updates', ['|'], stExcludeEmpty);
+  if HoldsClips(Data) then
+    exit;
+  Names := StringSplit('edits|game_icons|logs|replay|small|sounds|text|updates', ['|'], stExcludeEmpty);
   for I := 0 to GetArrayLength(Names) - 1 do
     DelTree(Data + Names[I], True, True, True);
-  Names := StringSplit('settings.*|config.*|clips.db*|screenshots.json|snip.json|seen_version|report_id|show_screenshots|recording-folders.txt|.fullscreen_active', ['|'], stExcludeEmpty);
+  { Of the videos in there only the compressed copies, like Ace_7_10mb.mp4. }
+  Names := StringSplit('exports\*_*mb*.mp4|settings.*|config.*|clips.db*|screenshots.json|snip.json|seen_version|report_id|show_screenshots|recording-folders.txt|.fullscreen_active', ['|'], stExcludeEmpty);
   for I := 0 to GetArrayLength(Names) - 1 do
     DelTree(Data + Names[I], False, True, False);
+  RemoveDir(Data + 'exports');
   RemoveDir(Data);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then begin
-    if not CloseRewarp then begin
-      SuppressibleMsgBox('Rewarp is still running. Right-click its icon in the taskbar and choose Quit Rewarp first.', mbError, MB_OK, IDOK);
+    if EditsPicture then
+      Problem := EditorIsOpen
+    else if not CloseRewarp then
+      Problem := StillRuns;
+    if Problem <> '' then begin
+      SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
       Abort;
     end;
-    Forgets := not UninstallSilent and (MsgBox('Keep your settings for the next time?', mbConfirmation, MB_YESNO) = IDNO);
+    Forgets := not UninstallSilent and (MsgBox('Keep your settings and projects for the next time?', mbConfirmation, MB_YESNO) = IDNO);
     ForgetInWindows;
   end;
   if (CurUninstallStep = usPostUninstall) and Forgets then
