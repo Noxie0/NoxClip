@@ -1,6 +1,6 @@
 //! Running programs.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use windows::core::HSTRING;
 use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
@@ -97,16 +97,29 @@ pub fn running_ids(names: &[&str]) -> Vec<u32> {
     processes().into_iter().filter(|(_, _, name)| names.iter().any(|n| name.eq_ignore_ascii_case(n))).map(|p| p.0).collect()
 }
 
-/// Ends every program with one of these names, as far as Windows lets us.
-pub fn end_programs(names: &[&str]) {
-    for (pid, _, name) in processes() {
-        if !names.iter().any(|n| name.eq_ignore_ascii_case(n)) {
-            continue;
-        }
+/// The same, but only of programs whose file is in `dir`. One that was renamed
+/// there while it runs still counts.
+pub fn running_ids_in(dir: &Path, names: &[&str]) -> Vec<u32> {
+    running_ids(names).into_iter().filter(|&pid| runs_from(pid, dir)).collect()
+}
+
+/// Whether the file of a running program is in `dir`. Not when Windows does not
+/// say where it is.
+pub fn runs_from(pid: u32, dir: &Path) -> bool {
+    // The same folder can be written in many ways.
+    let real = |dir: &Path| std::fs::canonicalize(dir).ok();
+    game_program_path(pid).and_then(|exe| real(exe.parent()?)).is_some_and(|of| real(dir) == Some(of))
+}
+
+/// Ends the programs in `dir` with one of these names, as far as Windows lets
+/// us. Others can have the same names: BioBuch's Rewind does.
+pub fn end_programs_in(dir: &Path, names: &[&str]) {
+    for pid in running_ids(names) {
         // SAFETY: the handle is ours until it is closed.
         unsafe {
             let Ok(program) = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) else { continue };
-            if TerminateProcess(program, 1).is_ok() {
+            // Looked at only now: its id cannot go to another program any more.
+            if runs_from(pid, dir) && TerminateProcess(program, 1).is_ok() {
                 WaitForSingleObject(program, 2000);
             }
             let _ = CloseHandle(program);
@@ -149,27 +162,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ends_only_programs_of_that_name() {
-        let dir = std::env::temp_dir();
-        let names = ["a", "b"].map(|n| format!("rewarp-end-{n}-{}.exe", std::process::id()));
+    fn ends_only_programs_of_that_name_in_that_folder() {
+        let root = crate::test_dir::TestDir::new("end_programs");
+        let (ours, other) = (root.join("Ours"), root.join("Other"));
+        let name = format!("rewarp-end-{}.exe", std::process::id());
         let ping = crate::win_ffi::system_exe("PING.EXE");
-        let mut both = names.clone().map(|name| {
-            std::fs::copy(&ping, dir.join(&name)).unwrap();
-            std::process::Command::new(dir.join(name))
+        let files = [ours.join(&name), ours.join(format!("not-{name}")), other.join(&name)];
+        let mut all = files.clone().map(|file| {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::copy(&ping, &file).unwrap();
+            std::process::Command::new(file)
                 .args(["-n", "30", "127.0.0.1"])
                 .stdout(std::process::Stdio::null())
                 .spawn()
                 .unwrap()
         });
-        end_programs(&[&names[0].to_uppercase()]);
+        let asked = name.to_uppercase();
+        assert_eq!(running_ids(&[&asked]).len(), 2);
+        assert_eq!(running_ids_in(&ours, &[&asked]), [all[0].id()]);
+        // As an update does with one that does not close.
+        std::fs::rename(&files[0], files[0].with_extension("replaced")).unwrap();
+        // The same folder, written in another way.
+        let ours = other.join("..").join("OURS");
+        assert_eq!(running_ids_in(&ours, &[&asked]), [all[0].id()]);
+        end_programs_in(&ours, &[&asked]);
         // Not from the list of programs: one that has ended can still be in it.
-        let ended = both.each_mut().map(|program| program.try_wait().unwrap().is_some());
-        for (program, name) in both.iter_mut().zip(&names) {
+        let ended = all.each_mut().map(|program| program.try_wait().unwrap().is_some());
+        for program in &mut all {
             let _ = program.kill();
             let _ = program.wait();
-            let _ = std::fs::remove_file(dir.join(name));
         }
-        assert_eq!(ended, [true, false]);
+        assert_eq!(ended, [true, false, false]);
     }
 
     #[test]

@@ -33,6 +33,11 @@ pub fn is_hwnd_process_exe(hwnd: HWND, exe_name: &str) -> bool {
         .is_some_and(|name| name.eq_ignore_ascii_case(exe_name))
 }
 
+/// Whether the program of a window is in this folder.
+pub fn is_hwnd_process_in(hwnd: HWND, dir: &std::path::Path) -> bool {
+    window_pid(hwnd.0 as isize).is_some_and(|pid| crate::game_detector::runs_from(pid, dir))
+}
+
 /// Makes this the one window, until the program ends. When there is another
 /// one already, that comes to the front and this returns false.
 pub fn become_the_window() -> bool {

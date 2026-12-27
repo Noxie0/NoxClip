@@ -13,18 +13,18 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use windows::core::{Interface, PCWSTR};
-use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
 
 use rewarp::config::AppConfig;
-use rewarp::game_detector::{end_programs, is_program_running as running, running_ids};
+use rewarp::game_detector::{end_programs_in, is_program_running as running, running_ids, running_ids_in};
 use rewarp::ipc::{send_request, send_request_to_old, Request, RECORDER_EXE};
 use rewarp::old_name;
 use rewarp::win_ffi::{
-    can_be_admin, is_elevated, is_hwnd_process_exe, keep_from_starting, reg_delete_key, reg_delete_value, reg_set_number, reg_set_string,
+    can_be_admin, is_elevated, is_hwnd_process_exe, is_hwnd_process_in, keep_from_starting, reg_delete_key, reg_delete_value, reg_set_number, reg_set_string,
     reg_string, set_start_with_windows, start_as_admin, start_as_user, start_task_for, to_wide_null, STARTUP_NAME,
 };
 
@@ -190,8 +190,8 @@ fn put_everything(to: &Target, progress: &AtomicU32, open: bool) -> Result<(), S
     if rewarp::photo::window_is_open() {
         return Err(PHOTO.to_owned());
     }
-    if old.is_some() {
-        close_old()?;
+    if let Some(old) = &old {
+        close_old(old)?;
     }
     close_rewarp()?;
     step(35);
@@ -202,7 +202,7 @@ fn put_everything(to: &Target, progress: &AtomicU32, open: bool) -> Result<(), S
     step(45);
     old_name::remove_replaced(&dir);
     let (app_exe, recorder_exe) = (dir.join("rewarp.exe"), dir.join(RECORDER_EXE));
-    end_what_runs(&[&app_exe, &recorder_exe]);
+    end_what_runs(&dir, &[&app_exe, &recorder_exe]);
     step(60);
     put_in_place(&[(&app_exe, APP), (&recorder_exe, RECORDER)])?;
     // The task manager sometimes shows the file name; a new one does not change
@@ -259,9 +259,9 @@ fn put_everything(to: &Target, progress: &AtomicU32, open: bool) -> Result<(), S
         start_recorder(&recorder_exe);
     }
     if open {
-        if running("rewarp.exe") {
+        if !running_ids_in(&dir, &["rewarp.exe"]).is_empty() {
             // Still the old window: Windows asks before it is closed.
-            end_as_admin(&["rewarp.exe"]);
+            end_as_admin(&dir, &["rewarp.exe"]);
             old_name::remove_replaced(&dir);
         }
         start_normally(&app_exe);
@@ -361,7 +361,9 @@ pub fn uninstall(keep: bool, progress: &AtomicU32) -> Result<(), String> {
     }
     step(10);
     close_rewarp()?;
-    kill_rewarp();
+    if let Some(target) = &target {
+        kill_rewarp(Path::new(&target.dir));
+    }
     step(45);
     for link in shortcuts() {
         remove_shortcut(&link);
@@ -452,6 +454,31 @@ mod tests {
     fn only_our_programs_can_be_ended() {
         let asked = ["REWARP.EXE", "/IM", "explorer.exe", "rewarp-recorder.exe"].map(str::to_owned);
         assert_eq!(ours_among(asked.into_iter()), ["rewarp.exe", RECORDER_EXE]);
+    }
+
+    /// The one that runs as administrator does what was asked for.
+    #[test]
+    fn a_program_is_ended_only_in_the_folder_asked_for() {
+        let root = test_folder("end-asked");
+        let start = |folder: &str| {
+            let dir = root.join(folder);
+            fs::create_dir_all(&dir).unwrap();
+            let exe = dir.join(old_name::FIRST_RECORDER_EXE);
+            fs::copy(system_exe("PING.EXE"), &exe).unwrap();
+            Command::new(exe).args(["-n", "30", "127.0.0.1"]).creation_flags(NO_WINDOW).stdout(std::process::Stdio::null()).spawn().unwrap()
+        };
+        let (mut ours, mut other) = (start("Our Rewind"), start("Rewind"));
+        let asked = to_end(&root.join("Our Rewind"), &[old_name::FIRST_RECORDER_EXE]);
+        let parts: Vec<&str> = asked.split('"').map(str::trim).collect();
+        end_asked(parts.into_iter().map(str::to_owned));
+        let ended = [&mut ours, &mut other].map(|program| program.try_wait().unwrap().is_some());
+        for program in [&mut ours, &mut other] {
+            let _ = program.kill();
+            let _ = program.wait();
+        }
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(ended, [true, false]);
+        assert!(to_end(Path::new("C:\\"), &["a.exe"]).ends_with("C:\\\\\" a.exe"));
     }
 
     /// A recorder that crashes while closing, and is back after a moment.
