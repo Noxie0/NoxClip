@@ -49,6 +49,7 @@ pub mod limits;
 pub mod log;
 pub mod mf;
 pub mod pace;
+pub mod redraw;
 pub mod screen;
 pub mod threads;
 pub mod win_ffi;

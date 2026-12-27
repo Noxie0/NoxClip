@@ -257,7 +257,7 @@ impl<'a> Worker<'a> {
         if let Ok(mut g) = self.s.out.lock() {
             *g = Some(f);
         }
-        self.ctx.request_repaint();
+        crate::redraw::once(&self.ctx);
     }
 
     fn run(&mut self) {

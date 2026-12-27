@@ -561,7 +561,7 @@ impl Worker {
 
     fn repaint(&self) {
         if let Some(c) = &self.ctx {
-            c.request_repaint();
+            crate::redraw::once(c);
         }
     }
 }

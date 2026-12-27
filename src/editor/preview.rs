@@ -486,7 +486,7 @@ impl Shared {
         if let Some(shot) = unused {
             crate::player::recycle(shot.img);
         }
-        self.ctx.request_repaint();
+        crate::redraw::once(&self.ctx);
     }
 }
 

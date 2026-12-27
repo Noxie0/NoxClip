@@ -282,7 +282,6 @@ impl Drop for VideoDecoder {
     }
 }
 
-
 fn usable_length(secs: f32) -> f32 {
     if secs.is_finite() && secs > 0.0 {
         secs
