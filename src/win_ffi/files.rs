@@ -125,6 +125,12 @@ fn select_argument(path: &Path) -> OsString {
     text
 }
 
+/// Starts a program the way a double-click does. So it has the rights of the
+/// user, also when this program runs as administrator.
+pub fn start_as_user(exe: &Path) -> bool {
+    start_explorer(&quoted(exe))
+}
+
 /// Starts Explorer with an argument it gets letter for letter. Explorer reads
 /// its command line in its own way and does not know escaped quotes.
 fn start_explorer(argument: &OsString) -> bool {

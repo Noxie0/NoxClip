@@ -32,7 +32,7 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("Maximize", "Maximieren", "Μεγιστοποίηση"),
     ("Too much for this graphics card. Clips may stutter.", "Zu viel für diese Grafikkarte. Clips könnten ruckeln.", "Πάρα πολύ για αυτή την κάρτα γραφικών. Τα κλιπ μπορεί να κολλάνε."),
     ("Could not save: the recorder is not running. Try again in a moment", "Konnte nicht speichern: Der Recorder läuft nicht. Versuch es gleich noch einmal", "Δεν αποθηκεύτηκε: η εγγραφή δεν εκτελείται. Δοκίμασε ξανά σε λίγο"),
-    ("Windows does not let Rewarp change this clip. Start Rewarp once as administrator, then try again", "Windows lässt Rewarp diesen Clip nicht ändern. Starte Rewarp einmal als Administrator und versuch es noch einmal", "Τα Windows δεν αφήνουν το Rewarp να αλλάξει αυτό το κλιπ. Ξεκίνησε το Rewarp μία φορά ως διαχειριστής και δοκίμασε ξανά"),
+    ("Windows does not let Rewarp change this clip", "Windows lässt Rewarp diesen Clip nicht ändern", "Τα Windows δεν αφήνουν το Rewarp να αλλάξει αυτό το κλιπ"),
     ("Hotkeys in games", "Tastenkürzel in Spielen", "Συντομεύσεις στα παιχνίδια"),
     ("Keys like F8 also work while you hold Shift or Ctrl.", "Tasten wie F8 gehen auch, während du Umschalt oder Strg hältst.", "Πλήκτρα όπως το F8 δουλεύουν και όταν κρατάς Shift ή Ctrl."),
     ("Win + Shift + S", "Win + Umschalt + S", "Win + Shift + S"),

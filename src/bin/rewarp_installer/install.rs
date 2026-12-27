@@ -231,7 +231,6 @@ fn put_everything(to: &Target, progress: &AtomicU32, open: bool) -> Result<(), S
             }
         }
         register(&dir, &icon);
-        rewarp::screenshot::app::offer(&recorder_exe);
     }
     if !update {
         // A portable copy would take the place of the one that is installed.
