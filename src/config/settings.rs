@@ -258,7 +258,6 @@ group! {
 group! {
     AppSettings {
         language: AppLanguage = AppLanguage::Windows,
-        start_with_windows: bool = false,
         close_for_games: bool = false,
         /// The first run is over.
         welcomed: bool = false,

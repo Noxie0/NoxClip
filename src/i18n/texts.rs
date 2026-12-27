@@ -526,6 +526,8 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("Closing the window keeps Rewarp in the tray, so your hotkeys still work. Open it again from the tray icon.", "Nach dem Schließen bleibt Rewarp im Infobereich, damit deine Tastenkürzel weiter funktionieren. Öffne es wieder über das Tray-Symbol.", "Αν κλείσεις το παράθυρο, το Rewarp μένει στο tray και οι συντομεύσεις σου δουλεύουν. Άνοιξέ το ξανά από το εικονίδιο στο tray."),
     ("Close window", "Fenster schließen", "Κλείσιμο παραθύρου"),
     ("When the limit is reached. Favorites stay.", "Wenn das Limit erreicht ist. Favoriten bleiben.", "Όταν φτάσεις το όριο. Τα αγαπημένα μένουν."),
+    ("Turn on Rewarp in Windows startup apps.", "Schalte Rewarp in den Windows-Autostart-Apps ein.", "Ενεργοποίησε το Rewarp στις εφαρμογές εκκίνησης των Windows."),
+    ("Couldn’t change startup settings.", "Die Autostarteinstellungen konnten nicht geändert werden.", "Δεν ήταν δυνατή η αλλαγή των ρυθμίσεων εκκίνησης."),
     ("Ready to clip as soon as you sign in.", "Bereit, sobald du dich anmeldest.", "Έτοιμο μόλις συνδεθείς."),
     ("Shows the game you're playing.", "Zeigt das Spiel, das du spielst.", "Δείχνει το παιχνίδι που παίζεις."),
     ("Added games", "Hinzugefügte Spiele", "Προστιθέμενα παιχνίδια"),

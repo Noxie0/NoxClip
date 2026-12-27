@@ -1,5 +1,4 @@
-//! Threads that keep running, work that must be finished before the end, and
-//! the care for "start with Windows".
+//! Threads that keep running and work that must finish before shutdown.
 
 use std::any::Any;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -9,7 +8,6 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use rewarp::log;
-use rewarp::win_ffi::switched_in_windows;
 use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
 };
@@ -171,42 +169,6 @@ pub(super) fn join_all(threads: Vec<JoinHandle<()>>, at_most: Duration) -> bool 
     all
 }
 
-const STARTUP_CHECK: Duration = Duration::from_secs(30 * 60);
-
-/// The setting, or what was switched in Windows' own list after it. On is only
-/// taken over at the start: right after switching it off in Rewarp, the list may
-/// still say on.
-fn starts_with_windows(setting: bool, in_windows: Option<bool>, at_start: bool) -> bool {
-    match in_windows {
-        Some(false) => false,
-        Some(true) if at_start => true,
-        _ => setting,
-    }
-}
-
-/// Takes over what was switched in Windows' own list. The recorder only reads
-/// it: the entry itself is made by Setup and by the switch in the window.
-pub(super) fn follow_startup_list(core: &Core, stop: &AtomicBool) {
-    let Ok(program) = std::env::current_exe() else {
-        log::warn("startup", "our own path is unknown; the startup list is not followed");
-        return;
-    };
-    let mut at_start = true;
-    while !stopped(stop) {
-        let setting = hold(core).config.app.start_with_windows;
-        let in_windows = switched_in_windows(&program);
-        let on = starts_with_windows(setting, in_windows, at_start);
-        if on != setting {
-            log::info("startup", &format!("switched {} in the list of Windows", if on { "on" } else { "off" }));
-            let mut c = hold(core);
-            c.config.app.start_with_windows = on;
-            c.save_settings();
-        }
-        at_start = false;
-        sleep_unless_stopped(stop, STARTUP_CHECK);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::testing::TestCore;
@@ -221,23 +183,6 @@ mod tests {
             wait = doubled(wait, LONGEST_WAIT);
         }
         assert_eq!(seen, [250, 500, 1000, 2000, 4000, 5000, 5000]);
-    }
-
-    #[test]
-    fn what_was_switched_last_counts() {
-        // Setting, Windows' list, at the start: on afterwards?
-        for (setting, in_windows, at_start, on) in [
-            (true, None, true, true),
-            (false, None, true, false),
-            (true, Some(true), false, true),
-            (true, Some(false), true, false),
-            (true, Some(false), false, false),
-            (false, Some(false), true, false),
-            (false, Some(true), true, true),
-            (false, Some(true), false, false),
-        ] {
-            assert_eq!(starts_with_windows(setting, in_windows, at_start), on, "{setting} {in_windows:?} {at_start}");
-        }
     }
 
     #[test]

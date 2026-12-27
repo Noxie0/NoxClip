@@ -74,7 +74,7 @@ Shared by all three binaries.
 | `pace` | Keeps a loop at a steady number of frames per second. |
 | `screen` | Whether the screen slows down with our window (G-SYNC for windows). The window then draws steadily while it is in front. |
 | `health` | A line in the log now and then: memory, graphics memory, open videos, slow pictures. |
-| `win_ffi::startup` | The entry behind "Start with Windows". Setup and the window make and remove it, the recorder only reads it. Setup also removes the task that versions up to 2.5.1 used (`install/old_task`). |
+| `win_ffi::startup` | The entry behind "Start with Windows". Setup and the window manage the Run entry. The window reads Windows’ approval and opens Startup Apps if it is disabled there. The recorder has no startup task. Setup also removes the task that versions up to 2.5.1 used (`install/old_task`). |
 | `ui_kit` | Shared UI: theme tokens, fonts, icons, button, dialog, toggle, tick box, and `media` (progress line, icon button, level slider). |
 | `audio::mic_meter` | Live level for "Test microphone"; closes itself when nobody reads it. |
 | `player::scrub` | Frame-exact pictures for dragging and hovering (viewer, strip, library cards). The player only seeks when the pointer rests. |

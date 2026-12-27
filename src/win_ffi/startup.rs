@@ -1,7 +1,6 @@
 //! Starting with Windows: the usual entry for this user, which Windows shows
 //! under Settings > Apps > Startup and in the Task Manager. It needs no admin
-//! rights, and neither does the recorder. Setup and the window make and remove
-//! it; the recorder only reads it.
+//! rights, and neither does the recorder. Setup and the window make and remove it.
 //!
 //! Up to 2.5.1 a scheduled task started the recorder as administrator, from a
 //! folder every program of the user can write to. Setup removes that task.
@@ -43,22 +42,12 @@ fn means_off(mark: u8) -> bool {
     mark & 1 == 1
 }
 
-/// Whether Windows' list has our entry on or off. `None` if it says nothing
-/// about it: there is none, it is new, or it was last switched in Rewarp.
-pub fn switched_in_windows(exe: &Path) -> Option<bool> {
-    says(mark()?, &entry()?, exe)
-}
-
-/// On only counts for an entry that starts this program.
-fn says(mark: u8, entry: &str, exe: &Path) -> Option<bool> {
-    if means_off(mark) {
-        return Some(false);
-    }
-    is_for(entry, exe).then_some(true)
+fn enabled(has_entry: bool, approval: Option<u8>) -> bool {
+    has_entry && !approval.is_some_and(means_off)
 }
 
 pub fn is_start_with_windows_enabled() -> bool {
-    entry().is_some() && !mark().is_some_and(means_off)
+    enabled(entry().is_some(), mark())
 }
 
 /// Never points the user's autostart at a development build: debug, or a
@@ -71,13 +60,11 @@ fn is_being_developed(exe: &Path) -> bool {
             .any(|c| c == "target" || c.starts_with("target-"))
 }
 
-/// The user turns starting with Windows on or off in Rewarp. On also counts
-/// when it was switched off in Windows' list before.
+/// Change only our Run entry. Windows keeps its own approval decision.
 pub fn set_start_with_windows(on: bool, exe: &Path) -> Result<(), String> {
     if is_being_developed(exe) {
         return Ok(());
     }
-    reg_delete_value(HKEY_CURRENT_USER, SWITCHED_KEY, STARTUP_NAME);
     if on {
         return keep_start_with_windows(exe);
     }
@@ -97,10 +84,6 @@ pub fn keep_start_with_windows(exe: &Path) -> Result<(), String> {
     let known = entry();
     if known.as_deref().is_some_and(|e| is_for(e, exe)) {
         return Ok(());
-    }
-    if known.is_none() {
-        // A mark without an entry is left from an earlier one.
-        reg_delete_value(HKEY_CURRENT_USER, SWITCHED_KEY, STARTUP_NAME);
     }
     if !reg_set_string(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME, &entry_for(exe)) {
         return Err("Couldn't set Rewarp to start with Windows".to_owned());
@@ -229,14 +212,12 @@ mod tests {
     }
 
     #[test]
-    fn only_an_entry_for_this_program_counts_as_on() {
-        let ours = entry_for(Path::new(EXE));
-        let other = entry_for(Path::new(r"D:\Stick\rewarp-recorder.exe"));
-        let says = |mark, entry: &str| says(mark, entry, Path::new(EXE));
-        assert_eq!(says(0x02, &ours), Some(true));
-        assert_eq!(says(0x02, &ours.replace("rewarp-r", "Rewarp-R")), Some(true), "started with other letters");
-        assert_eq!(says(0x02, &other), None);
-        assert_eq!((says(0x03, &ours), says(0x03, &other)), (Some(false), Some(false)));
+    fn startup_needs_both_an_entry_and_windows_approval() {
+        assert!(!enabled(false, None));
+        assert!(!enabled(false, Some(2)));
+        assert!(!enabled(true, Some(3)));
+        assert!(enabled(true, None));
+        assert!(enabled(true, Some(2)));
     }
 
     #[test]

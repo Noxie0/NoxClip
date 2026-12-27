@@ -161,6 +161,7 @@ pub struct Pictures {
 }
 
 pub struct SettingsPage {
+    pub startup: crate::ui::pages::settings::Startup,
     pub category: SettingsCategory,
     pub tab: usize,
     pub search: String,
@@ -185,6 +186,7 @@ pub struct SettingsPage {
 impl Default for SettingsPage {
     fn default() -> Self {
         Self {
+            startup: Default::default(),
             category: SettingsCategory::Capture,
             tab: 0,
             search: String::new(),

@@ -167,6 +167,18 @@ mod tests {
     }
 
     #[test]
+    fn old_startup_values_do_not_affect_other_settings() {
+        let old = "app.start_with_windows = true\napp.welcomed = true\ngames.auto.on = true\ngames.auto.cs2 = false";
+        let parsed = from_toml(old).unwrap();
+        assert!(parsed.reset_keys.is_empty());
+        assert!(parsed.config.app.welcomed);
+        let saved = serde_json::to_string(&parsed.config).unwrap();
+        assert!(!saved.contains("start_with_windows"));
+        let kept = from_json(&saved).unwrap().config.games.auto;
+        assert!(kept.on && !kept.cs2);
+    }
+
+    #[test]
     fn one_bad_value_costs_only_that_setting() {
         let cases = [
             ("video.resolution", "\"8K\""),

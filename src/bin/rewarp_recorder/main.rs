@@ -115,7 +115,7 @@ fn main() {
         rewarp::log::warn("daemon", "no foreground hook; games are found a little later");
     }
 
-    let threads = Threads::start(&core, &stop, scripted);
+    let threads = Threads::start(&core, &stop);
     if let Err(e) = tray::run(&core) {
         rewarp::log::error("daemon", &format!("exit: {e}"));
     }
@@ -177,15 +177,11 @@ struct Threads {
 }
 
 impl Threads {
-    fn start(core: &Core, stop: &Arc<AtomicBool>, scripted: bool) -> Self {
+    fn start(core: &Core, stop: &Arc<AtomicBool>) -> Self {
         // Listed before anything can record, or a new recording would be
         // taken for an interrupted one.
         let interrupted = hold(core).unfinished_recordings();
 
-        let once = |name: &'static str, work: fn(&Core, &AtomicBool)| {
-            let (core, stop) = (core.clone(), stop.clone());
-            spawn(name, move || work(&core, &stop))
-        };
         let always = |name: &'static str, work: fn(&Core, &Arc<AtomicBool>)| {
             let (core, stop) = (core.clone(), stop.clone());
             spawn(name, move || {
@@ -211,9 +207,6 @@ impl Threads {
             always("pipe", serve_pipe),
             always("graphics cards", watch_hardware),
         ];
-        if !scripted {
-            others.push(once("startup", follow_startup_list));
-        }
         let (shared, stopping) = (core.clone(), stop.clone());
         others.push(spawn("recovery", move || {
             recover_recordings(&shared, interrupted, &stopping);

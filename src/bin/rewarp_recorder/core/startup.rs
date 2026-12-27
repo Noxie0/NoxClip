@@ -7,7 +7,6 @@ use rewarp::audio::{enumerate_input_devices, enumerate_output_devices, full_name
 use rewarp::capture::detect_hardware;
 use rewarp::config::AppConfig;
 use rewarp::library::ClipLibrary;
-use rewarp::win_ffi::is_start_with_windows_enabled;
 use rewarp::{log, audio::mic_fx, report};
 
 use super::{DaemonCore, DESKTOP};
@@ -18,7 +17,7 @@ impl DaemonCore {
     /// for a game is left to the game watch, which starts with one.
     pub(crate) fn new() -> Self {
         let data_dir = AppConfig::app_data_dir();
-        let mut config = load_settings(&data_dir);
+        let mut config = AppConfig::load_from_dir(&data_dir);
         mic_fx::set_mic_on(config.sound.mic.on);
         set_sounds(&config);
 
@@ -72,17 +71,6 @@ impl DaemonCore {
         core.library_in_memory = true;
         core
     }
-}
-
-fn load_settings(data_dir: &Path) -> AppConfig {
-    let known = AppConfig::exists_in(data_dir);
-    let mut config = AppConfig::load_from_dir(data_dir);
-    // Without settings of our own, what Windows does today is what the user
-    // chose, in the installer or before the settings were lost.
-    if !known || AppConfig::last_load_failed() {
-        config.app.start_with_windows = is_start_with_windows_enabled();
-    }
-    config
 }
 
 /// Older versions saved device names cut short.
