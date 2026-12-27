@@ -6,6 +6,7 @@ use egui::{Color32, ColorImage, CursorIcon, Id, Mesh, Pos2, Rect, Response, Roun
 use rewarp::editor::memory::{self, Held};
 use rewarp::editor::model::ZOOM;
 use rewarp::editor::{soften, titles, Edges, Look, Part, Project, Title, BLUR_CALM, BLUR_LIGHT, BLUR_MOST, BLUR_W, MAIN};
+use rewarp::ui_kit::replace_picture;
 use rewarp::ui_kit::theme::color;
 
 use super::hidden::Below;
@@ -145,12 +146,14 @@ fn take_picture(ui: &Ui, e: &mut Editor, shape: f32) {
             follow(ui.ctx(), e, &shot.img, shape);
         }
         // Kept, so that another shape has its background at once.
-        e.pictures.insert(shot.slot, shot.img.clone());
+        if let Some(old) = e.pictures.insert(shot.slot, shot.img.clone()) {
+            rewarp::player::recycle(old);
+        }
         let bytes = shot.img.pixels.len() * 4 * 2;
         let img = egui::ImageData::Color(shot.img);
         match e.shown.get_mut(&shot.slot) {
             Some(s) => {
-                s.tex.set(img, TextureOptions::LINEAR);
+                replace_picture(&mut s.tex, img, TextureOptions::LINEAR);
                 s.media = shot.media;
                 s.held.set(bytes);
             }
@@ -200,7 +203,7 @@ fn follow(ctx: &egui::Context, e: &mut Editor, img: &ColorImage, shape: f32) {
                 s.dots = new;
             }
             s.of = of;
-            s.tex.set(picture_of(&s.dots, w, h), TextureOptions::LINEAR);
+            replace_picture(&mut s.tex, picture_of(&s.dots, w, h), TextureOptions::LINEAR);
             s
         }
         None => Soft {

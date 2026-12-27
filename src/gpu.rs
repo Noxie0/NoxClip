@@ -13,7 +13,10 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIDevice, IDXGIFactory7};
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, IDXGIAdapter, IDXGIAdapter3, IDXGIDevice, IDXGIFactory1, IDXGIFactory7, DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
+    DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO,
+};
 use windows::Win32::Media::MediaFoundation::{IMFDXGIDeviceManager, MFCreateDXGIDeviceManager};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
@@ -64,24 +67,61 @@ pub fn use_from_any_thread(device: &ID3D11Device) {
     }
 }
 
-/// What this program has on all graphics cards together, in MiB.
-pub fn memory_in_use_mb() -> u64 {
-    use windows::Win32::Graphics::Dxgi::{
-        IDXGIAdapter3, IDXGIFactory1, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
-        DXGI_QUERY_VIDEO_MEMORY_INFO,
-    };
-    // SAFETY: only asks; `info` outlives each call.
-    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else { return 0 };
-    let cards = (0..).map_while(|i| unsafe { factory.EnumAdapters(i) }.ok()).filter_map(|card| card.cast::<IDXGIAdapter3>().ok());
-    let bytes: u64 = cards
-        .flat_map(|card| {
-            [DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL].map(|group| {
-                let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
-                unsafe { card.QueryVideoMemoryInfo(0, group, &mut info) }.map_or(0, |()| info.CurrentUsage)
-            })
-        })
-        .sum();
-    bytes >> 20
+/// What this program has on the graphics cards, in MiB.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CardMemory {
+    /// On the cards themselves, and in the memory of the PC they borrow.
+    pub own: u64,
+    pub borrowed: u64,
+    /// How much Windows lets this program have on the card it uses most. Less
+    /// than `own` means that Windows moves pictures back and forth, which slows
+    /// down the whole PC.
+    pub allowed: u64,
+}
+
+impl CardMemory {
+    pub fn total(&self) -> u64 {
+        self.own + self.borrowed
+    }
+
+    pub fn is_short(&self) -> bool {
+        self.allowed > 0 && self.own > self.allowed
+    }
+}
+
+/// What this program has on all graphics cards together.
+pub fn memory_in_use() -> CardMemory {
+    // SAFETY: only asks.
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else { return CardMemory::default() };
+    let cards = (0..).map_while(|i| unsafe { factory.EnumAdapters(i) }.ok()).filter_map(|card| memory_on(&card));
+    let (mut all, mut most) = (CardMemory::default(), 0);
+    for card in cards {
+        if card.own >= most {
+            (most, all.allowed) = (card.own, card.allowed);
+        }
+        all.own += card.own;
+        all.borrowed += card.borrowed;
+    }
+    all
+}
+
+fn memory_on(card: &IDXGIAdapter) -> Option<CardMemory> {
+    let card = card.cast::<IDXGIAdapter3>().ok()?;
+    let [own, borrowed] = [DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL].map(|group| {
+        let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+        // SAFETY: `info` outlives the call.
+        let told = unsafe { card.QueryVideoMemoryInfo(0, group, &mut info) };
+        told.map_or((0, 0), |()| (info.CurrentUsage >> 20, info.Budget >> 20))
+    });
+    Some(CardMemory { own: own.0, borrowed: borrowed.0, allowed: own.1 })
+}
+
+/// What this program has on the card of this device, in MiB, with what the card
+/// borrows from the PC.
+pub fn memory_on_card_mb(device: &ID3D11Device) -> u64 {
+    // SAFETY: plain calls on live objects.
+    let card = device.cast::<IDXGIDevice>().and_then(|d| unsafe { d.GetAdapter() });
+    card.ok().and_then(|card| memory_on(&card)).map_or(0, |m| m.total())
 }
 
 /// The maker of the card a device is on; 0 if unknown.

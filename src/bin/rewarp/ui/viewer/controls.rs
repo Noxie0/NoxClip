@@ -23,6 +23,7 @@ pub(super) fn render_player_controls_overlay(
 ) {
     // Also while hidden: the decoder may start late.
     play::send_speed(state);
+    state.viewer.scrub.bar = Some(ctrl_bounds.with_min_y(ctrl_bounds.bottom() - BAR_H));
     press_on_video(ui, state, f, click_rect, ctrl_bounds, hud_alpha);
     if hud_alpha <= 0.01 {
         hud::set_line_dragged(f, false);

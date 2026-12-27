@@ -590,7 +590,7 @@ fn words_on_screen() {
     let clip = std::env::var("REWARP_CLIP").unwrap();
     let reader = TextReader::new().expect("no text recognition");
     let mut r = VideoReader::open(Path::new(&clip)).expect("open");
-    let pool = FrameBufferPool::default();
+    let pool = FrameBufferPool::new();
     let cancel = AtomicBool::new(false);
     let show_all = std::env::var_os("REWARP_ALL_WORDS").is_some();
     let (mut watch, mut at, mut looks) = (WordWatch::default(), 0.0_f32, 0);

@@ -21,6 +21,7 @@
 //! | `REWARP_DEV_UPDATE`   | `9.0.0`            | Act as if this version was out. |
 //! | `REWARP_DEV_BOOT`    | `C:/x/boot.txt`    | Write how long each step of opening the window took. |
 //! | `REWARP_DEV_FRAMES`   | `C:/x/frames.txt`  | Write when each frame began and how long the one before took. |
+//! | `REWARP_DEV_STEADY`   | `1`                | Draw all the time, as on a screen that follows the window. |
 //! | `REWARP_DEV_INPUT`    | `w 500;m 90 40;d;u;k S` | Pointer and keys for this window only, see [`Script`]. |
 //! | `REWARP_DEV_POPOUT`   | `recorder`         | Open a top-bar pop-out: `recorder`, `clips`, `record`, `news` or `compress` (with a clip). |
 
@@ -64,6 +65,12 @@ pub fn frame_mark(ctx: &eframe::egui::Context, frame: &eframe::Frame) {
         let _ = writeln!(f, "{:.2} {took:.2}", ctx.input(|i| i.time) * 1000.0);
         let _ = f.flush();
     }
+}
+
+/// `REWARP_DEV_STEADY=1`: as if the screen followed the window.
+pub fn steady() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| var("REWARP_DEV_STEADY").is_some())
 }
 
 /// `REWARP_DEV_MAX=1`: start maximized.

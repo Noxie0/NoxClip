@@ -66,8 +66,7 @@ impl RewarpUiState {
         self.viewer.compress_open = false;
         self.viewer.fullscreen = false;
         self.forget_backdrop();
-        // Video frames took a lot of memory; hand it back to Windows.
-        rewarp::win_ffi::trim_working_set();
+        rewarp::player::free_frames();
     }
 
     fn forget_backdrop(&mut self) {

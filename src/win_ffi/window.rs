@@ -1,11 +1,12 @@
 //! Our own main window: finding it, its frame, its size, and fullscreen.
 //!
-//! The window is looked up among those of the calling thread, so everything
-//! here that needs it must run on the thread that made it.
+//! The thread that made the window finds it first. From then on every thread
+//! knows it.
 
 use super::monitor_rect;
 use crate::config::AppConfig;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, TRUE};
 use windows::Win32::Graphics::Dwm::{
@@ -64,8 +65,18 @@ fn lock<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
     state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Our main window, if this thread has one.
+/// The window with our title, once it was found.
+static FOUND: AtomicIsize = AtomicIsize::new(0);
+
+/// Our main window, if there is one.
 pub(super) fn find_own_main_hwnd() -> Option<HWND> {
+    let found = FOUND.load(Ordering::Relaxed);
+    // Windows may have given the number to somebody else's window since.
+    let still_ours = found != 0 && super::window_pid(found) == Some(std::process::id());
+    let found = HWND(found as *mut _);
+    if still_ours && is_main_candidate(found) {
+        return Some(found);
+    }
     let candidates: Vec<HWND> = thread_windows()
         .into_iter()
         .filter(|&hwnd| is_main_candidate(hwnd))
@@ -74,6 +85,9 @@ pub(super) fn find_own_main_hwnd() -> Option<HWND> {
         .iter()
         .copied()
         .find(|&hwnd| has_main_title(hwnd));
+    if let Some(hwnd) = titled {
+        FOUND.store(hwnd.0 as isize, Ordering::Relaxed);
+    }
     titled.or_else(|| first_largest(candidates.into_iter().map(|hwnd| (hwnd, client_area(hwnd)))))
 }
 

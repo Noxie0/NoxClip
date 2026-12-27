@@ -11,6 +11,7 @@ use std::time::Duration;
 use egui::ColorImage;
 
 use super::frame_pool::FrameBufferPool;
+use super::room::{wait_for_room, Guest};
 use super::video_reader::VideoReader;
 
 /// Head start for the player before the strip begins to decode.
@@ -20,6 +21,7 @@ const START_AFTER: Duration = Duration::from_millis(120);
 pub struct Filmstrip {
     rx: mpsc::Receiver<(usize, ColorImage)>,
     stop: Arc<AtomicBool>,
+    guest: Arc<Guest>,
 }
 
 impl Filmstrip {
@@ -27,12 +29,14 @@ impl Filmstrip {
     /// most `max_w` pixels wide.
     pub fn open(path: &Path, dur: f32, count: usize, max_w: u32, ctx: egui::Context) -> Self {
         let (tx, rx) = mpsc::channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        let (path, stop_w) = (path.to_path_buf(), stop.clone());
+        let (stop, guest) = (Arc::new(AtomicBool::new(false)), Arc::new(Guest::default()));
+        let (path, stop_w, guest_w) = (path.to_path_buf(), stop.clone(), guest.clone());
         thread::spawn(move || {
+            // Until the end of the thread, after the reader is gone.
+            let _guest = guest_w;
             crate::win_ffi::lower_thread_priority();
             thread::sleep(START_AFTER);
-            if stop_w.load(Ordering::Acquire) {
+            if !wait_for_room(&stop_w) {
                 return;
             }
             let Ok(mut reader) = VideoReader::open(&path) else { return };
@@ -52,7 +56,7 @@ impl Filmstrip {
                 }
             }
         });
-        Self { rx, stop }
+        Self { rx, stop, guest }
     }
 
     /// The next finished picture and its place in the strip.
@@ -63,6 +67,7 @@ impl Filmstrip {
 
 impl Drop for Filmstrip {
     fn drop(&mut self) {
+        self.guest.leave();
         self.stop.store(true, Ordering::Release);
     }
 }

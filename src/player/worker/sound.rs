@@ -102,11 +102,18 @@ impl Sound {
         let (asks, wanted) = mpsc::channel();
         let _ = asks.send(Ask { at: 0.0, now: true });
         let thread = thread::spawn(move || load(&path, f64::from(dur_hint), gain, &cancel, &wanted, &tx));
+        let mut sound = Self::none();
+        (sound.loader, sound.asked, sound.thread) = (Some((asks, rx)), Some(0.0), Some(thread));
+        sound
+    }
+
+    /// Silence, for a clip that nobody listens to.
+    pub(super) fn none() -> Self {
         Self {
             wishes: Wishes::default(),
-            loader: Some((asks, rx)),
-            asked: Some(0.0),
-            thread: Some(thread),
+            loader: None,
+            asked: None,
+            thread: None,
             tracks: Vec::new(),
             out: None,
             from: 0,

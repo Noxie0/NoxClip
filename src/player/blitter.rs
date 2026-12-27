@@ -4,7 +4,8 @@
 use crate::gpu::texture_desc;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use egui::{Color32, ColorImage};
 use windows::core::{Interface, Owned};
@@ -24,6 +25,12 @@ use crate::enhance::GpuEffect;
 /// Decoders cycle through a few textures. Views of this many are kept.
 const SOURCES_KEPT: usize = 8;
 const READ_WAIT_MS: u32 = 1_000;
+
+/// Some drivers keep a part of what every closed video took. A device that was
+/// used for this many videos and holds this much is replaced by a new one: what
+/// the old one kept goes with it.
+const WORN_VIDEOS: u32 = 30;
+const WORN_MB: u64 = 1_536;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Blit {
@@ -48,6 +55,8 @@ struct Card {
     threads: ID3D11Multithread,
     dxgi: IDXGIDevice2,
     manager: IMFDXGIDeviceManager,
+    /// How many videos it was used for.
+    videos: Arc<AtomicU32>,
 }
 
 // SAFETY: the device is switched to multithread protection when it is made, and
@@ -57,23 +66,40 @@ unsafe impl Send for Card {}
 static CARD: Mutex<Option<Card>> = Mutex::new(None);
 
 impl Card {
-    /// The shared device. Makes a new one if there is none or it was lost.
+    /// The shared device. Makes a new one if there is none, it was lost, or it
+    /// holds far more than the open videos can need.
     fn shared() -> Option<Self> {
-        if let Some(card) = card_slot().as_ref().filter(|c| c.works()) {
+        if let Some(card) = card_slot().as_ref().filter(|c| c.is_good()) {
             return Some(card.clone());
         }
         // Slow, so without the lock. If two clips get here, the first one wins.
         let made = Self::new()?;
-        let lost;
+        let old;
         {
             let mut slot = card_slot();
-            if let Some(card) = slot.as_ref().filter(|c| c.works()) {
+            if let Some(card) = slot.as_ref().filter(|c| c.is_good()) {
                 return Some(card.clone());
             }
-            lost = slot.replace(made.clone());
+            old = slot.replace(made.clone());
         }
-        drop(lost);
+        // Those that still play keep it until they end.
+        drop(old);
         Some(made)
+    }
+
+    fn is_good(&self) -> bool {
+        if !self.works() {
+            return false;
+        }
+        if self.videos.fetch_add(1, Ordering::Relaxed) < WORN_VIDEOS {
+            return true;
+        }
+        let held = crate::gpu::memory_on_card_mb(&self.device);
+        if held >= WORN_MB {
+            let (open, videos) = (super::room::open_videos(), self.videos.load(Ordering::Relaxed));
+            crate::log::warn("player", &format!("{held} MB on the graphics card with {open} videos open, after {videos}; going on with a new device"));
+        }
+        held < WORN_MB
     }
 
     fn new() -> Option<Self> {
@@ -95,6 +121,7 @@ impl Card {
             context,
             threads,
             dxgi,
+            videos: Arc::default(),
         })
     }
 

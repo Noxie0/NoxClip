@@ -11,6 +11,7 @@ use std::thread;
 use egui::ColorImage;
 
 use super::frame_pool::FrameBufferPool;
+use super::room::Guest;
 use super::video_reader::VideoReader;
 
 /// Frames read ahead.
@@ -39,6 +40,7 @@ struct Shared {
     wake: Condvar,
     /// Breaks off reading when a new job came in.
     stop: AtomicBool,
+    guest: Guest,
 }
 
 pub(crate) struct Reel {
@@ -58,7 +60,8 @@ impl Reel {
     pub(crate) fn start(&self, path: &Path, from: f64, step: f64, size: (u32, u32)) {
         let Ok(mut g) = self.s.inner.lock() else { return };
         g.job = Some(Job { path: path.to_path_buf(), from, step, size });
-        g.frames.clear();
+        let pool = FrameBufferPool::shared();
+        g.frames.drain(..).for_each(|f| pool.recycle_image(f.1));
         g.ended = false;
         self.s.stop.store(true, Ordering::Release);
         self.s.wake.notify_all();
@@ -69,7 +72,9 @@ impl Reel {
         let mut g = self.s.inner.lock().ok()?;
         let mut out = None;
         while g.frames.front().is_some_and(|f| f.0 <= t) {
-            out = g.frames.pop_front();
+            if let Some((_, skipped)) = std::mem::replace(&mut out, g.frames.pop_front()) {
+                FrameBufferPool::shared().recycle_image(skipped);
+            }
         }
         if out.is_some() {
             self.s.wake.notify_all();
@@ -93,6 +98,7 @@ impl Drop for Reel {
         if let Ok(mut g) = self.s.inner.lock() {
             g.quit = true;
         }
+        self.s.guest.leave();
         self.s.stop.store(true, Ordering::Release);
         self.s.wake.notify_all();
     }
@@ -100,7 +106,7 @@ impl Drop for Reel {
 
 fn work(s: &Shared) {
     let mut open: Option<(PathBuf, VideoReader)> = None;
-    let pool = FrameBufferPool::new();
+    let pool = FrameBufferPool::shared();
     let mut at = 0.0_f64;
     let mut step = 0.0_f64;
     loop {

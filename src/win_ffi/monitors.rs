@@ -122,6 +122,15 @@ pub fn monitor_rect(screen: HMONITOR) -> Option<RECT> {
     (known && r.right > r.left && r.bottom > r.top).then_some(r)
 }
 
+/// The screen with our window, while that is the one in front.
+pub fn screen_we_are_in_front_on() -> Option<Monitor> {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let ours = find_own_main_hwnd()?;
+    // SAFETY: only asks. The handles are only compared and passed on.
+    let screen = unsafe { (GetForegroundWindow() == ours).then(|| MonitorFromWindow(ours, MONITOR_DEFAULTTONEAREST))? };
+    monitors().into_iter().find(|m| m.handle == screen.0 as isize)
+}
+
 /// How often the screen with our window (or the main one) shows a picture.
 pub fn display_refresh_hz() -> u32 {
     use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS, MONITORINFOEXW};

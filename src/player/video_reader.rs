@@ -13,6 +13,7 @@ use windows::Win32::Media::MediaFoundation::*;
 use super::blitter::{Blit, Blitter};
 use super::frame_pool::FrameBufferPool;
 use super::pixels::{bgra_image, Crop, Nv12};
+use super::room::Place;
 use crate::mf::{open_reader, seek, unpack, visible, MediaFoundation};
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
@@ -43,6 +44,8 @@ pub(super) struct VideoReader {
     target: Option<(u32, u32)>,
     /// Pictures in a row that the graphics card could not convert.
     refused: u8,
+    /// Counts it for as long as it holds graphics memory.
+    _place: Option<Place>,
     /// Last, so it goes after the reader.
     _mf: MediaFoundation,
 }
@@ -112,7 +115,8 @@ impl VideoReader {
 
     fn with(mf: MediaFoundation, reader: IMFSourceReader, blitter: Option<Blitter>) -> Result<Self, String> {
         let format = read_format(&reader).ok_or("the clip has no readable picture format")?;
-        Ok(Self { reader, blitter, format, target: None, refused: 0, _mf: mf })
+        let place = blitter.is_some().then(Place::take);
+        Ok(Self { reader, blitter, format, target: None, refused: 0, _place: place, _mf: mf })
     }
 
     /// The size of the picture.

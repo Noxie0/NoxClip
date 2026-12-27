@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::decoder::{Link, PlayerCmd};
+use super::decoder::{How, Link, PlayerCmd};
 use egui::ColorImage;
 use super::frame_pool::buffer_capacity_for_dims;
 use super::video_reader::{missing_decoder, VideoReader};
@@ -45,6 +45,9 @@ impl Clock {
 }
 
 struct Worker {
+    path: PathBuf,
+    dur_hint: f32,
+    most_fps: u32,
     link: Link,
     ctx: Option<egui::Context>,
     cmds: Receiver<PlayerCmd>,
@@ -96,14 +99,19 @@ fn cannot_open(path: &Path, why: &str, link: &Link) {
 pub(super) fn run(
     path: PathBuf,
     dur_hint: f32,
+    how: How,
     cmds: Receiver<PlayerCmd>,
     link: Link,
     ctx: Option<egui::Context>,
 ) {
-    if !super::decoder::wait_for_room(&link.cancel) {
+    if !super::room::wait_for_room(&link.cancel) {
         return;
     }
-    let sound = Sound::load(path.clone(), dur_hint, link.gain_bits.clone(), link.cancel.clone());
+    let sound = if how.sound {
+        Sound::load(path.clone(), dur_hint, link.gain_bits.clone(), link.cancel.clone())
+    } else {
+        Sound::none()
+    };
     let video = match VideoReader::open(&path) {
         Ok(video) => video,
         Err(why) => {
@@ -140,6 +148,9 @@ pub(super) fn run(
         last_hz_check: now,
         timer: HighResTimer::new(),
         fine_timer: None,
+        most_fps: how.most_fps,
+        path,
+        dur_hint,
         video,
         link,
     };
@@ -153,7 +164,8 @@ impl Worker {
     /// Decodes the first frames, so playing starts without a hitch.
     fn preload(&mut self) -> ControlFlow<()> {
         self.take_commands()?;
-        self.size_queue();
+        let (w, h) = self.video.effective_out_dims();
+        self.queue_max = buffer_capacity_for_dims(w, h);
         let frames = self.queue_max.min(4);
         for i in 1..=frames {
             self.take_commands()?;
@@ -244,6 +256,12 @@ impl Worker {
                 self.sound.wishes.muted = tracks;
                 self.sound.requeue(self.position());
             }
+            PlayerCmd::LoadSound => {
+                let (gain, cancel) = (self.link.gain_bits.clone(), self.link.cancel.clone());
+                let wishes = std::mem::take(&mut self.sound.wishes);
+                self.sound = Sound::load(self.path.clone(), self.dur_hint, gain, cancel);
+                self.sound.wishes = wishes;
+            }
         }
         Continue(())
     }
@@ -327,6 +345,10 @@ impl Worker {
         }
         self.sound.feed(now, self.clock.rate);
 
+        if self.link.unseen.load(Ordering::Acquire) {
+            // Seen again, it goes on from the next key frame.
+            return thread::sleep(Duration::from_millis(20));
+        }
         if !self.eof && self.queue.len() < self.queue_max {
             self.catch_up();
             self.decode_ahead();
@@ -411,8 +433,8 @@ impl Worker {
 
     /// The shortest time between two frames worth decoding for this screen.
     fn frame_gap(&self) -> f32 {
-        let hz = if self.link.unfocused.load(Ordering::Acquire) { self.display_hz.min(60) } else { self.display_hz };
-        1.0 / (hz.max(30) as f32 * 1.15)
+        let most = if self.link.unfocused.load(Ordering::Acquire) { 60 } else { self.most_fps };
+        1.0 / (self.display_hz.min(most).max(30) as f32 * 1.15)
     }
 
     fn decode(&mut self, after: f32, at_most: Duration) -> bool {
@@ -504,12 +526,6 @@ impl Worker {
             Some(t) => t.wait_100ns(wait),
             None => thread::sleep(Duration::from_micros((wait / 10) as u64)),
         }
-    }
-
-    fn size_queue(&mut self) {
-        let (w, h) = self.video.effective_out_dims();
-        self.queue_max = buffer_capacity_for_dims(w, h);
-        self.link.pool.preallocate(w as usize * h as usize, self.queue_max);
     }
 
     fn clear_queue(&mut self) {

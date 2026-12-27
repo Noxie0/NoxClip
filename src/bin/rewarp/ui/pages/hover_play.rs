@@ -8,11 +8,13 @@
 //! changes its volume, so switching it on or off is instant, with no reopen
 //! or restart. Only one preview exists at a time; leaving a card drops it.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use egui::{Context, TextureHandle, TextureOptions};
+use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use rewarp::library::ClipRecord;
 use rewarp::player::VideoDecoder;
+use rewarp::ui_kit::show_picture;
 
 use crate::state::RewarpUiState;
 use crate::ui::scrub_pictures::ScrubPictures;
@@ -30,6 +32,8 @@ pub struct HoverPlay {
     dec: Option<VideoDecoder>,
     seq: u64,
     texture: Option<TextureHandle>,
+    /// What `texture` was made of. Its memory is used again.
+    frame: Option<Arc<ColorImage>>,
     /// Time of the frame on screen, in seconds.
     pos: f32,
     /// Pictures for dragging along the bar; opened on the first drag.
@@ -42,13 +46,10 @@ pub struct HoverPlay {
 impl Drop for HoverPlay {
     fn drop(&mut self) {
         if let Some(dec) = self.dec.take() {
-            // Silence at once, then stop off the UI thread: stopping joins
-            // the decoder's worker.
-            dec.set_audio_gain(0.0);
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(40));
-                dec.end();
-            });
+            dec.end();
+        }
+        if let Some(frame) = self.frame.take() {
+            rewarp::player::recycle(frame);
         }
     }
 }
@@ -56,7 +57,7 @@ impl Drop for HoverPlay {
 fn open_decoder(ctx: &Context, clip: &ClipRecord, want_w: u32, gain: f32) -> Option<VideoDecoder> {
     let path = std::path::Path::new(&clip.file);
     let w = want_w.clamp(160, 1920);
-    let dec = VideoDecoder::open_with_ctx(path, clip.secs, Some(ctx.clone())).ok()?;
+    let dec = VideoDecoder::open_preview(path, clip.secs, ctx.clone()).ok()?;
     // The clip's own shape: a 16:9 box would letterbox a 16:10 clip, so the
     // picture would shrink and jump against the poster when it starts.
     let h = if clip.width > 0 && clip.height > 0 { (w as u64 * clip.height as u64 / clip.width as u64) as u32 } else { w * 9 / 16 };
@@ -66,10 +67,6 @@ fn open_decoder(ctx: &Context, clip: &ClipRecord, want_w: u32, gain: f32) -> Opt
     Some(dec)
 }
 
-/// Frames are decoded at the size shown, so plain linear sampling is 1:1.
-fn preview_filter() -> TextureOptions {
-    TextureOptions::LINEAR
-}
 
 /// Call for the card under the pointer. `scrub` is the pointer's position
 /// along the bar (0..1) while the bar is pressed or dragged. Returns the
@@ -96,6 +93,7 @@ pub(super) fn frame_for(
             dec: None,
             seq: 0,
             texture: None,
+            frame: None,
             pos: 0.0,
             pics: None,
             scrubbing: false,
@@ -134,12 +132,13 @@ pub(super) fn frame_for(
     if hp.landing && dec.seek_landed() {
         hp.landing = false;
     }
-    if let Some(img) = dec.take_latest_frame(&mut hp.seq) {
+    if let Some(img) = dec.take_latest_frame(&mut hp.seq).map(Arc::new) {
         let pts = dec.current_pos_secs();
-        match &mut hp.texture {
-            Some(t) => t.set(img, preview_filter()),
-            None => hp.texture = Some(ctx.load_texture(format!("hover_play_{}", clip.id), img, preview_filter())),
+        if let Some(old) = hp.frame.replace(img.clone()) {
+            rewarp::player::recycle(old);
         }
+        // Frames are decoded at the size shown, so plain linear sampling is 1:1.
+        show_picture(ctx, &mut hp.texture, "hover_play", img, TextureOptions::LINEAR);
         if !hp.scrubbing && !hp.landing {
             hp.pos = pts;
         }

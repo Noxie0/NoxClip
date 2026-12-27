@@ -4,6 +4,7 @@
 use egui::{Color32, ColorImage, Pos2, Rect, Rounding, Sense, TextureOptions, Ui, Vec2};
 use image::{Rgba, RgbaImage};
 use rewarp::photo::{self, Cover, Kind, Mark, Photo, Point};
+use rewarp::ui_kit::replace_picture;
 use rewarp::ui_kit::theme::radius;
 
 use super::PhotoEditor;
@@ -22,7 +23,7 @@ pub(super) fn show(ui: &mut Ui, e: &mut PhotoEditor, mark: &Mark) {
         let picture = ColorImage::from_rgba_unmultiplied(size.map(|n| n as usize), picture.as_raw());
         match &mut e.sample {
             Some((old, was, texture)) => {
-                texture.set(picture, TextureOptions::LINEAR);
+                replace_picture(texture, picture, TextureOptions::LINEAR);
                 (*old, *was) = (like, size);
             }
             None => e.sample = Some((like, size, ui.ctx().load_texture("photo_sample", picture, TextureOptions::LINEAR))),

@@ -4,6 +4,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use rewarp::ui_kit::show_picture;
+
 use super::*;
 
 /// How long the bar stays where it was let go, at most, until playing gets
@@ -16,8 +18,10 @@ pub(super) fn update_player(state: &mut RewarpUiState, f: &ViewerFrame) -> bool 
     let scrubbing = end_scrub_on_release(state, f);
     scrub::update(state, f, scrubbing);
     if let Some(decoder) = &state.player.decoder {
+        let (front, minimized) = f.ctx.input(|i| (i.focused, i.viewport().minimized == Some(true)));
         decoder.set_audio_gain(state.player.gain());
-        decoder.set_unfocused(!f.ctx.input(|i| i.focused));
+        decoder.set_unfocused(!front);
+        decoder.set_unseen(minimized);
         decoder.set_playing(state.player.playing && !scrubbing);
     }
     take_image(state, f);
@@ -57,18 +61,12 @@ fn take_image(state: &mut RewarpUiState, f: &ViewerFrame) {
     let player = &mut state.player;
     let Some(decoder) = &player.decoder else { return };
     let Some(image) = decoder.take_latest_frame(&mut player.frame_seq) else { return };
-    if let Some(old) = player.frame.take().and_then(|old| Arc::try_unwrap(old).ok()) {
-        decoder.recycle_frame_pixels(old.pixels);
-    }
     let image = Arc::new(image);
-    let data = egui::ImageData::Color(image.clone());
-    // On whole pixels this is as sharp as no smoothing at all.
-    let filter = TextureOptions::LINEAR;
-    match &mut player.texture {
-        Some(texture) if texture.size() == image.size => texture.set(data, filter),
-        texture => *texture = Some(f.ctx.load_texture(format!("player_frame_{}", f.clip.id), data, filter)),
+    if let Some(old) = player.frame.replace(image.clone()) {
+        rewarp::player::recycle(old);
     }
-    player.frame = Some(image);
+    // On whole pixels this is as sharp as no smoothing at all.
+    show_picture(f.ctx, &mut player.texture, "player", image, TextureOptions::LINEAR);
 }
 
 /// Moves the playhead along with the decoder, and starts over at the end of

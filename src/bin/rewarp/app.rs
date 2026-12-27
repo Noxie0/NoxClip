@@ -2,15 +2,17 @@
 //! saving on exit. What is inside the window is in `ui`.
 
 mod idle;
+mod pace;
 
 use crate::state::RewarpUiState;
 use crate::ui::pages::{send_logs::SendLogs, whats_new::WhatsNew};
 use crate::window_place::{self, PxRect, StartPlace};
 use crate::{dev, ui, Role};
 use eframe::egui::{self, ViewportCommand};
-use idle::{IdleStep, IdleTrim};
+use idle::{Idle, IdleStep};
 use rewarp::config::AppConfig;
-use rewarp::{standby, win_ffi};
+use rewarp::health::{self, Frames};
+use rewarp::{player, screen, standby, win_ffi};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -115,7 +117,9 @@ struct App {
     corners_done: bool,
     /// The display scale the smallest size was last set for.
     min_size_scale: f32,
-    idle: IdleTrim,
+    idle: Idle,
+    limit: pace::Limit,
+    frames: Frames,
 }
 
 impl App {
@@ -129,7 +133,9 @@ impl App {
         dev::boot_mark("window and OpenGL");
         ctx.set_fonts(rewarp::ui_kit::fonts::definitions());
         ui::install_style(ctx);
-        rewarp::player::prewarm_device();
+        player::prewarm_device();
+        let repaint = ctx.clone();
+        screen::watch(move || repaint.request_repaint());
         dev::boot_mark("fonts");
 
         let woken = matches!(role, Role::Standby(_));
@@ -187,7 +193,9 @@ impl App {
             is_normal: false,
             corners_done: false,
             min_size_scale: 0.0,
-            idle: IdleTrim::default(),
+            idle: Idle::default(),
+            limit: Default::default(),
+            frames: Frames::default(),
         }
     }
 
@@ -230,7 +238,7 @@ impl App {
         }
     }
 
-    fn give_memory_back(&mut self, ctx: &egui::Context) {
+    fn free_memory(&mut self, ctx: &egui::Context) {
         let (now, used) = ctx.input(|i| (i.time, !i.events.is_empty() || i.pointer.any_down()));
         let clip_open = self.state.viewer.clip.is_some() || self.state.editor.is_some() || self.state.photo.is_some();
         match self.idle.step(now, used, clip_open) {
@@ -238,7 +246,18 @@ impl App {
             IdleStep::LookAgainIn(secs) => {
                 ctx.request_repaint_after(Duration::from_secs_f64(secs));
             }
-            IdleStep::Trim => win_ffi::trim_working_set(),
+            IdleStep::Free => player::free_frames(),
+        }
+    }
+
+    /// For the log: what a report shows when the window was slow.
+    fn watch_frames(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let place = self.state.place();
+        let shown = ctx.input(|i| i.viewport().minimized != Some(true));
+        self.frames.begin(shown && ctx.requested_repaint_last_pass(), place);
+        // The first ones load everything.
+        if self.frame > 10 {
+            health::frame_took(Duration::from_secs_f32(frame.info().cpu_usage.unwrap_or(0.0)), place);
         }
     }
 
@@ -265,6 +284,7 @@ fn is_normal(ctx: &egui::Context, state: &RewarpUiState) -> bool {
 
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.limit.wait();
         ui::sync_window(ctx, &mut self.state, raw);
         if let Some(script) = &mut self.script {
             raw.events.retain(|e| matches!(e, egui::Event::Screenshot { .. }));
@@ -287,11 +307,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         rewarp::limits::follow(&self.state.snapshot.config.limits);
         dev::frame_mark(ctx, frame);
-        // The first ones load everything.
-        if self.frame > 10 {
-            let took = std::time::Duration::from_secs_f32(frame.info().cpu_usage.unwrap_or(0.0));
-            rewarp::health::frame_took(took, self.state.place());
-        }
+        self.watch_frames(ctx, frame);
         if let Some(mark) = FRAME_MARKS.get(self.frame as usize) {
             dev::boot_mark(mark);
         }
@@ -305,7 +321,10 @@ impl eframe::App for App {
         } else {
             ui::render_app(ctx, &mut self.state);
         }
-        self.give_memory_back(ctx);
+        self.free_memory(ctx);
+        if (screen::follows_us() || dev::steady()) && ctx.input(|i| i.focused) {
+            ctx.request_repaint();
+        }
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {

@@ -5,6 +5,7 @@
 use egui::{Context, TextureFilter, TextureHandle, TextureOptions};
 use rewarp::library::ClipRecord;
 use rewarp::player::Scrubber;
+use rewarp::ui_kit::show_picture;
 
 /// Mipmaps keep the small hover card crisp: it shows the full-size picture.
 const PICTURE: TextureOptions = TextureOptions { mipmap_mode: Some(TextureFilter::Linear), ..TextureOptions::LINEAR };
@@ -51,11 +52,7 @@ impl ScrubPictures {
         let now = if self.shown.is_finite() { off(self.shown) } else { f32::INFINITY };
         let Some((t, img)) = self.engine.take().filter(|(t, _)| off(*t) <= now) else { return };
         self.shown = t;
-        let data = egui::ImageData::Color(img);
-        match &mut self.tex {
-            Some(tex) => tex.set(data, PICTURE),
-            None => self.tex = Some(ctx.load_texture("scrub_picture", data, PICTURE)),
-        }
+        show_picture(ctx, &mut self.tex, "scrub_picture", img, PICTURE);
     }
 
     /// Shown at another size (window resized, fullscreen).
@@ -66,10 +63,6 @@ impl ScrubPictures {
         }
     }
 
-    /// Frees the kept frames until the next wish.
-    pub(crate) fn forget(&mut self) {
-        self.engine.forget();
-    }
 
     pub(crate) fn asked(&self) -> f32 {
         self.asked

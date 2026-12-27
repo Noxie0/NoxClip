@@ -134,7 +134,7 @@ fn play(player: &VideoDecoder) -> Pace {
     while pace.start.elapsed() < PLAY_TIME {
         if let Some(picture) = player.take_latest_frame(&mut seen) {
             pace.tick();
-            player.recycle_frame_pixels(picture.pixels);
+            super::recycle(Arc::new(picture));
         }
         std::thread::sleep(Duration::from_millis(2));
     }

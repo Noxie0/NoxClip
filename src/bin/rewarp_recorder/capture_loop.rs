@@ -332,8 +332,6 @@ impl Capture {
         if replay_off || sink.ring_buffer.video_end_100ns().is_some_and(|end| end < old) {
             sink.ring_buffer.clear();
             sink.sync_stats();
-            drop(sink);
-            rewarp::win_ffi::trim_working_set();
         }
     }
 
