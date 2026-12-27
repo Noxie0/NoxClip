@@ -1,18 +1,12 @@
-Bug fixes for hotkeys, recording, exports and screenshots.
+Safer updates and fewer background starts.
 
 ### Improved
-- Hotkeys like F8 work while holding Shift or Ctrl in games
-- Win + Shift + S opens Rewarp only if it is your default app for screenshots in Windows
-- Windows shortcuts can no longer be chosen as hotkeys
-- Games from the Microsoft Store can be added in Games settings
-- Message in the player when Windows needs an extension for HEVC or AV1 clips
+- App window no longer started in the background when Windows starts
+- VirusTotal scan of the app and the recorder, not only the installer
 
 ### Fixed
-- Flickering frames in recordings when the PC is very busy
-- Exporting several clips overwriting clips with the same name
-- Replay and microphone switching back on after changing a setting
-- Close button in the photo editor doing nothing while replay is on
-- Smaller bugs in the timeline, sound edits, downloads and setup
+- Setup closing programs with the same name in other folders
+- Setup waiting for or closing BioBuch's Rewind when updating from our old Rewind
 
 **To install or update:** run `Rewarp-Setup-x64.exe` below, or click the bell in the app. Your clips and settings stay.
 
