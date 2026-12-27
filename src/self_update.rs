@@ -14,7 +14,7 @@ use std::time::Duration;
 use windows::core::{w, PCWSTR};
 use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND};
 
-use crate::game_detector::{program_path, running_ids};
+use crate::game_detector::{end_ids, program_path, running_ids};
 use crate::ipc::{send_request, Reply, Request, RECORDER_EXE};
 use crate::{log, old_name, win_ffi};
 
@@ -25,6 +25,12 @@ pub const APP_EXE: &str = "noxclip.exe";
 const RECORDING: &str = "A recording is running. Stop it first, then try again.";
 const PHOTO: &str = "The screenshot editor is open. Close it first, then try again.";
 const STILL_RUNS: &str = "The recorder does not close. Quit it from the tray icon, then try again.";
+pub const STILL_OPEN: &str = "NoxClip is still open. Close it, then try again.";
+
+/// Whether something failed only because NoxClip runs. [`force_close`] helps.
+pub fn is_in_use(why: &str) -> bool {
+    [RECORDING, PHOTO, STILL_RUNS, STILL_OPEN].contains(&why)
+}
 
 /// Where the new recorder waits, beside the new `noxclip.exe`.
 pub fn recorder_beside(app: &Path) -> PathBuf {
@@ -91,6 +97,24 @@ pub fn close(dir: &Path) -> Result<(), String> {
         return Err(STILL_RUNS.to_owned());
     }
     Ok(())
+}
+
+/// Ends everything that runs from `dir` at once. What was not saved is lost;
+/// only a full recording is found again at the next start. False if something
+/// still runs, which then has admin rights.
+pub fn force_close(dir: &Path) -> bool {
+    // The window first, or it would start the recorder again.
+    let files = [dir.join(APP_EXE), dir.join(RECORDER_EXE)];
+    for _ in 0..10 {
+        for file in &files {
+            end_ids(&running_from(file));
+        }
+        if files.iter().all(|file| running_from(file).is_empty()) {
+            return true;
+        }
+        sleep(Duration::from_millis(100));
+    }
+    false
 }
 
 /// The ids of the programs that run from this very file.
@@ -261,6 +285,26 @@ mod tests {
         assert!(update(&dir).is_err());
         assert_eq!(fs::read(dir.join(APP_EXE)).unwrap(), b"only the window");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_runs_from_the_folder_can_be_ended() {
+        let (dir, other) = (test_folder("forced"), test_folder("not-forced"));
+        let run = |exe: PathBuf| {
+            fs::copy(system_exe("ping.exe"), &exe).unwrap();
+            Command::new(exe).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).creation_flags(NO_WINDOW).spawn().unwrap()
+        };
+        let mut ours = [run(dir.join(APP_EXE)), run(dir.join(RECORDER_EXE))];
+        let mut stranger = run(other.join(RECORDER_EXE));
+        assert!(ours.iter_mut().all(|p| p.try_wait().unwrap().is_none()));
+        assert!(force_close(&dir));
+        assert!(ours.iter_mut().all(|p| p.try_wait().unwrap().is_some()));
+        assert!(stranger.try_wait().unwrap().is_none(), "one from elsewhere goes on");
+        assert!(force_close(&dir), "nothing runs any more");
+        let _ = stranger.kill();
+        let _ = stranger.wait();
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&other);
     }
 
     #[test]

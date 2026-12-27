@@ -32,6 +32,11 @@ const ICON: &str = "noxclip.ico";
 const PORTABLE: &str = "portable.flag";
 const ADMIN: &str = "Only an administrator can change this folder.";
 
+/// `progress` while NoxClip is being closed, which can take long.
+pub const CLOSING: u32 = 55;
+/// Followed by `--dir`: this program then only ends that NoxClip.
+pub const FORCE_QUIT: &str = "--force-quit";
+
 /// Where NoxClip goes, and whether it keeps everything in that folder.
 #[derive(Clone)]
 pub struct Target {
@@ -162,10 +167,12 @@ pub fn goes_on_as_admin() -> bool {
 /// Installs, updates or repairs. `newer` is a release that is newer than what
 /// is in this Setup; it is downloaded and used instead. `progress` goes from 0
 /// to 100. When it fails, the recorder that was closed for it runs again.
-pub fn install(to: &Target, newer: Option<&ReleaseInfo>, progress: &AtomicU32, open: bool) -> Result<(), String> {
+///
+/// `force`: a NoxClip that runs is ended without a question.
+pub fn install(to: &Target, newer: Option<&ReleaseInfo>, progress: &AtomicU32, open: bool, force: bool) -> Result<(), String> {
     let recorder = to.path().join(RECORDER_EXE);
     let ran = !self_update::running_from(&recorder).is_empty();
-    let result = put_everything(to, newer, progress, open);
+    let result = put_everything(to, newer, progress, open, force);
     if let Err(why) = &result {
         rewarp::log::error("installer", why);
         if ran && recorder.exists() && self_update::running_from(&recorder).is_empty() {
@@ -210,7 +217,28 @@ fn programs(there: Option<&str>, newer: Option<&ReleaseInfo>) -> Result<(Vec<u8>
     Ok((APP.to_vec(), RECORDER.to_vec(), ours))
 }
 
-fn put_everything(to: &Target, newer: Option<&ReleaseInfo>, progress: &AtomicU32, open: bool) -> Result<(), String> {
+/// Ends the NoxClip in `dir`, with admin rights if it has them.
+pub fn force_quit(dir: &Path) -> Result<(), String> {
+    if self_update::force_close(dir) {
+        return Ok(());
+    }
+    let asked = can_be_admin()
+        && std::env::current_exe().is_ok_and(|me| start_as_admin(&me, &format!("{FORCE_QUIT} --dir \"{}\"", dir.display())));
+    let gone = || [APP_EXE, RECORDER_EXE].iter().all(|name| self_update::running_from(&dir.join(name)).is_empty());
+    if asked && (0..100).any(|_| gone() || { sleep(Duration::from_millis(100)); false }) {
+        return Ok(());
+    }
+    Err(self_update::STILL_OPEN.to_owned())
+}
+
+/// What the one with admin rights does.
+pub fn force_quit_asked() {
+    if let Some(dir) = asked_for() {
+        self_update::force_close(&dir);
+    }
+}
+
+fn put_everything(to: &Target, newer: Option<&ReleaseInfo>, progress: &AtomicU32, open: bool, force: bool) -> Result<(), String> {
     let step = |p| progress.store(p, Ordering::Release);
     let dir = to.dir.trim().trim_end_matches(['\\', '/']);
     if dir.is_empty() {
@@ -226,7 +254,10 @@ fn put_everything(to: &Target, newer: Option<&ReleaseInfo>, progress: &AtomicU32
     // Before anything is closed.
     let there = to.version();
     let (new_app, new_recorder, version) = programs(there.as_deref(), newer)?;
-    step(55);
+    step(CLOSING);
+    if force {
+        force_quit(&dir)?;
+    }
     self_update::replace(&dir, &new_app, &new_recorder)?;
     step(75);
 
@@ -301,7 +332,7 @@ fn first_settings(data: &Path, start_with_windows: bool) {
 
 /// Removes the program. Clips always stay; `keep`: so do the settings, projects
 /// and backups. Gives a line about what could not be removed.
-pub fn uninstall(keep: bool, progress: &AtomicU32) -> Result<Option<&'static str>, String> {
+pub fn uninstall(keep: bool, progress: &AtomicU32, force: bool) -> Result<Option<&'static str>, String> {
     let step = |p| progress.store(p, Ordering::Release);
     let Some(target) = found() else {
         installed::forget();
@@ -311,18 +342,21 @@ pub fn uninstall(keep: bool, progress: &AtomicU32) -> Result<Option<&'static str
     if needs_admin(&dir) {
         return Err(ADMIN.to_owned());
     }
-    step(10);
+    step(CLOSING);
+    if force {
+        force_quit(&dir)?;
+    }
     self_update::close(&dir)?;
     let (app, recorder) = (dir.join(APP_EXE), dir.join(RECORDER_EXE));
     // It may ask about unsaved work.
     let asked = Instant::now();
     while !self_update::running_from(&app).is_empty() {
         if asked.elapsed() > Duration::from_secs(40) {
-            return Err("NoxClip is still open. Close it, then try again.".to_owned());
+            return Err(self_update::STILL_OPEN.to_owned());
         }
         sleep(Duration::from_millis(100));
     }
-    step(45);
+    step(60);
     // A check has not installed it, so it is not its to remove.
     let ours = scripted::var("REWARP_DEV_NAME").is_none() && !target.portable;
     let mut left = None;

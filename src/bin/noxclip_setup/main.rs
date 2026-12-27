@@ -3,7 +3,8 @@
 //! and installs that instead of the one it has in it.
 //!
 //! `--uninstall` goes straight to removing. With `--quiet` either happens
-//! without a window. `--dir <folder>` names the folder, and `--portable` keeps
+//! without a window, and `--force` then ends a NoxClip that is in the way.
+//! `--dir <folder>` names the folder, and `--portable` keeps
 //! the settings in there and makes no shortcuts.
 //!
 //! Made after the installer of the original.
@@ -14,7 +15,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::{
     Align, Context, CursorIcon, Id, Layout, Margin, Pos2, Rect, RichText, Rounding, Sense, Ui, Vec2,
@@ -34,6 +35,9 @@ use install::{Target, Task};
 const SIZE: Vec2 = Vec2::new(520.0, 572.0);
 /// The strip at the top that moves the window.
 const BAR_H: f32 = 44.0;
+/// NoxClip usually closes within this time.
+const CLOSES_WITHIN: Duration = Duration::from_secs(3);
+const LOST: &str = "Unsaved edits and the current replay are lost";
 /// Setup closes itself this long after it is done.
 const STAY_SECS: f64 = 20.0;
 
@@ -45,10 +49,17 @@ enum Job {
 
 enum Phase {
     Ready,
-    Working { progress: Arc<AtomicU32>, result: Receiver<Result<Option<&'static str>, String>> },
+    Working { progress: Arc<AtomicU32>, result: Receiver<Result<Option<&'static str>, String>>, closing: Closing },
     /// With a line about what is left, if anything is.
     Done { at: f64, note: Option<&'static str> },
     Failed(String),
+}
+
+/// How long NoxClip has been asked to close.
+#[derive(Default)]
+struct Closing {
+    since: Option<Instant>,
+    forced: bool,
 }
 
 /// Whether there is a newer version than the one in this Setup.
@@ -120,7 +131,7 @@ impl Setup {
         self.newer().map_or_else(rewarp::fork::version, |release| release.version.clone())
     }
 
-    fn start(&mut self, ctx: &Context) {
+    fn start(&mut self, ctx: &Context, force: bool) {
         self.task = Task::of(&self.target, &self.version());
         let progress = Arc::new(AtomicU32::new(0));
         let (tx, result) = mpsc::channel();
@@ -129,13 +140,13 @@ impl Setup {
             let (job, keep) = (self.job, self.keep);
             move || {
                 let _ = tx.send(match job {
-                    Job::Install => install::install(&target, newer.as_ref(), &progress, true).map(|()| None),
-                    Job::Remove => install::uninstall(keep, &progress),
+                    Job::Install => install::install(&target, newer.as_ref(), &progress, true, force).map(|()| None),
+                    Job::Remove => install::uninstall(keep, &progress, force),
                 });
                 ctx.request_repaint();
             }
         });
-        self.phase = Phase::Working { progress, result };
+        self.phase = Phase::Working { progress, result, closing: Closing { since: None, forced: force } };
     }
 
     fn ready(&mut self, ui: &mut Ui) {
@@ -185,7 +196,7 @@ impl Setup {
             (ui.add(main.full_width().enabled(!looking)).clicked(), remove)
         });
         if go {
-            self.start(&ui.ctx().clone());
+            self.start(&ui.ctx().clone(), false);
         } else if remove {
             self.job = Job::Remove;
         }
@@ -238,13 +249,14 @@ impl Setup {
             (ui.add(Button::danger("Uninstall").full_width()).clicked(), back)
         });
         if go {
-            self.start(&ui.ctx().clone());
+            self.start(&ui.ctx().clone(), false);
         } else if back {
             self.job = Job::Install;
         }
     }
 
-    fn working(&self, ui: &mut Ui, progress: &AtomicU32) {
+    /// True when the user does not want to wait for NoxClip to close.
+    fn working(&self, ui: &mut Ui, progress: &AtomicU32, waits: bool) -> bool {
         let heading = match (self.job, self.task) {
             (Job::Remove, _) => "Uninstalling NoxClip",
             (_, Task::Install) => "Installing NoxClip",
@@ -252,7 +264,12 @@ impl Setup {
             (_, Task::Repair) => "Repairing NoxClip",
         };
         let downloads = self.job == Job::Install && self.newer().is_some();
-        title(ui, heading, if downloads { "Downloading the newest version" } else { "This takes a few seconds" });
+        let line = match progress.load(Ordering::Acquire) {
+            _ if waits => "Waiting for NoxClip to close",
+            before if downloads && before < install::CLOSING => "Downloading the newest version",
+            _ => "This takes a few seconds",
+        };
+        title(ui, heading, line);
         ui.add_space(space::XXL);
         let done = progress.load(Ordering::Acquire) as f32 / 100.0;
         let done = ui.ctx().animate_value_with_time(Id::new("progress"), done, 0.3);
@@ -262,6 +279,7 @@ impl Setup {
         let filled = Vec2::new((bar.width() * done).max(6.0), 6.0);
         ui.painter().rect_filled(Rect::from_min_size(bar.min, filled), round, color::ACCENT_DEFAULT);
         ui.ctx().request_repaint_after(Duration::from_millis(50));
+        waits && bottom(ui, force_button)
     }
 
     fn done(&self, ui: &mut Ui, note: Option<&str>) -> bool {
@@ -277,6 +295,14 @@ impl Setup {
         title(ui, heading, &format!("Version {}", self.version()));
         bottom(ui, |ui| ui.add(Button::accent("Done").full_width()).clicked())
     }
+}
+
+/// The button, and above it what it costs.
+fn force_button(ui: &mut Ui) -> bool {
+    let clicked = ui.add(Button::danger("Force quit NoxClip").full_width()).clicked();
+    ui.add_space(space::SM);
+    ui.label(RichText::new(LOST).font(text::caption()).color(color::TEXT_MUTED));
+    clicked
 }
 
 fn look_for_newest(ctx: &Context) -> Newest {
@@ -375,7 +401,13 @@ impl eframe::App for Setup {
                 self.phase = done.map_or_else(Phase::Failed, |note| Phase::Done { at: now, note });
             }
         }
-        let mut close = false;
+        let mut waits = false;
+        if let Phase::Working { progress, closing, .. } = &mut self.phase {
+            let now = progress.load(Ordering::Acquire) == install::CLOSING;
+            closing.since = closing.since.filter(|_| now).or_else(|| now.then(Instant::now));
+            waits = !closing.forced && closing.since.is_some_and(|since| since.elapsed() > CLOSES_WITHIN);
+        }
+        let (mut close, mut force, mut again) = (false, false, false);
         if let Phase::Done { at, .. } = self.phase {
             close = now - at > STAY_SECS;
             ctx.request_repaint_after(Duration::from_millis(500));
@@ -401,7 +433,7 @@ impl eframe::App for Setup {
                 match &self.phase {
                     Phase::Ready if self.job == Job::Remove => self.ready_to_remove(ui),
                     Phase::Ready => self.ready(ui),
-                    Phase::Working { progress, .. } => self.working(ui, progress),
+                    Phase::Working { progress, .. } => force = self.working(ui, progress, waits),
                     Phase::Done { note, .. } => close |= self.done(ui, *note),
                     Phase::Failed(why) => {
                         let what = match (self.job, self.task) {
@@ -412,13 +444,32 @@ impl eframe::App for Setup {
                         };
                         title(ui, "That did not work", what);
                         ui.label(RichText::new(why).font(text::body()).color(color::DANGER));
-                        if bottom(ui, |ui| ui.add(Button::primary("Try again").full_width()).clicked()) {
-                            self.phase = Phase::Ready;
-                        }
+                        let in_use = rewarp::self_update::is_in_use(why);
+                        (again, force) = bottom(ui, |ui| {
+                            let again = ui.add(Button::primary("Try again").full_width()).clicked();
+                            ui.add_space(space::SM);
+                            (again, in_use && force_button(ui))
+                        });
                     }
                 }
             });
         });
+        if force {
+            if let Phase::Working { closing, .. } = &mut self.phase {
+                // The job waits for the programs to be gone, and then goes on.
+                closing.forced = true;
+                let dir = self.target.dir.clone();
+                std::thread::spawn(move || {
+                    if let Err(why) = install::force_quit(Path::new(&dir)) {
+                        rewarp::log::warn("installer", &why);
+                    }
+                });
+            } else {
+                self.start(ctx, true);
+            }
+        } else if again {
+            self.phase = Phase::Ready;
+        }
         if close {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
@@ -438,12 +489,17 @@ fn main() -> eframe::Result<()> {
     rewarp::win_ffi::harden_dll_search_order();
     rewarp::log::install_panic_hook("setup");
     let asked = |names: &[&str]| std::env::args().skip(1).any(|a| names.iter().any(|n| a.eq_ignore_ascii_case(n)));
+    if asked(&[install::FORCE_QUIT]) {
+        install::force_quit_asked();
+        return Ok(());
+    }
+    let force = asked(&["--force"]);
     let job = if asked(&["--uninstall"]) { Job::Remove } else { Job::Install };
     if asked(&["--silent", "--quiet", "/S"]) {
         let progress = AtomicU32::new(0);
         let done = match job {
-            Job::Install => install::install(&with_options(install::find_target()), newest().as_ref(), &progress, false),
-            Job::Remove => install::uninstall(true, &progress).map(drop),
+            Job::Install => install::install(&with_options(install::find_target()), newest().as_ref(), &progress, false, force),
+            Job::Remove => install::uninstall(true, &progress, force).map(drop),
         };
         if let Err(why) = done {
             eprintln!("{why}");

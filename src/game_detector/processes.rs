@@ -99,10 +99,14 @@ pub fn running_ids(names: &[&str]) -> Vec<u32> {
 
 /// Ends every program with one of these names, as far as Windows lets us.
 pub fn end_programs(names: &[&str]) {
-    for (pid, _, name) in processes() {
-        if !names.iter().any(|n| name.eq_ignore_ascii_case(n)) {
-            continue;
-        }
+    let named = |name: &str| names.iter().any(|n| name.eq_ignore_ascii_case(n));
+    end_ids(&processes().into_iter().filter(|(_, _, name)| named(name)).map(|(pid, ..)| pid).collect::<Vec<_>>());
+}
+
+/// Ends these programs at once. One that runs as administrator stays, unless
+/// this one does too.
+pub fn end_ids(ids: &[u32]) {
+    for &pid in ids {
         // SAFETY: the handle is ours until it is closed.
         unsafe {
             let Ok(program) = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) else { continue };
