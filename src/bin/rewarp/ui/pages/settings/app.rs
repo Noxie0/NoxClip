@@ -142,6 +142,20 @@ pub(super) fn start_with_windows_row(ui: &mut Ui, state: &mut RewarpUiState, now
     row(ui, "Start with Windows", tr_ui("Ready to clip as soon as you sign in."), |ui| {
         if ui.add(Toggle::new(&mut state.snapshot.config.app.start_with_windows, color::ACCENT_DEFAULT)).changed() {
             commit(state, now);
+            switch_startup(state.snapshot.config.app.start_with_windows);
+        }
+    });
+}
+
+/// Windows' list may take a moment, so not on this thread.
+fn switch_startup(on: bool) {
+    if rewarp::scripted::alone() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let Ok(me) = std::env::current_exe() else { return };
+        if let Err(e) = rewarp::win_ffi::set_start_with_windows(on, &me.with_file_name(rewarp::ipc::RECORDER_EXE)) {
+            rewarp::log::warn("startup", &e);
         }
     });
 }

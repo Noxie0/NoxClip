@@ -39,7 +39,7 @@ Shared by all three binaries.
 | `capture` + `capture/` | Screen capture (`sources` picks the way: the window, or a copy of the screen while a game has it to itself in exclusive full screen) and hardware encoding (`encoder`, its own thread in `worker`, textures handed over through `slots`). `hardware` picks the graphics card: the one chosen by name (`video.gpu`), else the main one. The recorder keeps the answer in `core.hardware`, looks again when cards come or go (`watch_hardware`), and the pipeline opens on that card. A game in exclusive full screen on another card's screen is recorded on that card, as only it can copy the screen. |
 | `photo` | Marks on a screenshot, cutting, turning, undo. Drawn by the processor into the pixels, so the file looks like the editor (`src/bin/rewarp/ui/photo.rs`). |
 | `screenshot` + `screenshot/` | Still pictures as PNG. `original` keeps what an edited one looked like, `small` its small version, `trash` the deleted ones; `app` offers Rewarp to Windows for Win+Shift+S. |
-| `read_text` + `read_text/` | Reads text in a picture: `built_in` with what Windows has, `models` the optional download for more languages. |
+| `read_text` + `read_text/` | Reads text in a picture: `built_in` with what Windows has, `models` the optional download for more languages. `by_app`: the recorder has the app do it (`rewarp.exe --read-text`), so the recognition is not part of the recorder. |
 | `canvas` | A picture in memory that GDI can draw into. |
 | `ring_buffer` | The replay buffer. Footage survives a new window, size or encoder: each encoder start is marked as a stream (`begin_stream`), and `ring_buffer::parts` joins streams with the same format and headers into one clip, or makes one clip each. Never `clear` it because settings changed. What does not fit into the memory limit waits in files (`ring_buffer::overflow`); its thread is `run_overflow` in `capture_loop`. |
 | `limits` | How much of the PC may be used: cores for the window (`cores`, and CPU sets for the whole process) and memory for the editors' pictures (`editing_bytes`). Ask here instead of `available_parallelism` or a constant of your own. |
@@ -72,7 +72,7 @@ Shared by all three binaries.
 | `standby` | The window that waits hidden for up to 20 s so the tray can open Rewarp at once. |
 | `mf` | Media Foundation helpers for everybody: keeping it running, opening and seeking clips, finding encoders. |
 | `pace` | Keeps a loop at a steady number of frames per second. |
-| `win_ffi::startup` | The entry behind "Start with Windows", which the daemon keeps right. No admin rights anywhere; removes the task that older versions used for them. |
+| `win_ffi::startup` | The entry behind "Start with Windows". Setup and the window make and remove it, the recorder only reads it. Setup also removes the task that versions up to 2.5.1 used (`install/old_task`). |
 | `ui_kit` | Shared UI: theme tokens, fonts, icons, button, dialog, toggle, tick box, and `media` (progress line, icon button, level slider). |
 | `audio::mic_meter` | Live level for "Test microphone"; closes itself when nobody reads it. |
 | `player::scrub` | Frame-exact pictures for dragging and hovering (viewer, strip, library cards). The player only seeks when the pointer rests. |

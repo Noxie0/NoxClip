@@ -3,8 +3,6 @@
 //! is handled by `supervised`, and footage that was being recorded by
 //! `recover_interrupted_recordings` at the new start.
 
-use std::os::windows::process::CommandExt;
-
 use super::*;
 
 /// One that crashes sooner would most likely do so again and again. So it gets
@@ -71,8 +69,7 @@ unsafe extern "system" fn crashed(what: *const *const u32) -> i32 {
         let again = next.is_some();
         if let Some(how) = next {
             // Waits for this one to be gone.
-            const NO_WINDOW: u32 = 0x0800_0000;
-            let _ = std::process::Command::new(exe).arg(how).creation_flags(NO_WINDOW).spawn();
+            let _ = std::process::Command::new(exe).arg(how).spawn();
         }
         let code = if what.is_null() || (*what).is_null() { 0 } else { **what };
         // Last, and on another thread: the log may be in use by the one that crashed.

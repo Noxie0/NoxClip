@@ -2,6 +2,7 @@
 //! registry. Never touches clips. No UI.
 
 mod files;
+mod old_task;
 mod running;
 
 use std::fs;
@@ -24,11 +25,13 @@ use rewarp::game_detector::{end_programs_in, is_program_running as running, runn
 use rewarp::ipc::{send_request, send_request_to_old, Request, RECORDER_EXE};
 use rewarp::old_name;
 use rewarp::win_ffi::{
-    can_be_admin, is_elevated, is_hwnd_process_exe, is_hwnd_process_in, keep_from_starting, reg_delete_key, reg_delete_value, reg_set_number, reg_set_string,
-    reg_string, set_start_with_windows, start_as_admin, start_as_user, start_task_for, to_wide_null, STARTUP_NAME,
+    can_be_admin, is_elevated, is_hwnd_process_exe, is_hwnd_process_in, keep_from_starting,
+    keep_start_with_windows, reg_delete_key, reg_delete_value, reg_set_number, reg_set_string, reg_string,
+    set_start_with_windows, start_as_admin, start_as_user, to_wide_null,
 };
 
 use files::*;
+pub use old_task::{remove_asked, REMOVE_OLD_TASK};
 pub use running::{end_asked, END_PROGRAMS};
 use running::*;
 
@@ -148,18 +151,10 @@ pub fn install(to: &Target, progress: &AtomicU32, open: bool) -> Result<(), Stri
     if result.is_err() && recorder_ran && !running(RECORDER_EXE) {
         let recorder = Path::new(to.dir.trim()).join(RECORDER_EXE);
         if recorder.exists() {
-            start_recorder(&recorder);
+            start_normally(&recorder);
         }
     }
     result
-}
-
-/// The task that versions up to 2.5.1 left starts it as administrator once more,
-/// which it needs to remove that task. It then goes on without.
-fn start_recorder(exe: &Path) {
-    if !start_task_for(STARTUP_NAME, exe) {
-        start_normally(exe);
-    }
 }
 
 /// Never as administrator, even if this program runs as one.
@@ -236,28 +231,32 @@ fn put_everything(to: &Target, progress: &AtomicU32, open: bool) -> Result<(), S
             }
         }
         register(&dir, &icon);
+        rewarp::screenshot::app::offer(&recorder_exe);
     }
     if !update {
         // A portable copy would take the place of the one that is installed.
         first_settings(&data_dir(to), to.start_with_windows && !to.portable);
         // What a Rewarp that was here before may have left in Windows' list does
-        // not count. The recorder makes the entry anew if it is wanted.
+        // not count.
         let _ = keep_from_starting(&recorder_exe);
     }
+    if settings_in(&data_dir(&Target { dir: dir.to_string_lossy().into_owned(), ..to.clone() })).is_some_and(|cfg| cfg.app.start_with_windows) {
+        if let Err(e) = keep_start_with_windows(&recorder_exe) {
+            rewarp::log::warn("installer", &e);
+        }
+    }
     step(85);
-    let by_old_task = old.as_ref().is_some_and(|old| {
+    if let Some(old) = &old {
         forget_old(old);
         // One that is pinned to the taskbar stays there.
         let pinned = env_dir("APPDATA").map(|d| d.join(PINNED).join("Rewind.lnk")).filter(|l| l.exists());
         if let Some(link) = pinned {
             let _ = create_shortcut(&link, &app_exe, &dir, &icon);
         }
-        start_by_old_task(old)
-    });
-    step(95);
-    if !by_old_task {
-        start_recorder(&recorder_exe);
     }
+    old_task::remove(&dir);
+    step(95);
+    start_normally(&recorder_exe);
     if open {
         if !running_ids_in(&dir, &["rewarp.exe"]).is_empty() {
             // Still the old window: Windows asks before it is closed.
@@ -333,24 +332,6 @@ fn forget_old(old: &Path) {
     }
 }
 
-/// The old task may start the recorder as administrator without asking, but
-/// only by its old name. See [`old_name::hand_over`].
-fn start_by_old_task(old: &Path) -> bool {
-    let by_old_name = old.join(old_name::RECORDER_EXE);
-    let there = fs::create_dir_all(old).is_ok() && write_patiently(&by_old_name, RECORDER).is_ok();
-    if there && start_task_for(old_name::STARTUP_TASK, &by_old_name) {
-        for _ in 0..100 {
-            if rewarp::ipc::is_recorder_running() {
-                return true;
-            }
-            sleep(Duration::from_millis(100));
-        }
-    }
-    let _ = remove_patiently(&by_old_name);
-    let _ = fs::remove_dir(old);
-    false
-}
-
 /// Removes the program. Clips always stay; `keep`: so do the settings,
 /// projects and backups.
 pub fn uninstall(keep: bool, progress: &AtomicU32) -> Result<(), String> {
@@ -371,6 +352,9 @@ pub fn uninstall(keep: bool, progress: &AtomicU32) -> Result<(), String> {
     // Up to 2.5.1 it was a task, which may stay without administrator rights.
     // Left behind, it only fails to start something at the next sign-in.
     let _ = set_start_with_windows(false, Path::new(RECORDER_EXE));
+    if let Some(target) = &target {
+        old_task::remove_here(Path::new(&target.dir));
+    }
     step(65);
     let Some(target) = target else {
         reg_delete_key(HKEY_CURRENT_USER, APP_KEY);

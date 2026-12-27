@@ -70,6 +70,7 @@ impl RewarpUiState {
         let waker = self.waker.clone();
         thread::spawn(move || {
             rewarp::updater::remove_old_downloads();
+            rewarp::old_name::clean_up();
             // Nobody listens any more once the window is gone.
             let _ = tx.send(rewarp::updater::check_latest_release());
             waker.wake();

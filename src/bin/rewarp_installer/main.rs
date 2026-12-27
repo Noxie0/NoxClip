@@ -343,6 +343,10 @@ fn main() -> eframe::Result<()> {
         install::end_asked(std::env::args());
         return Ok(());
     }
+    if asked(&[install::REMOVE_OLD_TASK]) {
+        install::remove_asked(std::env::args());
+        return Ok(());
+    }
     let job = if asked(&["--uninstall"]) { Job::Remove } else { Job::Install };
     if asked(&["--silent", "--quiet", "/S"]) {
         let progress = AtomicU32::new(0);

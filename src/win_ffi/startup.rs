@@ -1,9 +1,10 @@
 //! Starting with Windows: the usual entry for this user, which Windows shows
 //! under Settings > Apps > Startup and in the Task Manager. It needs no admin
-//! rights, and neither does the recorder.
+//! rights, and neither does the recorder. Setup and the window make and remove
+//! it; the recorder only reads it.
 //!
 //! Up to 2.5.1 a scheduled task started the recorder as administrator, from a
-//! folder every program of the user can write to. That task is removed here.
+//! folder every program of the user can write to. Setup removes that task.
 
 use std::path::Path;
 use std::time::Duration;
@@ -58,7 +59,7 @@ fn says(mark: u8, entry: &str, exe: &Path) -> Option<bool> {
 }
 
 pub fn is_start_with_windows_enabled() -> bool {
-    (entry().is_some() && !mark().is_some_and(means_off)) || tasks::xml_of(STARTUP_NAME).is_some()
+    entry().is_some() && !mark().is_some_and(means_off)
 }
 
 /// Never points the user's autostart at a development build: debug, or a
@@ -82,8 +83,7 @@ pub fn set_start_with_windows(on: bool, exe: &Path) -> Result<(), String> {
         return keep_start_with_windows(exe);
     }
     reg_delete_value(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME);
-    let task_left = tasks::xml_of(STARTUP_NAME).is_some() && tasks::delete(STARTUP_NAME).is_err();
-    if entry().is_some() || task_left {
+    if entry().is_some() {
         return Err("Couldn't turn off starting with Windows".to_owned());
     }
     Ok(())
@@ -113,8 +113,7 @@ pub fn keep_start_with_windows(exe: &Path) -> Result<(), String> {
 /// Makes sure nothing starts this program. The entry of another copy of Rewarp,
 /// maybe a portable one, stays.
 pub fn keep_from_starting(exe: &Path) -> Result<(), String> {
-    let ours = entry().is_some_and(|e| is_for(&e, exe)) || tasks::xml_of(STARTUP_NAME).is_some_and(|xml| starts(&xml, exe));
-    if ours {
+    if entry().is_some_and(|e| is_for(&e, exe)) {
         return set_start_with_windows(false, exe);
     }
     Ok(())
@@ -140,35 +139,19 @@ fn starts(xml: &str, exe: &Path) -> bool {
     tag(xml, "Command").is_some_and(|c| plain(&c.replace("&quot;", "").replace("&amp;", "&")) == plain(&exe.to_string_lossy()))
 }
 
-/// Removes a task, if it starts this file.
+/// Whether there is such a task, and it starts this file.
+pub fn has_task_for(name: &str, exe: &Path) -> bool {
+    tasks::xml_of(name).is_some_and(|xml| starts(&xml, exe))
+}
+
+/// Removes a task, if it starts this file. One that runs as administrator only
+/// goes with the same rights.
 pub fn remove_task_of(name: &str, exe: &Path) {
-    if tasks::xml_of(name).is_some_and(|xml| starts(&xml, exe)) {
-        let _ = tasks::delete(name);
+    if has_task_for(name, exe) {
+        if let Err(e) = tasks::delete(name) {
+            crate::log::warn("startup", &format!("the old startup task cannot be removed: {e}"));
+        }
     }
-}
-
-/// Runs a task, if it starts this file.
-pub fn start_task_for(name: &str, exe: &Path) -> bool {
-    tasks::xml_of(name).is_some_and(|xml| starts(&xml, exe)) && tasks::run(name).is_ok()
-}
-
-/// For the recorder that the old task has just started as administrator, the
-/// only one that may remove it: the usual entry takes its place. False when
-/// there is no such task, or it cannot go.
-pub fn leave_admin_task(exe: &Path) -> bool {
-    if !tasks::xml_of(STARTUP_NAME).is_some_and(|xml| starts(&xml, exe)) {
-        return false;
-    }
-    if let Err(e) = keep_start_with_windows(exe) {
-        crate::log::warn("startup", &e);
-        return false;
-    }
-    if let Err(e) = tasks::delete(STARTUP_NAME) {
-        crate::log::warn("startup", &format!("the old startup task cannot be removed: {e}"));
-        return false;
-    }
-    crate::log::info("startup", "no longer started as administrator");
-    true
 }
 
 /// Starts a program as the signed-in user, without the admin rights this one
