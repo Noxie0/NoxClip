@@ -7,6 +7,11 @@ use std::ops::RangeInclusive;
 
 /// Qualities that can be chosen; lower numbers look better.
 pub const QP_RANGE: RangeInclusive<u32> = 14..=32;
+pub const OVERLAY_MARGIN_RANGE: RangeInclusive<u32> = 0..=200;
+pub const OVERLAY_SIZE_RANGE: RangeInclusive<u32> = 50..=250;
+/// With less nobody would find it again.
+pub const OVERLAY_INK_RANGE: RangeInclusive<u32> = 10..=100;
+pub const OVERLAY_ROUND_RANGE: RangeInclusive<u32> = 0..=24;
 const COMPRESS_MB_RANGE: RangeInclusive<u32> = 5..=1000;
 /// Less would make everything load again all the time.
 const LIMIT_MB_RANGE: RangeInclusive<u32> = 64..=65_536;
@@ -38,6 +43,14 @@ pub fn normalize_loaded_config(mut cfg: AppConfig) -> AppConfig {
     limits.cpu_percent = limit(limits.cpu_percent, &(10..=100));
     cfg.sound.left_out = tidy_names(&cfg.sound.left_out);
     cfg.overlay.excluded = tidy_names(&cfg.overlay.excluded);
+    let overlay = &mut cfg.overlay;
+    overlay.margin = limit(overlay.margin, &OVERLAY_MARGIN_RANGE);
+    (overlay.across, overlay.down) = (overlay.across.min(1000), overlay.down.min(1000));
+    let look = &mut overlay.look;
+    look.size = limit(look.size, &OVERLAY_SIZE_RANGE);
+    look.ink_opacity = limit(look.ink_opacity, &OVERLAY_INK_RANGE);
+    look.back_opacity = look.back_opacity.min(100);
+    look.round = limit(look.round, &OVERLAY_ROUND_RANGE);
     cfg.app.sounds_off = cfg.app.sounds_off.iter().flat_map(|s| s.split()).collect();
     cfg
 }
@@ -87,6 +100,18 @@ fn tidy_names(names: &[String]) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::config::UiSound;
+
+    #[test]
+    fn the_overlay_stays_visible() {
+        let mut wrong = AppConfig::default();
+        let overlay = &mut wrong.overlay;
+        (overlay.margin, overlay.across, overlay.down) = (9_999, 9_999, 1_001);
+        (overlay.look.size, overlay.look.ink_opacity, overlay.look.back_opacity, overlay.look.round) = (0, 0, 300, 99);
+        let right = normalize_loaded_config(wrong).overlay;
+        assert_eq!((right.margin, right.across, right.down), (200, 1000, 1000));
+        assert_eq!((right.look.size, right.look.ink_opacity, right.look.back_opacity, right.look.round), (50, 10, 100, 24));
+        assert_eq!(normalize_loaded_config(AppConfig::default()).overlay, AppConfig::default().overlay);
+    }
 
     #[test]
     fn sounds_that_were_one_are_off_together() {

@@ -3,7 +3,7 @@
 
 mod bars;
 mod canvas;
-mod colors;
+pub(in crate::ui) mod colors;
 mod cut;
 mod erase;
 mod faces;

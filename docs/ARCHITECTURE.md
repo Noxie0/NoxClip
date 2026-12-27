@@ -75,7 +75,7 @@ Shared by all three binaries.
 | `i18n` | Translations (English, German, Greek), one line each in `i18n/texts.rs`. |
 | `win_ffi` + `win_ffi/` | Win32 helpers, one file per topic: pickers, window state, monitors, keys, registry, timers. Look here before calling Windows directly. |
 | `borderless` | Makes a game in exclusive full screen borderless with Alt+Enter, for the overlay. |
-| `stats` + `stats/` | How busy the PC is: `nvidia` (NVML), `other_cards`, `counters` and `details` (Windows' own counters). `helper` puts the program with admin rights in place, `link` is the memory it writes to. |
+| `stats` + `stats/` | How busy the PC is: `nvidia` (NVML), `other_cards`, `counters` and `details` (Windows' own counters). `helper` puts the program with admin rights in place, `link` is the memory it writes to. `panel` draws the overlay, over the game and on its settings page. |
 | `installed` | The entry in Windows' list of apps. |
 | `standby` | The window that waits hidden for up to 20 s so the tray can open Rewarp at once. |
 | `mf` | Media Foundation helpers for everybody: keeping it running, opening and seeking clips, finding encoders. |

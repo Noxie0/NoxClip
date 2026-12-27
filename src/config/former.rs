@@ -131,8 +131,10 @@ mod tests {
     }
 
     /// Settings there never was an old key for.
-    const NEW: [&str; 39] = [
+    const NEW: [&str; 51] = [
         "keys.overlay", "keys.overlay_mode", "overlay.on", "overlay.mode", "overlay.place", "overlay.borderless", "overlay.excluded",
+        "overlay.margin", "overlay.across", "overlay.down", "overlay.look.size", "overlay.look.text", "overlay.look.names", "overlay.look.graph",
+        "overlay.look.ink_opacity", "overlay.look.shadow", "overlay.look.back", "overlay.look.back_opacity", "overlay.look.round",
         "sound.game", "sound.rest_volume", "sound.third.app", "sound.third.on", "sound.third.volume", "sound.fourth.app", "sound.fourth.on", "sound.fourth.volume",
         "app.own_sounds", "limits.cpu_percent", "limits.editing_mb", "limits.replay_mb",
         "library.by_game", "screenshots.bar", "screenshots.card", "screenshots.card_secs", "screenshots.copy", "screenshots.edit",

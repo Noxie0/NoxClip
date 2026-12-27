@@ -323,6 +323,32 @@ group! {
         borderless: bool = true,
         /// Programs or names of games it is never shown over.
         excluded: Vec<String> = Vec::new(),
+        /// Points between it and the edges, in a corner.
+        margin: u32 = 14,
+        /// For [`OverlayPlace::Custom`]: thousandths of the room that is left
+        /// beside it and above it.
+        across: u32 = 500,
+        down: u32 = 20,
+        look: OverlayLook = OverlayLook::default(),
+    }
+}
+
+group! {
+    /// Colours are red, green, blue; opacities are percent.
+    OverlayLook {
+        /// Percent.
+        size: u32 = 100,
+        text: [u8; 3] = [205, 214, 244],
+        /// Of the names in front of the values.
+        names: [u8; 3] = [166, 173, 200],
+        graph: [u8; 3] = [203, 166, 247],
+        /// Of words and graph.
+        ink_opacity: u32 = 100,
+        shadow: bool = false,
+        back: [u8; 3] = [0, 0, 0],
+        back_opacity: u32 = 62,
+        /// How round the corners are, in points.
+        round: u32 = 8,
     }
 }
 

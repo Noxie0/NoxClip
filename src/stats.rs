@@ -8,6 +8,7 @@ pub mod helper;
 pub mod link;
 mod nvidia;
 mod other_cards;
+pub mod panel;
 
 pub use details::{memory_of, Details};
 

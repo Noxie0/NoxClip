@@ -78,6 +78,9 @@ Turn it on in **Settings → Overlay**. It is over your game but not in your cli
 In **Settings → Hotkeys** you can set a key that shows or hides it, and one that goes to the next mode.
 Games under **Excluded games** on the overlay page never get the overlay.
 
+Under **Appearance** you choose the corner or any other place, the size, the colors and opacity of text and
+background, a shadow and round corners. The picture there shows what it looks like; drag the panel to move it.
+
 - FPS, CPU temperature and CPU power need a small helper program, because Windows only gives them to
   administrators. Windows asks once when you turn the overlay on. The helper is in Program Files, runs
   only while the overlay is shown, and can be removed on the same page.

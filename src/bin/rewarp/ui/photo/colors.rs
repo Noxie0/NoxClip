@@ -8,6 +8,7 @@ use rewarp::ui_kit::icons;
 
 use super::side::label;
 use super::{rgb, PhotoEditor};
+use crate::ui::pages::widgets::menu_divider;
 use crate::ui::tr_ui;
 
 pub(super) const YELLOW: [u8; 3] = [255, 214, 10];
@@ -79,31 +80,73 @@ pub(super) fn section(ui: &mut Ui, e: &mut PhotoEditor) {
     let (all, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), cell.y * rows as f32), Sense::hover());
     let place = |n: usize| Rect::from_min_size(all.min + Vec2::new((n % COLUMNS) as f32 * cell.x, (n / COLUMNS) as f32 * cell.y), cell);
     for (n, c) in READY.iter().enumerate() {
-        if swatch(ui, n, place(n), Some(*c), !e.mixing && *c == now) {
+        if swatch(ui, Id::new(("photo_color", n)), place(n), Some(*c), !e.mixing && *c == now) {
             e.mixing = false;
             e.take_color(*c);
         }
     }
     dropper(ui, e, place(READY.len()));
     let own = e.mixing || !READY.contains(&now);
-    if swatch(ui, READY.len(), place(READY.len() + 1), None, own) {
+    if swatch(ui, Id::new(("photo_color", READY.len())), place(READY.len() + 1), None, own) {
         // Stays open and lit until one of the ready ones is taken.
         e.mixing = true;
     }
     ui.add_space(space::SM);
     if own {
-        field(ui, e);
+        let mixed = field(ui, &mut e.hsv, color::SURFACE);
         ui.add_space(space::MD);
-        hues(ui, e);
+        if hues(ui, &mut e.hsv, color::SURFACE) || mixed {
+            e.mix();
+        }
         ui.add_space(space::MD);
-        code(ui, e, now);
+        if let Some(c) = code(ui, Id::new(CODE), &mut e.code, now) {
+            e.take_color(c);
+        }
     }
     ui.add_space(space::LG);
 }
 
+/// A menu for any colour. Returns the one that was taken; it stays open, as the
+/// next one may be better.
+pub(in crate::ui) fn menu(ui: &mut Ui, id: Id, now: [u8; 3]) -> Option<[u8; 3]> {
+    const ACROSS: usize = 5;
+    let (hsv_id, code_id) = (id.with("hsv"), id.with("code"));
+    let mut hsv = ui.data(|d| d.get_temp::<Hsv>(hsv_id)).unwrap_or([0.0, 0.0, 1.0]);
+    if from_hsv(hsv) != now {
+        hsv = to_hsv(now, hsv);
+    }
+    let mut typed = ui.data(|d| d.get_temp::<Option<String>>(code_id)).flatten();
+    let mut taken = None;
+    egui::Frame::none().inner_margin(egui::Margin::same(space::SM)).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let cell = Vec2::new(ui.available_width() / ACROSS as f32, 34.0);
+        let (all, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), cell.y * READY.len().div_ceil(ACROSS) as f32), Sense::hover());
+        for (n, c) in READY.iter().enumerate() {
+            let r = Rect::from_min_size(all.min + Vec2::new((n % ACROSS) as f32 * cell.x, (n / ACROSS) as f32 * cell.y), cell);
+            if swatch(ui, id.with(n), r, Some(*c), *c == now) {
+                taken = Some(*c);
+            }
+        }
+        menu_divider(ui);
+        ui.add_space(space::SM);
+        let mixed = field(ui, &mut hsv, color::MENU);
+        ui.add_space(space::MD);
+        if hues(ui, &mut hsv, color::MENU) || mixed {
+            taken = Some(from_hsv(hsv));
+        }
+        ui.add_space(space::MD);
+        taken = code(ui, id.with("typed"), &mut typed, now).or(taken);
+    });
+    ui.data_mut(|d| {
+        d.insert_temp(hsv_id, hsv);
+        d.insert_temp(code_id, typed);
+    });
+    taken.filter(|c| *c != now)
+}
+
 /// `None`: the one that opens the field for any colour.
-fn swatch(ui: &mut Ui, n: usize, r: Rect, c: Option<[u8; 3]>, on: bool) -> bool {
-    let resp = ui.interact(r, Id::new(("photo_color", n)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+fn swatch(ui: &mut Ui, id: Id, r: Rect, c: Option<[u8; 3]>, on: bool) -> bool {
+    let resp = ui.interact(r, id, Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
     let grown = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() || on, 0.10);
     let size = 10.0 + 1.0 * grown;
     let p = ui.painter();
@@ -135,15 +178,17 @@ fn swatch(ui: &mut Ui, n: usize, r: Rect, c: Option<[u8; 3]>, on: bool) -> bool 
     clicked
 }
 
-/// Strength from left to right, brightness from bottom to top.
-fn field(ui: &mut Ui, e: &mut PhotoEditor) {
+/// Strength from left to right, brightness from bottom to top. Returns whether
+/// it was changed. `panel`: the colour around it.
+fn field(ui: &mut Ui, hsv: &mut Hsv, panel: Color32) -> bool {
+    let mut changed = false;
     let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 104.0), Sense::click_and_drag());
     if let Some(p) = resp.interact_pointer_pos().filter(|_| ui.input(|i| i.pointer.primary_down())) {
-        e.hsv[1] = ((p.x - r.left()) / r.width()).clamp(0.0, 1.0);
-        e.hsv[2] = 1.0 - ((p.y - r.top()) / r.height()).clamp(0.0, 1.0);
-        e.mix();
+        hsv[1] = ((p.x - r.left()) / r.width()).clamp(0.0, 1.0);
+        hsv[2] = 1.0 - ((p.y - r.top()) / r.height()).clamp(0.0, 1.0);
+        changed = true;
     }
-    let [h, s, v] = e.hsv;
+    let [h, s, v] = *hsv;
     const STEPS: u32 = 14;
     let mut mesh = Mesh::default();
     for y in 0..=STEPS {
@@ -158,19 +203,21 @@ fn field(ui: &mut Ui, e: &mut PhotoEditor) {
         mesh.add_triangle(n + 1, n + line, n + line + 1);
     }
     ui.painter().add(Shape::mesh(mesh));
-    round_off(ui, r, 6.0);
-    knob(ui, r.lerp_inside(Vec2::new(s, 1.0 - v)).clamp(r.min + Vec2::splat(6.0), r.max - Vec2::splat(6.0)), from_hsv(e.hsv));
+    round_off(ui, r, 6.0, panel);
+    knob(ui, r.lerp_inside(Vec2::new(s, 1.0 - v)).clamp(r.min + Vec2::splat(6.0), r.max - Vec2::splat(6.0)), from_hsv(*hsv));
     resp.on_hover_cursor(CursorIcon::Crosshair);
+    changed
 }
 
-fn hues(ui: &mut Ui, e: &mut PhotoEditor) {
+fn hues(ui: &mut Ui, hsv: &mut Hsv, panel: Color32) -> bool {
+    let mut changed = false;
     let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 14.0), Sense::click_and_drag());
     if let Some(p) = resp.interact_pointer_pos().filter(|_| ui.input(|i| i.pointer.primary_down())) {
         // The right end would be red again, as the left one.
-        e.hsv[0] = ((p.x - r.left()) / r.width()).clamp(0.0, 0.999);
+        hsv[0] = ((p.x - r.left()) / r.width()).clamp(0.0, 0.999);
         // Without these there would be nothing to see.
-        (e.hsv[1], e.hsv[2]) = (e.hsv[1].max(0.05), e.hsv[2].max(0.05));
-        e.mix();
+        (hsv[1], hsv[2]) = (hsv[1].max(0.05), hsv[2].max(0.05));
+        changed = true;
     }
     let mut mesh = Mesh::default();
     for n in 0..=36_u32 {
@@ -184,15 +231,16 @@ fn hues(ui: &mut Ui, e: &mut PhotoEditor) {
         }
     }
     ui.painter().add(Shape::mesh(mesh));
-    round_off(ui, r, 7.0);
-    let x = (r.left() + r.width() * e.hsv[0]).clamp(r.left() + 7.0, r.right() - 7.0);
-    knob(ui, Pos2::new(x, r.center().y), from_hsv([e.hsv[0], 1.0, 1.0]));
+    round_off(ui, r, 7.0, panel);
+    let x = (r.left() + r.width() * hsv[0]).clamp(r.left() + 7.0, r.right() - 7.0);
+    knob(ui, Pos2::new(x, r.center().y), from_hsv([hsv[0], 1.0, 1.0]));
     resp.on_hover_cursor(CursorIcon::PointingHand);
+    changed
 }
 
 /// Covers the corners of something square with the colour of the panel.
-fn round_off(ui: &Ui, r: Rect, by: f32) {
-    ui.painter().rect_stroke(r.expand(by / 2.0 - 0.5), Rounding::same(by * 1.5), Stroke::new(by, color::SURFACE));
+fn round_off(ui: &Ui, r: Rect, by: f32, panel: Color32) {
+    ui.painter().rect_stroke(r.expand(by / 2.0 - 0.5), Rounding::same(by * 1.5), Stroke::new(by, panel));
 }
 
 fn knob(ui: &Ui, at: Pos2, c: [u8; 3]) {
@@ -214,25 +262,21 @@ fn dropper(ui: &mut Ui, e: &mut PhotoEditor, r: Rect) {
     }
 }
 
-/// The code of the colour, for those who have one.
-fn code(ui: &mut Ui, e: &mut PhotoEditor, now: [u8; 3]) {
+/// The code of the colour, for those who have one. Returns one that was typed.
+fn code(ui: &mut Ui, id: Id, kept: &mut Option<String>, now: [u8; 3]) -> Option<[u8; 3]> {
     const TALL: f32 = 34.0;
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), TALL), Sense::hover());
     let box_ = r;
     ui.painter().rect_filled(box_, Rounding::same(radius::MD), color::INSET);
     ui.painter().circle(Pos2::new(box_.left() + 17.0, r.center().y), 7.0, rgb(now), Stroke::new(1.0_f32, color::CARD_EDGE_HOVER));
-    let id = Id::new(CODE);
-    let mut typed = e.code.clone().unwrap_or_else(|| format!("#{:02X}{:02X}{:02X}", now[0], now[1], now[2]));
+    let mut typed = kept.clone().unwrap_or_else(|| format!("#{:02X}{:02X}{:02X}", now[0], now[1], now[2]));
     let row = ui.fonts(|f| f.row_height(&text::body()));
     let place = Rect::from_center_size(Pos2::new(box_.center().x + 14.0, r.center().y), Vec2::new(box_.width() - 40.0, row));
     let edit = TextEdit::singleline(&mut typed).id(id).frame(false).margin(egui::Margin::ZERO).font(text::body()).text_color(color::TEXT).char_limit(7);
     let resp = ui.new_child(egui::UiBuilder::new().max_rect(place)).add(edit.desired_width(place.width()));
-    if resp.changed() {
-        if let Some(c) = read_code(&typed) {
-            e.take_color(c);
-        }
-    }
-    e.code = resp.has_focus().then_some(typed);
+    let taken = read_code(&typed).filter(|_| resp.changed());
+    *kept = resp.has_focus().then_some(typed);
+    taken
 }
 
 impl PhotoEditor {

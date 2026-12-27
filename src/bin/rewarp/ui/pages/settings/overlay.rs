@@ -5,7 +5,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::time::Duration;
 
 use egui::Ui;
-use rewarp::config::{Hotkey, OverlayMode, OverlayPlace};
+use rewarp::config::{Hotkey, OverlayMode};
 use rewarp::stats::helper::{self, Stand};
 use rewarp::ui_kit::theme::color;
 use rewarp::ui_kit::{Button, Toggle};
@@ -13,7 +13,7 @@ use rewarp::ui_kit::{Button, Toggle};
 use super::commit;
 use super::game_lists::{self, GameList};
 use super::kit::{self, card, divider, row};
-use super::recording::{hotkey_row, DD_W};
+use super::recording::hotkey_row;
 use crate::state::RewarpUiState;
 use crate::ui::tr_ui;
 
@@ -105,14 +105,6 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         row(ui, "Mode", tr_ui(about), |ui| {
             if let Some(mode) = kit::segmented(ui, "overlay_mode", &OverlayMode::ALL.map(|m| (m, m.label())), mode) {
                 state.snapshot.config.overlay.mode = mode;
-                commit(state, now);
-            }
-        });
-        divider(ui);
-        row(ui, "Position", tr_ui("The corner of the game it is in."), |ui| {
-            let options = OverlayPlace::ALL.map(|place| (place, place.label()));
-            if let Some(place) = kit::choice(ui, "overlay_place", state.snapshot.config.overlay.place, &options, DD_W) {
-                state.snapshot.config.overlay.place = place;
                 commit(state, now);
             }
         });

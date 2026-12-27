@@ -22,10 +22,10 @@ pub use app_tracks::{app_name, same_app, AppNames, APP_TRACKS};
 pub use choices::{AppLanguage, AutoKeep, EcoMode, Hotkey, OverlayMode, OverlayPlace, ScreenshotCard, SnipBar, UiSound};
 pub use clip_length::ClipLength;
 pub use encoder_load::fits_encode_budget;
-pub use normalize::{normalize_loaded_config, QP_RANGE};
+pub use normalize::{normalize_loaded_config, OVERLAY_INK_RANGE, OVERLAY_MARGIN_RANGE, OVERLAY_ROUND_RANGE, OVERLAY_SIZE_RANGE, QP_RANGE};
 pub use settings::{
     AppConfig, AppSettings, AutoClipSettings, AutoMoments, EncoderSpeed, GameProfile, GameSettings, OwnSound, Hotkeys, LibrarySettings,
-    LimitSettings, MicSettings, OverlaySettings, ProgramSound, ReplaySettings, ScreenshotSettings, SharingSettings, SoundSettings, TrashedFolder, TrashedSubfolder,
+    LimitSettings, MicSettings, OverlayLook, OverlaySettings, ProgramSound, ReplaySettings, ScreenshotSettings, SharingSettings, SoundSettings, TrashedFolder, TrashedSubfolder,
     VideoSettings, WindowSettings, DEFAULT_DISCORD_APP_ID,
 };
 pub use video::{

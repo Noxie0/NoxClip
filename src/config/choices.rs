@@ -105,6 +105,8 @@ choices! {
         TopRight = "Top right",
         BottomLeft = "Bottom left",
         BottomRight = "Bottom right",
+        /// Wherever the user put it.
+        Custom = "Custom",
     }
 }
 

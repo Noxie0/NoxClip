@@ -15,6 +15,7 @@ mod game_lists;
 mod game_profiles;
 mod open_apps;
 mod overlay;
+mod overlay_look;
 mod performance;
 mod recording;
 mod screenshots;
@@ -116,8 +117,8 @@ fn meta(cat: SettingsCategory) -> PageMeta {
             icons::SPEED,
             "Overlay",
             "Frame rate, usage and temperatures over your game.",
-            &[],
-            "overlay fps counter frame rate performance monitor cpu gpu usage load temperature temp vram ram memory stats hud 1% low frametime clock power network exclude excluded exclusion hide borderless",
+            &["General", "Appearance"],
+            "overlay fps counter frame rate performance monitor cpu gpu usage load temperature temp vram ram memory stats hud 1% low frametime clock power network exclude excluded exclusion hide borderless position corner custom size color opacity background text shadow appearance look",
         ),
         C::Storage => (
             icons::STORAGE,
@@ -365,7 +366,8 @@ fn page_body(ui: &mut Ui, state: &mut RewarpUiState, cat: SettingsCategory, tab:
         (C::Screenshots, _) => screenshots::page(ui, state, now),
         (C::Games, 0) => game_lists::page(ui, state, now),
         (C::Games, _) => game_profiles::profiles(ui, state, now),
-        (C::Overlay, _) => overlay::page(ui, state, now),
+        (C::Overlay, 0) => overlay::page(ui, state, now),
+        (C::Overlay, _) => overlay_look::page(ui, state, now),
         (C::Storage, 0) => {
             app::space(ui, state, now);
             app::folder(ui, state, now);
