@@ -3,7 +3,7 @@
 
 /// Our number on top of the Rewarp version. tools/release.ps1 raises it;
 /// 0 is a Rewarp version that NoxClip has not released yet.
-pub const BUILD: u32 = 5;
+pub const BUILD: u32 = 6;
 
 /// The version of NoxClip, written like the tags of its releases.
 pub fn version() -> String {
