@@ -27,7 +27,7 @@ jobs:
           gh release download "$TAG" --pattern Rewarp-Setup-x64.exe
           # Kept for 90 days by the run that built the release.
           if gh run download --name "programs-$TAG" --dir programs; then
-            bash tools/virustotal.sh Rewarp-Setup-x64.exe "$TAG" programs/rewarp.exe programs/rewarp-recorder.exe
+            bash tools/virustotal.sh Rewarp-Setup-x64.exe "$TAG" programs/*.exe
           else
             echo "::warning::The programs of $TAG are not kept, so only its installer is scanned."
             bash tools/virustotal.sh Rewarp-Setup-x64.exe "$TAG"

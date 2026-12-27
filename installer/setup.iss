@@ -29,7 +29,6 @@ OutputDir=dist
 OutputBaseFilename=Rewarp-Setup-x64
 Compression=lzma2/max
 SolidCompression=yes
-SetupMutex=RewarpSetup
 SetupLogging=yes
 
 ; Only for this user, so Windows never asks for an administrator.
@@ -74,15 +73,18 @@ SelectTasksLabel2=Choose what to add, then click Install.
 WizardReady=Update Rewarp
 ReadyLabel1=Rewarp will be updated to version {#Version}.
 ReadyLabel2b=Your clips and settings stay.
-ReadyMemoDir=Folder:
 WizardPreparing=Rewarp can't be installed yet
 PreparingDesc=Version {#Version}
 CannotContinue=Then start Setup again.
 WizardInstalling=Installing Rewarp
 InstallingLabel=This takes a few seconds.
 ExitSetupMessage=Rewarp is not installed yet. Exit Setup?
+UninstallAppTitle=Rewarp
+UninstallAppFullTitle=Remove Rewarp
 ConfirmUninstall=Remove Rewarp? Your clips stay on this PC.
+WizardUninstalling=Removing Rewarp
 UninstallStatusLabel=This takes a few seconds.
+StatusUninstalling=Removing Rewarp
 UninstalledAll=Rewarp is removed. Your clips are still there.
 
 [Tasks]
@@ -111,10 +113,8 @@ Name: "{autoprograms}\Rewarp\Rewarp"; Filename: "{app}\Rewarp.exe"; WorkingDir: 
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "RewarpCaptureDaemon"; ValueData: """{app}\Rewarp-Recorder.exe"""; Check: StartsWithWindows
 
 [Run]
-Filename: "{app}\Rewarp-Recorder.exe"; Flags: nowait; Check: not IsAdmin
-Filename: "{app}\Rewarp.exe"; Flags: nowait; Check: OpensRewarp and not IsAdmin
-; Rewarp must not run as administrator, even if Setup does.
-Filename: "{win}\explorer.exe"; Parameters: """{app}\Rewarp.exe"""; Flags: nowait; Check: IsAdmin
+Filename: "{app}\Rewarp-Recorder.exe"; Flags: nowait; Check: CanStart
+Filename: "{app}\Rewarp.exe"; Flags: nowait; Check: CanStart and OpensRewarp
 
 [UninstallDelete]
 ; The icon of the shortcuts up to 2.5.5.
@@ -131,6 +131,9 @@ const
   StartName = 'RewarpCaptureDaemon';
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   AppsKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\';
+  { Setup starts itself with this to remove that task. }
+  RemovesTask = '--remove-task';
+  SetupRuns = 'Local\RewarpSetup';
 
   EVENT_MODIFY_STATE = 2;
   WM_CLOSE = $0010;
@@ -186,9 +189,9 @@ begin
   Result := AskedFor;
   if not HasRewarp(Result) then
     Result := Registered('Rewarp_is1');
-  if not HasRewarp(Result) then
+  if not DirExists(Result) then
     Result := Registered('Rewarp');
-  if not HasRewarp(Result) then
+  if not DirExists(Result) then
     Result := ExpandConstant('{autopf}\Rewarp');
 end;
 
@@ -219,7 +222,12 @@ end;
 { An update leaves the entry as it is. One in place of the task it needs. }
 function StartsWithWindows: Boolean;
 begin
-  Result := (HadTask and not HasTask) or (not Updates and WizardIsTaskSelected('startup'));
+  if IsPortable then
+    Result := False
+  else if Updates then
+    Result := HadTask and not HasTask
+  else
+    Result := WizardIsTaskSelected('startup');
 end;
 
 function WasRewind: Boolean;
@@ -232,6 +240,16 @@ begin
   Result := not WizardSilent or (AskedFor <> '');
 end;
 
+{ Rewarp must not run as administrator only because Setup does. Where Windows
+  never asks for permission, everything does. }
+function CanStart: Boolean;
+var
+  Asks: Cardinal;
+begin
+  Result := not IsAdmin or
+    (RegQueryDWordValue(HKLM, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System', 'EnableLUA', Asks) and (Asks = 0));
+end;
+
 { ---- Closing the Rewarp that runs ---- }
 
 function IsGone(Mutex: String; Seconds: Integer): Boolean;
@@ -240,9 +258,8 @@ var
 begin
   Left := Seconds * 10;
   while CheckForMutexes(Mutex) and (Left > 0) do begin
-    if not IsUninstaller then
+    if Closing <> nil then
       Closing.Animate;
-
     Sleep(100);
     Left := Left - 1;
   end;
@@ -271,17 +288,34 @@ begin
   end;
 end;
 
-{ Up to 2.5.1 a task started the recorder as administrator. Only an
-  administrator can end and remove it, so Windows asks for that once. }
+{ Up to 2.5.1 a task started Rewarp as administrator. Only an administrator can
+  close that one and remove the task. }
 procedure RemoveTask;
+var
+  Tasks: Variant;
+begin
+  CloseRewarp;
+  try
+    Tasks := CreateOleObject('Schedule.Service');
+    Tasks.Connect();
+    Tasks.GetFolder('\').DeleteTask(StartName, 0);
+  except
+    Log('The task stays: ' + GetExceptionMessage);
+  end;
+end;
+
+{ So Setup starts once more for that, and Windows asks for permission. }
+procedure RemoveTaskAsAdmin;
 var
   Code: Integer;
 begin
-  SuppressibleMsgBox('Your version of Rewarp starts through a Windows task. The new one does not need it.' + #13#10#13#10 +
-    'Windows will now ask for permission to remove the task.', mbInformation, MB_OK, IDOK);
-  ShellExec('runas', ExpandConstant('{cmd}'),
-    '/C schtasks /End /TN ' + StartName + ' & schtasks /Delete /F /TN ' + StartName,
-    '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if IsAdmin then
+    RemoveTask
+  else begin
+    SuppressibleMsgBox('Your version of Rewarp starts through a Windows task. The new one does not need it.' + #13#10#13#10 +
+      'Windows will now ask for permission to remove the task.', mbInformation, MB_OK, IDOK);
+    ShellExec('runas', ExpandConstant('{srcexe}'), RemovesTask, '', SW_SHOW, ewWaitUntilTerminated, Code);
+  end;
 end;
 
 { Up to 2.0.3 Rewarp was called Rewind. BioBuch's Rewind has the same names but
@@ -301,11 +335,19 @@ end;
 
 function InitializeSetup: Boolean;
 begin
-  Result := FileExists(ExpandConstant('{sys}\mfplat.dll')) and FileExists(ExpandConstant('{sys}\mfreadwrite.dll'));
-  if not Result then
+  Result := False;
+  if ParamStr(1) = RemovesTask then
+    RemoveTask
+  else if CheckForMutexes(SetupRuns) then
+    SuppressibleMsgBox('Rewarp Setup is already open.', mbInformation, MB_OK, IDOK)
+  else if not FileExists(ExpandConstant('{sys}\mfplat.dll')) or not FileExists(ExpandConstant('{sys}\mfreadwrite.dll')) then
     SuppressibleMsgBox('Windows media features are missing on this PC.' + #13#10#13#10 +
       'Add the Media Feature Pack in the Windows settings under Optional features, then start Setup again.',
-      mbError, MB_OK, IDOK);
+      mbError, MB_OK, IDOK)
+  else begin
+    CreateMutex(SetupRuns);
+    Result := True;
+  end;
 end;
 
 procedure InitializeWizard;
@@ -320,9 +362,10 @@ begin
     ((AskedFor <> '') or HasRewarp(WizardDirValue));
 end;
 
+{ Without a list the page only has its one line. }
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 begin
-  Result := MemoDirInfo;
+  Result := '';
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -362,12 +405,10 @@ begin
   else begin
     Closing.Show;
     try
+      HadTask := HasTask and not IsPortable;
+      if HadTask then
+        RemoveTaskAsAdmin;
       Closed := CloseRewarp;
-      HadTask := HasTask;
-      if HadTask then begin
-        RemoveTask;
-        Closed := IsGone(RecorderRuns, 5);
-      end;
       if not Closed then
         Result := 'Rewarp is still running. Right-click its icon in the taskbar and choose Quit Rewarp first.'
       else
@@ -383,6 +424,8 @@ begin
   { The entry of the Setup before this one, which is gone now. }
   if (CurStep = ssPostInstall) and (CompareText(Registered('Rewarp'), ExpandConstant('{app}')) = 0) then
     RegDeleteKeyIncludingSubkeys(HKCU, AppsKey + 'Rewarp');
+  if (CurStep = ssDone) and OpensRewarp and not CanStart then
+    SuppressibleMsgBox('Rewarp is installed. You can open it now.', mbInformation, MB_OK, IDOK);
 end;
 
 { ---- Removing Rewarp ---- }

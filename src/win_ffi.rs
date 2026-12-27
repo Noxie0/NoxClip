@@ -14,7 +14,6 @@ mod keys;
 mod monitors;
 mod registry;
 mod startup;
-
 mod timer;
 mod window;
 

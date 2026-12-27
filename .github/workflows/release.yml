@@ -54,6 +54,16 @@ jobs:
           $md5 = (Get-FileHash -Algorithm MD5 dist/Rewarp-Setup-x64.exe).Hash.ToLower()
           "$md5  Rewarp-Setup-x64.exe" | Set-Content -Encoding Ascii dist/Rewarp-Setup-x64.exe.md5
 
+      # Setup makes the program that removes Rewarp again only on the PC. It is
+      # scanned like the others.
+      - name: Install it once
+        shell: pwsh
+        run: |
+          $setup = Start-Process dist/Rewarp-Setup-x64.exe "/VERYSILENT /SUPPRESSMSGBOXES /DIR=`"$env:RUNNER_TEMP\Rewarp`"" -PassThru
+          $null = $setup.Handle
+          if (-not $setup.WaitForExit(120000) -or $setup.ExitCode) { Write-Host '::error::Setup does not work.'; exit 1 }
+          Copy-Item "$env:RUNNER_TEMP\Rewarp\unins000.exe" dist
+
       # Nobody sees it, and the app does not offer it, until it is published by
       # hand on GitHub. That does not build it again.
       - name: Make a draft of the GitHub release
@@ -70,13 +80,14 @@ jobs:
 
       # For the workflow that scans again, and to report a false positive in one of
       # them: the file that is reported has to be the very same one.
-      - name: Keep the programs inside the installer
+      - name: Keep the programs that Setup installs
         uses: actions/upload-artifact@v4
         with:
           name: programs-${{ github.event.inputs.tag }}
           path: |
             dist/rewarp.exe
             dist/rewarp-recorder.exe
+            dist/unins000.exe
           if-no-files-found: error
 
       - name: Scan with VirusTotal
@@ -87,4 +98,4 @@ jobs:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           if [ -z "$VT_API_KEY" ]; then echo "::error::No VirusTotal key, so the draft is not scanned."; exit 1; fi
-          bash tools/virustotal.sh dist/Rewarp-Setup-x64.exe "$TAG" dist/rewarp.exe dist/rewarp-recorder.exe
+          bash tools/virustotal.sh dist/Rewarp-Setup-x64.exe "$TAG" dist/rewarp.exe dist/rewarp-recorder.exe dist/unins000.exe
