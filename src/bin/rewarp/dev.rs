@@ -1,5 +1,5 @@
 //! Switches for scripted UI checks (see `tools/shot.ps1`). Active in debug
-//! builds, or in release builds when `REWARP_DEV=1` is set.
+//! builds, or in release builds with the `dev` feature.
 //!
 //! | Variable              | Example            | Effect                              |
 //! |-----------------------|--------------------|-------------------------------------|
@@ -42,6 +42,10 @@ pub struct DevOverrides {
     applied: bool,
     applied_at: f64,
     full_at: Option<f64>,
+}
+
+pub fn logging() -> bool {
+    var("REWARP_DEV_LOG").is_some()
 }
 
 /// Notes the time since Windows started the program (`REWARP_DEV_BOOT`).
@@ -115,11 +119,10 @@ impl DevOverrides {
         use crate::ui::pages::LibraryView;
         let tab = var("REWARP_DEV_TAB").and_then(|s| match s.to_ascii_lowercase().as_str() {
             "home" => Some(NavTab::Home),
-            "clips" | "library" => Some(NavTab::AllClips),
+            "clips" | "library" | "folders" => Some(NavTab::AllClips),
             "screenshots" => Some(NavTab::Screenshots),
             "projects" => Some(NavTab::Projects),
             "favorites" => Some(NavTab::Favorites),
-            "folders" => Some(NavTab::Folders),
             "settings" => Some(NavTab::Settings),
             _ => None,
         });

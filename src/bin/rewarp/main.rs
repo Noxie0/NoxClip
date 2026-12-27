@@ -2,6 +2,10 @@
 
 mod app;
 mod art;
+#[cfg(any(debug_assertions, feature = "dev"))]
+mod dev;
+#[cfg(not(any(debug_assertions, feature = "dev")))]
+#[path = "no_dev.rs"]
 mod dev;
 mod game_icon;
 mod state;

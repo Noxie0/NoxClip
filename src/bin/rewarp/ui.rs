@@ -23,6 +23,7 @@ mod start_overlay;
 mod style;
 mod window_buttons;
 
+#[cfg(any(debug_assertions, feature = "dev", test))]
 pub(crate) use modals::hold_zoom_notice;
 pub(crate) use style::install_style;
 pub(crate) use viewer::compress::{

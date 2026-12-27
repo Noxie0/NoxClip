@@ -23,6 +23,7 @@ path = "src/bin/rewarp_installer/main.rs"
 
 [features]
 auto-clips = []
+dev = []
 
 [dependencies]
 ab_glyph = "0.2"

@@ -181,7 +181,7 @@ impl App {
             script: scripted.then(dev::Script::default),
             let_go: Default::default(),
             was_front: false,
-            dev_log: scripted && std::env::var_os("REWARP_DEV_LOG").is_some(),
+            dev_log: scripted && dev::logging(),
             frame: 0,
             start: place.exact,
             normal_place: None,

@@ -138,7 +138,7 @@ fn history_works_like_a_browser() {
 #[test]
 fn a_page_set_from_outside_does_not_confuse_the_history() {
     let (mut state, _recorder) = test_state();
-    state.browsing.page = NavTab::Folders;
+    state.browsing.page = NavTab::Projects;
     state.navigate(NavTab::Home);
     assert_eq!(state.browsing.page, NavTab::Home);
     assert!(!state.can_go_back());

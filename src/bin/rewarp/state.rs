@@ -38,7 +38,6 @@ pub enum NavTab {
     Projects,
     Screenshots,
     Favorites,
-    Folders,
     Settings,
 }
 
@@ -65,7 +64,6 @@ impl NavTab {
             Self::Projects => "projects",
             Self::Screenshots => "screenshots",
             Self::Favorites => "favorites",
-            Self::Folders => "folders",
             Self::Settings => "settings",
         }
     }

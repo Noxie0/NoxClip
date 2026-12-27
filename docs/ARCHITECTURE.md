@@ -101,7 +101,8 @@ Shared by all three binaries.
   (dialogs), `toast.rs` and `import.rs`.
 - `art.rs`: small pieces of painting that several pages share.
 - `app.rs`: opens the window; `window_place` puts it where it was; `dev` has the
-  switches for scripted checks.
+  switches for scripted checks in debug builds or with the Cargo feature `dev`.
+  The same guard applies to `scripted` in the library.
 
 ### Frame flow
 

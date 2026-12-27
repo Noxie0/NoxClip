@@ -239,7 +239,7 @@ fn program_from_stem(stem: &str) -> &'static str {
 
 /// Tests and development runs must stay out of the user's log.
 fn is_test_program() -> bool {
-    std::env::var_os("REWARP_DEV_INPUT").is_some() || is_cargo_test_stem(&program_stem())
+    crate::scripted::has_input() || is_cargo_test_stem(&program_stem())
 }
 
 /// Cargo names test programs `<name>-<16 hexadecimal digits>`.
