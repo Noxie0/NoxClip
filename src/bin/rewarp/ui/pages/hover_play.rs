@@ -80,6 +80,9 @@ pub(super) fn frame_for(
     // so big tiles stay sharp and small cards stay cheap.
     want_w: u32,
 ) -> (Option<TextureHandle>, f32) {
+    if ctx.input(|i| i.viewport().minimized == Some(true)) {
+        return (None, 0.0);
+    }
     state.pages.hover_seen = true;
     let sound = state.pages.preview_sound && !state.player.muted;
     let gain = if sound { state.player.volume.clamp(0.0, 1.0) } else { 0.0 };

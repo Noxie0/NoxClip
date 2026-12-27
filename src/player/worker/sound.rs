@@ -97,13 +97,14 @@ pub(super) struct Sound {
 }
 
 impl Sound {
-    pub(super) fn load(path: PathBuf, dur_hint: f32, gain: Arc<AtomicU32>, cancel: Arc<AtomicBool>) -> Self {
+    /// The sound around `at` comes first.
+    pub(super) fn load(path: PathBuf, dur_hint: f32, at: f32, gain: Arc<AtomicU32>, cancel: Arc<AtomicBool>) -> Self {
         let (tx, rx) = mpsc::channel();
         let (asks, wanted) = mpsc::channel();
-        let _ = asks.send(Ask { at: 0.0, now: true });
+        let _ = asks.send(Ask { at, now: true });
         let thread = thread::spawn(move || load(&path, f64::from(dur_hint), gain, &cancel, &wanted, &tx));
         let mut sound = Self::none();
-        (sound.loader, sound.asked, sound.thread) = (Some((asks, rx)), Some(0.0), Some(thread));
+        (sound.loader, sound.asked, sound.thread) = (Some((asks, rx)), Some(at), Some(thread));
         sound
     }
 
@@ -347,9 +348,13 @@ mod tests {
 
     /// A long clip whose loader is played by the test.
     fn long_clip() -> (Sound, Receiver<Ask>, Sender<Loaded>) {
+        long_clip_at(0.0)
+    }
+
+    fn long_clip_at(at: f32) -> (Sound, Receiver<Ask>, Sender<Loaded>) {
         let (tx, rx) = mpsc::channel();
         let (asks, wanted) = mpsc::channel();
-        let mut sound = Sound::load(PathBuf::from("no such clip"), 1.0, Arc::default(), Arc::new(AtomicBool::new(true)));
+        let mut sound = Sound::load(PathBuf::from("no such clip"), 1.0, at, Arc::default(), Arc::new(AtomicBool::new(true)));
         sound.loader = Some((asks, rx));
         (sound, wanted, tx)
     }
@@ -373,7 +378,7 @@ mod tests {
     #[ignore]
     fn long_clips_can_be_heard_everywhere() {
         let Ok(path) = std::env::var("REWARP_TEST_CLIP") else { return };
-        let mut s = Sound::load(path.into(), 1500.0, Arc::default(), Arc::default());
+        let mut s = Sound::load(path.into(), 1500.0, 0.0, Arc::default(), Arc::default());
         for at in [0.0, 1200.0, 720.0, 1450.0, 3.0] {
             let began = std::time::Instant::now();
             s.requeue(at);
@@ -391,6 +396,16 @@ mod tests {
             let pcm = &s.tracks[0].pcm[byte_at(at) - s.from..][..byte_at(1.0)];
             assert!(pcm.iter().any(|b| *b != 0));
         }
+    }
+
+    #[test]
+    fn switched_on_later_it_begins_where_the_picture_is() {
+        let (mut sound, wanted, tx) = long_clip_at(90.0);
+        sound.feed(90.1, 1.0);
+        assert!(wanted.try_recv().is_err(), "on its way already");
+        tx.send(loaded(89.5, 10.0, true, false)).unwrap();
+        sound.poll(90.2).unwrap();
+        assert!(sound.ready() && sound.has(90.2) && sound.cursor == byte_at(90.2));
     }
 
     #[test]

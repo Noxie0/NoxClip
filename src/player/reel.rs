@@ -11,7 +11,7 @@ use std::thread;
 use egui::ColorImage;
 
 use super::frame_pool::FrameBufferPool;
-use super::room::Guest;
+use super::room::{call_off, wait_for_room, Guest};
 use super::video_reader::VideoReader;
 
 /// Frames read ahead.
@@ -63,7 +63,7 @@ impl Reel {
         let pool = FrameBufferPool::shared();
         g.frames.drain(..).for_each(|f| pool.recycle_image(f.1));
         g.ended = false;
-        self.s.stop.store(true, Ordering::Release);
+        call_off(&self.s.stop);
         self.s.wake.notify_all();
     }
 
@@ -99,7 +99,7 @@ impl Drop for Reel {
             g.quit = true;
         }
         self.s.guest.leave();
-        self.s.stop.store(true, Ordering::Release);
+        call_off(&self.s.stop);
         self.s.wake.notify_all();
     }
 }
@@ -128,6 +128,10 @@ fn work(s: &Shared) {
             if open.as_ref().is_none_or(|o| o.0 != j.path) {
                 // Close the old one first: graphics memory.
                 drop(open.take());
+                if !wait_for_room(&s.stop) {
+                    // There is a newer job, or it is over.
+                    continue;
+                }
                 open = VideoReader::open(&j.path).ok().map(|r| (j.path.clone(), r));
             }
             let Some((_, r)) = &mut open else {

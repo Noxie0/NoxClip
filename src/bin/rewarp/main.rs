@@ -4,6 +4,7 @@ mod app;
 mod art;
 mod dev;
 mod game_icon;
+mod newest_first;
 mod state;
 mod ui;
 mod window_place;

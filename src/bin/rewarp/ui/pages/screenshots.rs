@@ -24,15 +24,13 @@ use work::{Done, Job, Work};
 use super::tile::{self, GAP, INFO_H};
 use super::widgets::{self, forget_menu, popup_menu};
 use crate::state::RewarpUiState;
+use crate::ui::small_pictures::SmallPictures;
 use crate::ui::viewer::still::{self, Still, Wish};
 use crate::ui::tr_ui;
 
 const MENU: &str = "screenshot_menu";
 /// The largest side the graphics card is given.
 const LARGE: u32 = 4096;
-/// Small pictures kept, besides those one can see. They are there at once when
-/// the page is opened again.
-const KEPT: usize = 60;
 
 /// Where screenshots are being shown.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -54,8 +52,7 @@ pub struct Screenshots {
     list_rev: u64,
     /// What `shown` gave last.
     sifted: RefCell<Option<Sifted>>,
-    small: HashMap<PathBuf, Small>,
-    frame: u64,
+    small: SmallPictures,
     /// The newest one when the folder was read last.
     newest: Option<String>,
     large: Option<Large>,
@@ -151,12 +148,6 @@ impl Shot {
     }
 }
 
-struct Small {
-    /// `None` while it is read, or when it cannot be.
-    picture: Option<TextureHandle>,
-    seen: u64,
-}
-
 struct Large {
     path: PathBuf,
     picture: Option<TextureHandle>,
@@ -249,7 +240,7 @@ impl Screenshots {
 
     /// The file has changed.
     pub(in crate::ui) fn refresh(&mut self, path: &Path) {
-        self.small.remove(path);
+        self.small.forget(path);
         self.stale = true;
         if self.large.as_ref().is_some_and(|l| l.path == path) {
             self.ask(Job::Large(path.to_owned()));
@@ -262,8 +253,7 @@ impl Screenshots {
         if self.place != Place::Nowhere {
             self.enter(Place::Nowhere);
             self.deleted = None;
-            self.frame += 1;
-            self.tidy();
+            self.small.tidy();
         }
     }
 
@@ -323,7 +313,7 @@ impl Screenshots {
             self.picked.only_from(list);
         }
         self.list_rev += 1;
-        paths.iter().for_each(|path| drop(self.small.remove(path)));
+        paths.iter().for_each(|path| self.small.forget(path));
         self.ask(Job::Delete(paths.to_vec()));
     }
 
@@ -337,27 +327,20 @@ impl Screenshots {
                 Done::List(list) => {
                     // Small pictures of files that changed are out of date.
                     for path in changed_files(self.list.as_deref().unwrap_or_default(), &list) {
-                        self.small.remove(&path);
+                        self.small.forget(&path);
                     }
                     self.picked.only_from(&list);
                     self.list = Some(list);
                     self.list_rev += 1;
                 }
                 Done::Deleted(list) => self.deleted = Some(list),
-                Done::Small(path, picture) => {
-                    if let Some(small) = self.small.get_mut(&path) {
-                        small.picture = texture(picture);
-                    }
-                }
                 Done::Large(path, picture) => {
                     if let Some(large) = self.large.as_mut().filter(|l| l.path == path) {
                         large.picture = texture(picture);
                     }
                 }
                 Done::Moved(from, to) => {
-                    if let Some(small) = self.small.remove(&from) {
-                        self.small.insert(to.clone(), small);
-                    }
+                    self.small.moved(&from, &to);
                     if let Some(large) = self.large.as_mut().filter(|l| l.path == from) {
                         large.path.clone_from(&to);
                     }
@@ -373,27 +356,6 @@ impl Screenshots {
             }
         }
         says
-    }
-
-    fn small(&mut self, path: &Path) -> Option<TextureHandle> {
-        if let Some(small) = self.small.get_mut(path) {
-            small.seen = self.frame;
-            return small.picture.clone();
-        }
-        self.small.insert(path.to_owned(), Small { picture: None, seen: self.frame });
-        self.ask(Job::Small(path.to_owned()));
-        None
-    }
-
-    /// Lets go of small pictures that were not seen for longest.
-    fn tidy(&mut self) {
-        let unseen: usize = self.small.values().filter(|s| s.seen != self.frame).count();
-        if unseen > KEPT {
-            let mut ages: Vec<u64> = self.small.values().filter(|s| s.seen != self.frame).map(|s| s.seen).collect();
-            ages.sort_unstable();
-            let limit = ages[unseen - KEPT];
-            self.small.retain(|_, s| s.seen >= limit);
-        }
     }
 }
 
@@ -422,7 +384,7 @@ fn tend(ctx: &egui::Context, state: &mut RewarpUiState, place: Place, now_secs: 
     let newest = state.snapshot.news.screenshot.clone();
     let page = &mut state.pages.screenshots;
     page.enter(place);
-    page.frame += 1;
+    page.small.begin_frame(ctx);
     // Something may have been edited in another window meanwhile.
     let focused = ctx.input(|i| i.focused);
     let came_back = focused && !std::mem::replace(&mut page.focused, focused);
@@ -471,7 +433,6 @@ fn finish(ui: &Ui, state: &mut RewarpUiState, hit: bool, now_secs: f64) {
     if !hit && page.menu.is_none() && at.is_some_and(|at| ui.clip_rect().contains(at) && !bar.contains(at)) {
         page.picked.clear();
     }
-    state.pages.screenshots.tidy();
     menu(&ctx, state);
     large(&ctx, state, now_secs);
     let gone = std::mem::take(&mut state.pages.screenshots.to_delete);
@@ -506,7 +467,7 @@ fn card(ui: &mut Ui, state: &mut RewarpUiState, shots: &[Shot], shot: &Shot, r: 
     let resp = ui.interact(r, Id::new(("screenshot", &shot.path)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
     let over = ui.rect_contains_pointer(r);
     tile::back(ui.painter(), r);
-    let picture = state.pages.screenshots.small(&shot.path);
+    let picture = state.pages.screenshots.small.get(ui.ctx(), &shot.path);
     let place = Rect::from_min_size(r.min, Vec2::new(r.width(), pic_h));
     preview(ui, place, picture.as_ref(), shot.size, false);
     let page = &mut state.pages.screenshots;
@@ -643,8 +604,7 @@ fn large(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) {
         return;
     };
     // The small one is shown until the large one is there.
-    let small = page.small.get(&shot.path).and_then(|s| s.picture.clone());
-    let picture = open.picture.clone().or(small);
+    let picture = open.picture.clone().or_else(|| page.small.known(&shot.path));
     let details = [
         tr_ui(super::game_label(&shot.game)).to_owned(),
         shot.date(),
@@ -699,18 +659,6 @@ mod tests {
         assert!(changed_files(&many, &many).is_empty());
     }
 
-    #[test]
-    fn pictures_out_of_sight_are_let_go() {
-        let mut page = Screenshots::default();
-        for n in 0..200 {
-            page.frame = n;
-            assert!(page.small(Path::new(&format!("{n}.png"))).is_none());
-        }
-        page.tidy();
-        assert!(page.small.len() <= KEPT + 1);
-        assert!(page.small.contains_key(Path::new("199.png")));
-        assert!(!page.small.contains_key(Path::new("0.png")));
-    }
 
     #[test]
     fn a_deleted_one_leaves_the_page_at_once() {

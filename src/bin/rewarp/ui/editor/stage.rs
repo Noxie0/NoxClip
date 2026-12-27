@@ -139,6 +139,9 @@ pub(super) fn render(ui: &mut Ui, e: &mut Editor, r: Rect) {
 }
 
 fn take_picture(ui: &Ui, e: &mut Editor, shape: f32) {
+    if ui.input(|i| i.viewport().minimized == Some(true)) {
+        e.preview.pause();
+    }
     e.preview.set_gain(if e.muted { 0.0 } else { e.volume });
     let bottom = e.h.now().bottom_at(e.preview.pos()).map(|(q, _)| slot_of(e.h.now(), q));
     for shot in e.preview.update() {

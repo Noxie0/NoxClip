@@ -12,7 +12,7 @@ use egui::ColorImage;
 
 use super::audio_decode::AudioTrackInfo;
 use super::frame_pool::FrameBufferPool;
-use super::room::Guest;
+use super::room::{call_off, Guest};
 
 const FALLBACK_SECS: f32 = 30.0;
 const START_RATE: f32 = 1.0;
@@ -152,16 +152,19 @@ impl VideoDecoder {
                 let failed = worker_link.clone();
                 // Without this a crashed worker would look like an endless load.
                 if catch_unwind(AssertUnwindSafe(|| run(inbox, worker_link))).is_err() {
-                    failed.with(|s| s.open_failed = true);
+                    failed.with(|s| {
+                        (s.open_failed, s.preload_ready, s.preload_progress) = (true, true, 1.0);
+                    });
                 }
             })
             .map_err(|e| e.to_string())?;
         Ok(Self { link, cmds, playing: AtomicBool::new(true), has_sound: AtomicBool::new(sound), thread: Some(thread) })
     }
 
-    /// Ends it without waiting.
+    /// Ends it without waiting. What is queued of its sound falls silent.
     pub fn end(self) {
-        self.link.cancel.store(true, Ordering::Release);
+        store_f32(&self.link.gain_bits, 0.0, 0.0, 1.0);
+        call_off(&self.link.cancel);
         let guest = Guest::default();
         guest.leave();
         std::thread::spawn(move || {
@@ -271,7 +274,7 @@ impl VideoDecoder {
 impl Drop for VideoDecoder {
     /// Waits for the worker, so its files and sound device are free afterwards.
     fn drop(&mut self) {
-        self.link.cancel.store(true, Ordering::Release);
+        call_off(&self.link.cancel);
         self.send(PlayerCmd::Stop);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -357,7 +360,9 @@ mod tests {
     #[test]
     fn it_can_end_without_anybody_waiting() {
         let (decoder, sent) = recorded();
+        let gain = decoder.link.gain_bits.clone();
         decoder.end();
+        assert_eq!(gain.load(Ordering::Relaxed), 0.0_f32.to_bits());
         assert!(matches!(sent.recv(), Ok(PlayerCmd::Stop)));
     }
 
@@ -443,7 +448,8 @@ mod tests {
     fn crashed_worker_counts_as_failed() {
         let mut decoder = VideoDecoder::start(true, |_, _| panic!("on purpose")).unwrap();
         decoder.thread.take().unwrap().join().unwrap();
-        assert!(decoder.open_failed());
+        // Or it would look as if it still loaded.
+        assert!(decoder.open_failed() && decoder.preload_progress().0);
         decoder.seek(1.0);
     }
 

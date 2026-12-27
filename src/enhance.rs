@@ -1,6 +1,5 @@
 //! Picture effects that run as compute shaders on the graphics card.
 
-use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
 use crate::gpu::texture_desc;
@@ -109,14 +108,14 @@ void main(uint3 id : SV_DispatchThreadID) {
 /// Compiled code kept, for as many effects and sizes.
 const PROGRAMS_KEPT: usize = 16;
 
-/// What effects read from is the same few textures over and over.
-const INPUTS_KEPT: usize = 4;
+/// A picture an effect can read. Keeps the texture alive, so only one of our
+/// own should be held on to: Windows wants the pictures of a screen back.
+pub struct Input(ID3D11ShaderResourceView);
 
 /// One effect for one output size.
 pub struct GpuEffect {
     device: ID3D11Device,
     shader: ID3D11ComputeShader,
-    inputs: RefCell<Vec<(ID3D11Texture2D, ID3D11ShaderResourceView)>>,
     output: ID3D11Texture2D,
     output_view: ID3D11UnorderedAccessView,
     size: (u32, u32),
@@ -155,14 +154,19 @@ impl GpuEffect {
         context: &ID3D11DeviceContext,
         src: &'a ID3D11Texture2D,
     ) -> &'a ID3D11Texture2D {
-        let Some(input) = self.input_view(src) else {
-            return src;
-        };
+        match self.input(src) {
+            Some(input) => self.run(context, &input),
+            None => src,
+        }
+    }
+
+    /// The same with a picture that was made readable before.
+    pub fn run(&self, context: &ID3D11DeviceContext, input: &Input) -> &ID3D11Texture2D {
         // SAFETY: all objects belong to `self.device`, and the arrays outlive
         // the calls that read them.
         unsafe {
             context.CSSetShader(&self.shader, None);
-            context.CSSetShaderResources(0, Some(&[Some(input)]));
+            context.CSSetShaderResources(0, Some(&[Some(input.0.clone())]));
             let output = Some(self.output_view.clone());
             context.CSSetUnorderedAccessViews(0, 1, Some(&output), None);
             context.Dispatch(self.size.0.div_ceil(GROUP), self.size.1.div_ceil(GROUP), 1);
@@ -221,7 +225,6 @@ impl GpuEffect {
         Ok(Self {
             device: device.clone(),
             shader: shader.ok_or("no shader")?,
-            inputs: RefCell::default(),
             output: output.ok_or("no texture")?,
             output_view: output_view.ok_or("no texture view")?,
             size,
@@ -229,21 +232,7 @@ impl GpuEffect {
     }
 
     /// None if a shader cannot read `src` as one plain 2D picture.
-    fn input_view(&self, src: &ID3D11Texture2D) -> Option<ID3D11ShaderResourceView> {
-        let mut inputs = self.inputs.borrow_mut();
-        if let Some((_, view)) = inputs.iter().find(|(texture, _)| texture == src) {
-            return Some(view.clone());
-        }
-        let view = self.make_input_view(src)?;
-        if inputs.len() >= INPUTS_KEPT {
-            inputs.remove(0);
-        }
-        // Holds the texture as well, so no other one can take its address.
-        inputs.push((src.clone(), view.clone()));
-        Some(view)
-    }
-
-    fn make_input_view(&self, src: &ID3D11Texture2D) -> Option<ID3D11ShaderResourceView> {
+    pub fn input(&self, src: &ID3D11Texture2D) -> Option<Input> {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: `desc` is a valid place for the answer.
         unsafe { src.GetDesc(&mut desc) };
@@ -262,7 +251,7 @@ impl GpuEffect {
                 .CreateShaderResourceView(src, None, Some(&mut view))
         }
         .ok()?;
-        view
+        view.map(Input)
     }
 }
 

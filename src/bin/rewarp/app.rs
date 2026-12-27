@@ -285,6 +285,7 @@ fn is_normal(ctx: &egui::Context, state: &RewarpUiState) -> bool {
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.limit.wait();
+        screen::window_draws();
         ui::sync_window(ctx, &mut self.state, raw);
         if let Some(script) = &mut self.script {
             raw.events.retain(|e| matches!(e, egui::Event::Screenshot { .. }));
@@ -322,12 +323,15 @@ impl eframe::App for App {
             ui::render_app(ctx, &mut self.state);
         }
         self.free_memory(ctx);
-        if (screen::follows_us() || dev::steady()) && ctx.input(|i| i.focused) {
+        if (screen::wants_steady_drawing() || dev::steady()) && ctx.input(|i| i.focused) {
             ctx.request_repaint();
         }
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        // Without waiting for the drive.
+        self.state.player.close();
+        self.state.pages.hover = None;
         if self.script.is_some() || self.for_photo {
             return;
         }

@@ -9,6 +9,7 @@ pub mod go_to;
 pub mod let_go;
 pub(crate) mod photo;
 mod scrub_pictures;
+mod small_pictures;
 mod toast;
 mod viewer;
 mod window_edges;

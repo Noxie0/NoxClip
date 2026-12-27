@@ -43,7 +43,7 @@ impl Use {
 
     /// With less than this the PC begins to use the drive as memory.
     fn is_low(&self) -> bool {
-        self.all > 0 && self.free < self.all * LITTLE_LEFT / 100 || self.card.is_short()
+        self.all > 0 && self.free < self.all * LITTLE_LEFT / 100 || self.card.short
     }
 
     fn is_far_from(&self, other: &Self) -> bool {
@@ -54,7 +54,7 @@ impl Use {
 impl std::fmt::Display for Use {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self { memory, card, free, all } = self;
-        let (own, borrowed, allowed) = (card.own, card.borrowed, card.allowed);
+        let CardMemory { own, borrowed, allowed, .. } = card;
         let (videos, kept, handles) = (player::open_videos(), player::kept_frames_mb(), win_ffi::handle_count());
         write!(f, "Rewarp uses {memory} MB ({kept} of them kept for pictures), {own} MB on the graphics card ({allowed} allowed) and {borrowed} MB beside it, ")?;
         write!(f, "{videos} videos and {handles} handles open; the PC has {free} of {all} MB free")
@@ -80,7 +80,8 @@ impl Health {
         self.looked = Some(Instant::now());
         let now = Use::now();
         let low = now.is_low();
-        let begins = low && !std::mem::replace(&mut self.was_low, low);
+        let was_low = std::mem::replace(&mut self.was_low, low);
+        let begins = low && !was_low;
         let last = self.told.as_ref().map(|(at, then)| (at.elapsed(), then));
         if !begins && !worth_telling(last, &now) {
             return;
@@ -158,7 +159,7 @@ mod tests {
     #[test]
     fn a_line_only_when_something_changed() {
         let min = Duration::from_secs(60);
-        let with = |memory, own| Use { memory, card: CardMemory { own, borrowed: 0, allowed: 8_000 }, free: 4_000, all: 16_000 };
+        let with = |memory, own| Use { memory, card: CardMemory { own, ..Default::default() }, free: 4_000, all: 16_000 };
         let then = with(300, 100);
         assert!(worth_telling(None, &then));
         assert!(!worth_telling(Some((min, &then)), &with(450, 100)));
@@ -171,9 +172,9 @@ mod tests {
 
     #[test]
     fn little_memory_is_a_warning() {
-        let with = |free, all, own, allowed| Use { memory: 0, card: CardMemory { own, borrowed: 0, allowed }, free, all };
-        assert!(with(900, 16_000, 0, 0).is_low() && with(4_000, 16_000, 900, 800).is_low());
-        assert!(!with(4_000, 16_000, 500, 800).is_low() && !with(0, 0, 0, 0).is_low());
+        let with = |free, all, short| Use { memory: 0, card: CardMemory { short, ..Default::default() }, free, all };
+        assert!(with(900, 16_000, false).is_low() && with(4_000, 16_000, true).is_low());
+        assert!(!with(4_000, 16_000, false).is_low() && !with(0, 0, false).is_low());
     }
 
     #[test]

@@ -73,19 +73,16 @@ pub struct CardMemory {
     /// On the cards themselves, and in the memory of the PC they borrow.
     pub own: u64,
     pub borrowed: u64,
-    /// How much Windows lets this program have on the card it uses most. Less
-    /// than `own` means that Windows moves pictures back and forth, which slows
-    /// down the whole PC.
+    /// How much Windows lets this program have on the card it uses most.
     pub allowed: u64,
+    /// One of the cards has more than Windows allows. It then moves pictures
+    /// back and forth, which slows down the whole PC.
+    pub short: bool,
 }
 
 impl CardMemory {
     pub fn total(&self) -> u64 {
         self.own + self.borrowed
-    }
-
-    pub fn is_short(&self) -> bool {
-        self.allowed > 0 && self.own > self.allowed
     }
 }
 
@@ -94,6 +91,10 @@ pub fn memory_in_use() -> CardMemory {
     // SAFETY: only asks.
     let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else { return CardMemory::default() };
     let cards = (0..).map_while(|i| unsafe { factory.EnumAdapters(i) }.ok()).filter_map(|card| memory_on(&card));
+    together(cards)
+}
+
+fn together(cards: impl Iterator<Item = CardMemory>) -> CardMemory {
     let (mut all, mut most) = (CardMemory::default(), 0);
     for card in cards {
         if card.own >= most {
@@ -101,6 +102,7 @@ pub fn memory_in_use() -> CardMemory {
         }
         all.own += card.own;
         all.borrowed += card.borrowed;
+        all.short |= card.short;
     }
     all
 }
@@ -113,15 +115,8 @@ fn memory_on(card: &IDXGIAdapter) -> Option<CardMemory> {
         let told = unsafe { card.QueryVideoMemoryInfo(0, group, &mut info) };
         told.map_or((0, 0), |()| (info.CurrentUsage >> 20, info.Budget >> 20))
     });
-    Some(CardMemory { own: own.0, borrowed: borrowed.0, allowed: own.1 })
-}
-
-/// What this program has on the card of this device, in MiB, with what the card
-/// borrows from the PC.
-pub fn memory_on_card_mb(device: &ID3D11Device) -> u64 {
-    // SAFETY: plain calls on live objects.
-    let card = device.cast::<IDXGIDevice>().and_then(|d| unsafe { d.GetAdapter() });
-    card.ok().and_then(|card| memory_on(&card)).map_or(0, |m| m.total())
+    let short = own.1 > 0 && own.0 > own.1;
+    Some(CardMemory { own: own.0, borrowed: borrowed.0, allowed: own.1, short })
 }
 
 /// The maker of the card a device is on; 0 if unknown.
@@ -188,5 +183,20 @@ pub fn share_with_media_foundation(device: &ID3D11Device) -> Result<IMFDXGIDevic
         let manager: IMFDXGIDeviceManager = manager.ok_or(E_FAIL)?;
         manager.ResetDevice(device, token)?;
         Ok(manager)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_card_has_its_own_limit() {
+        let card = |own, allowed| CardMemory { own, borrowed: 10, allowed, short: own > allowed };
+        // Together they have less than the first one allows.
+        let all = together([card(300, 8_000), card(200, 100)].into_iter());
+        assert_eq!(all, CardMemory { own: 500, borrowed: 20, allowed: 8_000, short: true });
+        assert!(!together([card(300, 8_000), card(0, 0)].into_iter()).short);
+        assert_eq!(together(std::iter::empty()), CardMemory::default());
     }
 }

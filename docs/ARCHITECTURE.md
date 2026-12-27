@@ -61,7 +61,7 @@ Shared by all three binaries.
 | `player::audio_decode`, `audio_mix` | Decoding audio tracks to PCM; mixing them with ramped gains and the limiter. |
 | `player::stills`, `filmstrip` | Thumbnails, posters and warm-up; the pictures of the trim strip. |
 | `player::pixels`, `frame_pool` | Pixel format conversion on the CPU; picture memory that goes round (`recycle` gives it back). |
-| `player::room` | How many videos are open at once: new ones wait while earlier ones are still closing. |
+| `player::room` | How many videos are open at once: new ones wait while earlier ones are still closing, but never for ever. Whatever opens videos waits there and ends them with `call_off`. |
 | `editor` | The video editor's engine, without any UI: the edit as plain data with undo (`model`, its operations in `model/change`: a main track whose `parts` follow each other, `layers` anywhere on tracks above it), its sound (`mix`), titles (`titles`), colours (`look`), live preview (`preview`, pictures from `player::Reel`) and the finished file (`render`, frames put together in `canvas`). Preview and file share layout, sound and titles; keep it that way. |
 | `editor::memory` | Counts the pictures the editor keeps in memory (stage and scrubbing) against `limits::editing_bytes`. The timeline has small pictures of its own, loaded by a few threads (`ui/editor/strips/queue`). |
 | `library` + `library/` | SQLite clip database: metadata, favourites, folders (`collection` column). `sync` finds new and missing files, `names` makes file names, `import` copies from other recorders, `trash` also keeps the size limit, `disk` counts sizes. |
@@ -73,7 +73,7 @@ Shared by all three binaries.
 | `standby` | The window that waits hidden for up to 20 s so the tray can open Rewarp at once. |
 | `mf` | Media Foundation helpers for everybody: keeping it running, opening and seeking clips, finding encoders. |
 | `pace` | Keeps a loop at a steady number of frames per second. |
-| `screen` | Whether the screen slows down with our window (G-SYNC for windows). The window then draws steadily while it is in front. |
+| `screen` | Whether the screen slows down with our window (G-SYNC for windows), found out by a short trial. The window then draws steadily while it is in front. |
 | `health` | A line in the log now and then: memory, graphics memory, open videos, slow pictures. |
 | `win_ffi::startup` | The entry behind "Start with Windows". Setup and the window make and remove it, the recorder only reads it. Setup also removes the task that versions up to 2.5.1 used (`install/old_task`). |
 | `ui_kit` | Shared UI: theme tokens, fonts, icons, button, dialog, toggle, tick box, and `media` (progress line, icon button, level slider). |

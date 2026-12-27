@@ -10,7 +10,7 @@ const ANY_SCREEN: u32 = 240;
 /// the pace.
 const FASTER: f32 = 1.1;
 /// So many frames may follow early on a late one.
-const SLACK: u32 = 3;
+const SLACK: u32 = 1;
 
 /// V-Sync normally holds a frame back until the screen shows it. Switched off
 /// in the graphics driver, a playing clip would draw the window a thousand
@@ -58,7 +58,7 @@ mod tests {
 
     #[test]
     fn it_holds_back_only_what_is_too_fast() {
-        assert!((100..=104).contains(&frames(Duration::from_micros(500))));
+        assert!((100..=102).contains(&frames(Duration::from_micros(500))));
         assert_eq!(frames(Duration::from_millis(11)), 91);
     }
 
@@ -66,13 +66,10 @@ mod tests {
     fn a_late_frame_is_made_up_for() {
         let (mut limit, start) = (Limit::default(), Instant::now());
         assert_eq!(limit.early_by(start, EACH), Duration::ZERO);
-        // Two frames late: the next ones come right after it.
-        let late = start + EACH * 3;
-        assert_eq!(limit.early_by(late, EACH), Duration::ZERO);
-        assert_eq!(limit.early_by(late, EACH), Duration::ZERO);
-        // After a long rest no rush.
-        let later = late + Duration::from_secs(5);
-        let waits: Vec<Duration> = (0..6).map(|_| limit.early_by(later, EACH)).collect();
-        assert_eq!(waits.iter().filter(|w| w.is_zero()).count(), 4);
+        // However late one is, only the next one may come right after it.
+        for late in [start + EACH * 3, start + Duration::from_secs(5)] {
+            let waits: Vec<Duration> = (0..4).map(|_| limit.early_by(late, EACH)).collect();
+            assert_eq!(waits, [Duration::ZERO, Duration::ZERO, EACH, EACH * 2]);
+        }
     }
 }

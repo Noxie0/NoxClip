@@ -12,7 +12,7 @@ use rewarp::ui_kit::theme::{color, radius, text};
 const REST_SECS: f64 = 0.10;
 /// The overlay goes away after this long even if the player never lands.
 const GIVE_UP_SECS: f64 = 1.5;
-/// Without a hover or drag for this long, the engine closes.
+/// Closed once nobody was near the bars for this long, or rested there.
 const IDLE_SECS: f64 = 12.0;
 const CARD_W: f32 = 240.0;
 /// The engine opens this long after the clip at the earliest, once the pointer
@@ -27,6 +27,8 @@ pub(crate) struct ScrubView {
     pics: Option<ScrubPictures>,
     /// When the wanted time last changed.
     asked_at: f64,
+    /// When the engine was last of use, or about to be.
+    used_at: f64,
     /// The picture covers the video (dragging, or waiting for the player).
     over_video: bool,
     /// The player still has to follow to `asked`; `sent` once it was told to.
@@ -63,15 +65,19 @@ impl ScrubView {
 
     /// Asks for the frame at `t` and shows the closest picture there is.
     fn ask(&mut self, f: &ViewerFrame, t: f32) {
-        if self.open(f).ask(f.ctx, t) {
+        let is_new = self.open(f).ask(f.ctx, t);
+        self.used_at = f.now_secs;
+        if is_new {
             self.asked_at = f.now_secs;
             self.sent = false;
         }
     }
 
-    fn pointer_is_near(&self, ctx: &egui::Context) -> bool {
-        let at = ctx.input(|i| i.pointer.latest_pos());
-        at.zip(self.bar).is_some_and(|(at, bar)| bar.expand(NEAR).contains(at))
+    /// The pointer moves around near the bars. One that only rests there may
+    /// have been left behind.
+    fn pointer_comes_near(&self, ctx: &egui::Context) -> bool {
+        let (at, moves) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.delta() != Vec2::ZERO));
+        moves && at.zip(self.bar).is_some_and(|(at, bar)| bar.expand(NEAR).contains(at))
     }
 
     fn near(&self, secs: f32) -> Option<&egui::TextureHandle> {
@@ -104,22 +110,27 @@ pub(super) fn update(state: &mut RewarpUiState, f: &ViewerFrame, dragging: bool)
         view.clear();
         view.clip_id = Some(f.clip.id);
     }
-    let near = view.pointer_is_near(f.ctx);
+    let comes_near = view.pointer_comes_near(f.ctx);
     if view.pics.is_none() {
         // Ready before the first drag, but after the player has started. A clip
         // that cannot be opened never gets a size.
         let started = f.now_secs - state.viewer.clip_since >= OPEN_AFTER_SECS;
-        if near && started && view.size.0 > 0 {
+        if comes_near && started && view.size.0 > 0 {
             view.open(f);
-            view.asked_at = f.now_secs;
+            view.used_at = f.now_secs;
         }
         return;
     }
+    if comes_near || view.following {
+        view.used_at = f.now_secs;
+    }
     // It holds up to 280 MB and a decoder: away with it when unused.
-    if !view.following && !near && f.now_secs - view.asked_at > IDLE_SECS {
+    let left = view.used_at + IDLE_SECS - f.now_secs;
+    if left <= 0.0 {
         view.pics = None;
         return;
     }
+    f.ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
     let Some(pics) = &mut view.pics else { return };
     pics.refresh(f.ctx);
     if !view.following {

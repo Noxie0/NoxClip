@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 
-use egui::{Align2, Color32, ColorImage, CursorIcon, Id, Pos2, Rect, Rounding, ScrollArea, Sense, Stroke, TextureHandle, TextureOptions, Ui, Vec2};
+use egui::{Align2, Color32, CursorIcon, Id, Pos2, Rect, Rounding, ScrollArea, Sense, Stroke, TextureHandle, Ui, Vec2};
 use rewarp::library::ClipRecord;
 use rewarp::ui_kit::theme::{color, radius, space, text};
 use rewarp::ui_kit::{icons, modal, Button};
@@ -15,6 +15,7 @@ use super::clip_name;
 use crate::state::RewarpUiState;
 use crate::ui::pages::screenshots::{listed, Listed};
 use crate::ui::pages::widgets;
+use crate::ui::small_pictures::SmallPictures;
 use crate::ui::tr_ui;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -41,11 +42,11 @@ impl Chosen {
     }
 }
 
-/// Screenshots of the clips folder, newest first, with small pictures that
-/// come in one after another.
+/// Screenshots of the clips folder, newest first.
 struct Shots {
-    rx: Receiver<(Listed, ColorImage)>,
-    list: Vec<(Listed, TextureHandle)>,
+    rx: Receiver<Vec<Listed>>,
+    list: Vec<Listed>,
+    small: SmallPictures,
 }
 
 impl Shots {
@@ -53,23 +54,18 @@ impl Shots {
         let (tx, rx) = mpsc::channel();
         let (dir, ctx) = (clips_folder.to_owned(), ctx.clone());
         std::thread::spawn(move || {
-            for shot in listed(&dir).into_iter().take(400) {
-                let Some(img) = rewarp::screenshot::small::of(&shot.path) else { continue };
-                let img = ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
-                // The window was closed.
-                if tx.send((shot, img)).is_err() {
-                    return;
-                }
+            if tx.send(listed(&dir)).is_ok() {
                 ctx.request_repaint();
             }
         });
-        Self { rx, list: Vec::new() }
+        Self { rx, list: Vec::new(), small: SmallPictures::default() }
     }
 
-    fn take(&mut self, ctx: &egui::Context) {
-        while let Ok((shot, img)) = self.rx.try_recv() {
-            self.list.push((shot, ctx.load_texture("editor_shot", img, TextureOptions::LINEAR)));
+    fn begin_frame(&mut self, ctx: &egui::Context) {
+        if let Ok(list) = self.rx.try_recv() {
+            self.list = list;
         }
+        self.small.begin_frame(ctx);
     }
 }
 
@@ -141,7 +137,7 @@ impl Picker {
         if self.kind != Kind::Clips && !self.clips_only {
             let find = self.find.trim().to_lowercase();
             let has = |s: &str| s.to_lowercase().contains(&find);
-            for (i, (s, _)) in self.shots.iter().flat_map(|s| s.list.iter().enumerate()) {
+            for (i, s) in self.shots.iter().flat_map(|s| s.list.iter().enumerate()) {
                 let of_kind = self.kind != Kind::Favorites || s.favorite;
                 let of_game = self.game.as_ref().is_none_or(|g| *g == s.game);
                 if of_kind && of_game && (find.is_empty() || has(&s.name) || has(&s.game)) {
@@ -155,7 +151,7 @@ impl Picker {
     fn item(&self, state: &RewarpUiState, found: Found) -> Option<Chosen> {
         Some(match found {
             Found::Clip(i) => Chosen::Clip(Box::new(state.snapshot.library.clips.get(i)?.clone())),
-            Found::Shot(i) => Chosen::Screenshot(self.shots.as_ref()?.list.get(i)?.0.path.clone()),
+            Found::Shot(i) => Chosen::Screenshot(self.shots.as_ref()?.list.get(i)?.path.clone()),
         })
     }
 
@@ -175,7 +171,7 @@ impl Picker {
         let screen = ctx.screen_rect();
         let (w, h) = ((screen.width() - 80.0).min(1040.0), (screen.height() - 240.0).clamp(160.0, 560.0));
         if self.kind != Kind::Clips && !self.clips_only {
-            self.shots.get_or_insert_with(|| Shots::open(ctx, &state.snapshot.config.library.folder)).take(ctx);
+            self.shots.get_or_insert_with(|| Shots::open(ctx, &state.snapshot.config.library.folder)).begin_frame(ctx);
         }
         let (pressed, dismissed) = modal(ctx, Id::new("editor_picker"), w, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -259,8 +255,8 @@ impl Picker {
             clips.for_each(|c| *games.entry(&c.game).or_default() += 1);
         }
         if self.kind != Kind::Clips && !self.clips_only {
-            let shots = self.shots.iter().flat_map(|s| &s.list).filter(|(s, _)| !favorites || s.favorite);
-            shots.for_each(|(s, _)| *games.entry(&s.game).or_default() += 1);
+            let shots = self.shots.iter().flat_map(|s| &s.list).filter(|s| !favorites || s.favorite);
+            shots.for_each(|s| *games.entry(&s.game).or_default() += 1);
         }
         let mut games: Vec<(String, usize)> = games.into_iter().map(|(g, n)| (g.to_owned(), n)).collect();
         games.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -291,10 +287,11 @@ impl Picker {
                     let at = Rect::from_min_size(line.min + Vec2::new(col as f32 * (w + space::MD), 0.0), Vec2::new(w, pic_h));
                     let (name, tex, secs) = match (&item, one) {
                         (Chosen::Clip(c), _) => (clip_name(c), state.get_or_load_thumbnail(ui.ctx(), &c.picture), Some(f64::from(c.secs))),
-                        (_, Found::Shot(i)) => match self.shots.as_ref().and_then(|s| s.list.get(i)) {
-                            Some((s, tex)) => (s.name.clone(), Some(tex.clone()), None),
-                            None => continue,
-                        },
+                        (Chosen::Screenshot(path), Found::Shot(i)) => {
+                            let Some(shots) = &mut self.shots else { continue };
+                            let name = shots.list.get(i).map(|s| s.name.clone()).unwrap_or_default();
+                            (name, shots.small.get(ui.ctx(), path), None)
+                        }
                         _ => continue,
                     };
                     let here = here(&item.path());

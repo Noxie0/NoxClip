@@ -14,7 +14,7 @@ use std::time::Instant;
 use egui::ColorImage;
 
 use super::frame_pool::FrameBufferPool;
-use super::room::{wait_for_room, Guest};
+use super::room::{call_off, wait_for_room, Guest};
 use super::video_reader::VideoReader;
 use crate::editor::memory::{self, Held};
 
@@ -116,7 +116,7 @@ impl Drop for Scrubber {
         // Under the lock, so the thread cannot miss the wake-up.
         let _g = self.s.wish.lock().unwrap_or_else(|e| e.into_inner());
         self.s.guest.leave();
-        self.s.stop.store(true, Ordering::Release);
+        call_off(&self.s.stop);
         self.s.wake.notify_all();
     }
 }

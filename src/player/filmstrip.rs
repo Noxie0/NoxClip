@@ -11,7 +11,7 @@ use std::time::Duration;
 use egui::ColorImage;
 
 use super::frame_pool::FrameBufferPool;
-use super::room::{wait_for_room, Guest};
+use super::room::{call_off, wait_for_room, Guest};
 use super::video_reader::VideoReader;
 
 /// Head start for the player before the strip begins to decode.
@@ -68,6 +68,6 @@ impl Filmstrip {
 impl Drop for Filmstrip {
     fn drop(&mut self) {
         self.guest.leave();
-        self.stop.store(true, Ordering::Release);
+        call_off(&self.stop);
     }
 }

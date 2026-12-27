@@ -39,7 +39,7 @@ pub(in crate::ui::pages) fn tend(ctx: &egui::Context, state: &mut RewarpUiState,
     let folder = super::folder_of(state);
     let page = &mut state.pages.screenshots;
     page.enter(Place::Trash);
-    page.frame += 1;
+    page.small.begin_frame(ctx);
     page.start(ctx);
     if page.deleted.is_none() || now - page.looked >= LOOK {
         page.looked = now;
@@ -49,7 +49,6 @@ pub(in crate::ui::pages) fn tend(ctx: &egui::Context, state: &mut RewarpUiState,
     if let Some(words) = page.take(ctx) {
         state.banner = Some((tr_ui(words).to_owned(), now));
     }
-    page.tidy();
 }
 
 /// The tiles. Restore and delete are on each, and in the menu of a click.
@@ -75,7 +74,7 @@ fn tile(ui: &mut Ui, state: &mut RewarpUiState, shot: &Shot, r: Rect, pic_h: f32
     let resp = ui.interact(r, id, Sense::click());
     let over = ui.rect_contains_pointer(r);
     tile::back(ui.painter(), r);
-    let picture = state.pages.screenshots.small(&shot.path);
+    let picture = state.pages.screenshots.small.get(ui.ctx(), &shot.path);
     let place = Rect::from_min_size(r.min, Vec2::new(r.width(), pic_h));
     preview(ui, place, picture.as_ref(), shot.size, true);
     caption(ui, state, shot, r, true);

@@ -22,6 +22,9 @@ use sound::Sound;
 
 /// After this many broken frames in a row, the clip counts as over.
 const MAX_DECODE_ERRORS: u32 = 8;
+/// How often sound is passed on while no pictures are needed. Less than what
+/// is queued ahead.
+const UNSEEN_STEP: Duration = Duration::from_millis(40);
 
 struct Frame {
     pts: f32,
@@ -68,6 +71,8 @@ struct Worker {
     decode_errors: u32,
     /// A picture came since the clip last began.
     gave_picture: bool,
+    /// The window was minimized, so there are pictures nobody decoded.
+    missed: bool,
     /// Time of the newest decoded frame, and of the clip when one was last shown.
     decoded: f32,
     shown: f32,
@@ -108,7 +113,7 @@ pub(super) fn run(
         return;
     }
     let sound = if how.sound {
-        Sound::load(path.clone(), dur_hint, link.gain_bits.clone(), link.cancel.clone())
+        Sound::load(path.clone(), dur_hint, 0.0, link.gain_bits.clone(), link.cancel.clone())
     } else {
         Sound::none()
     };
@@ -138,6 +143,7 @@ pub(super) fn run(
         eof: false,
         decode_errors: 0,
         gave_picture: false,
+        missed: false,
         decoded: 0.0,
         shown: 0.0,
         keyframes: crate::remuxer::probe_mp4_keyframe_times(&path),
@@ -258,8 +264,8 @@ impl Worker {
             }
             PlayerCmd::LoadSound => {
                 let (gain, cancel) = (self.link.gain_bits.clone(), self.link.cancel.clone());
-                let wishes = std::mem::take(&mut self.sound.wishes);
-                self.sound = Sound::load(self.path.clone(), self.dur_hint, gain, cancel);
+                let (at, wishes) = (self.position(), std::mem::take(&mut self.sound.wishes));
+                self.sound = Sound::load(self.path.clone(), self.dur_hint, at, gain, cancel);
                 self.sound.wishes = wishes;
             }
         }
@@ -346,8 +352,11 @@ impl Worker {
         self.sound.feed(now, self.clock.rate);
 
         if self.link.unseen.load(Ordering::Acquire) {
-            // Seen again, it goes on from the next key frame.
-            return thread::sleep(Duration::from_millis(20));
+            self.missed = true;
+            return thread::sleep(UNSEEN_STEP);
+        }
+        if std::mem::take(&mut self.missed) {
+            self.go_on_with_pictures(now);
         }
         if !self.eof && self.queue.len() < self.queue_max {
             self.catch_up();
@@ -357,6 +366,15 @@ impl Worker {
         if !self.show_due(now) && (self.eof || self.queue.len() >= self.queue_max) {
             self.wait_for_next(now);
         }
+    }
+
+    /// After a while with the sound only, which goes on undisturbed.
+    fn go_on_with_pictures(&mut self, now: f32) {
+        self.clear_queue();
+        self.video.seek(now);
+        self.decoded = (now - self.frame_gap()).max(0.0);
+        self.eof = false;
+        self.caught_up = None;
     }
 
     fn give_up(&mut self) {
@@ -403,6 +421,7 @@ impl Worker {
         self.sound.restart(t);
         self.clear_queue();
         self.eof = false;
+        self.missed = false;
         self.decode_errors = 0;
         self.caught_up = None;
         let link = self.link.clone();
