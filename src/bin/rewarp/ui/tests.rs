@@ -72,7 +72,7 @@ pub fn click(ctx: &egui::Context, state: &mut RewarpUiState, text: &str) {
 }
 
 /// A short press.
-fn key(key: Key) -> Vec<Event> {
+pub fn key(key: Key) -> Vec<Event> {
     let modifiers = Modifiers::NONE;
     let event = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
     vec![event(true), event(false)]

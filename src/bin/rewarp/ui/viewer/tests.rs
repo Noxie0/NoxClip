@@ -4,6 +4,7 @@ use super::*;
 use crate::ui::pages::trash::Forever;
 use egui::{Event, Modifiers, PointerButton, RawInput};
 
+mod bars;
 mod keys;
 mod numbers;
 mod pointer;

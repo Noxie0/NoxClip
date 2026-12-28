@@ -14,6 +14,12 @@ pub(super) fn snap_rect(rect: Rect, ppp: f32) -> Rect {
     Rect::from_min_max(snap(rect.min), snap(rect.max))
 }
 
+/// Width by height of a picture on screen. Upright and square ones keep their
+/// shape when the others are stretched.
+pub(super) fn shown_shape(own: f32, stretch_16_9: bool) -> f32 {
+    if stretch_16_9 && own > 1.2 && !is_16_9(own, 0.01) { WIDE } else { own }
+}
+
 /// The place for a picture of `tw` x `th` pixels: as large as fits, centred.
 pub(super) fn fit_picture(avail: Rect, tw: usize, th: usize, ppp: f32, stretch_16_9: bool) -> Rect {
     let avail = snap_rect(avail, ppp);
@@ -22,9 +28,8 @@ pub(super) fn fit_picture(avail: Rect, tw: usize, th: usize, ppp: f32, stretch_1
     }
     let picture = Vec2::new(tw as f32, th as f32);
     let own = picture.x / picture.y;
-    // Upright and square pictures keep their shape.
-    let stretched = stretch_16_9 && own > 1.2 && !is_16_9(own, 0.01);
-    let shape = if stretched { WIDE } else { own };
+    let shape = shown_shape(own, stretch_16_9);
+    let stretched = shape != own;
 
     let room = avail.size() * ppp;
     let mut size = if room.x / shape <= room.y {

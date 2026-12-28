@@ -35,6 +35,11 @@ pub(super) fn begin(ctx: &egui::Context, state: &mut RewarpUiState, to: i64, now
     state.viewer.swap = Some(ClipSwap { dir, started: now, old, old_rect });
 }
 
+/// How visible the new clip is, 0 to 1.
+pub(super) fn arrived(state: &RewarpUiState, now: f64) -> f32 {
+    state.viewer.swap.as_ref().map_or(1.0, |s| ease_out_cubic(((now - s.started) / SECS) as f32))
+}
+
 /// Paints the leaving picture. Returns how far the new one still is from its
 /// place and how visible it is.
 pub(super) fn step(ui: &mut Ui, state: &mut RewarpUiState, video: Rect, now: f64) -> (Vec2, f32) {
@@ -50,7 +55,7 @@ pub(super) fn step(ui: &mut Ui, state: &mut RewarpUiState, video: Rect, now: f64
     if let Some(tex) = s.old.as_ref().filter(|_| s.old_rect.is_positive()) {
         let at = s.old_rect.translate(Vec2::new(-s.dir * TRAVEL * e, 0.0));
         let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-        paint_rounded_image(ui.painter(), tex.id(), at, video_rounding(VIDEO_RADIUS), uv, Color32::WHITE.gamma_multiply(1.0 - e));
+        paint_rounded_image(ui.painter(), tex.id(), at, Rounding::same(VIDEO_RADIUS), uv, Color32::WHITE.gamma_multiply(1.0 - e));
     }
     (Vec2::new(s.dir * TRAVEL * (1.0 - e), 0.0), e)
 }

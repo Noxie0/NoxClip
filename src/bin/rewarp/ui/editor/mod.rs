@@ -804,22 +804,6 @@ fn child(ui: &mut Ui, r: Rect) -> Ui {
     c
 }
 
-/// Free space that moves the window.
-pub(in crate::ui) fn drag_window(ui: &mut Ui, state: &mut RewarpUiState, r: Rect) {
-    if r.width() < 4.0 {
-        return;
-    }
-    let resp = ui.interact(r, Id::new("editor_drag"), Sense::click_and_drag());
-    if resp.drag_started_by(egui::PointerButton::Primary) {
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-    }
-    if resp.double_clicked() {
-        let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-        state.frame.want_maximized = Some(!max);
-        ui.ctx().request_repaint();
-    }
-}
-
 /// "0:07.4"
 fn clock(t: f64) -> String {
     let tenths = (t.max(0.0) * 10.0).round() as u64;

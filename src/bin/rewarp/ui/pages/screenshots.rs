@@ -659,6 +659,34 @@ mod tests {
         assert!(changed_files(&many, &many).is_empty());
     }
 
+    /// The same bar as over a clip.
+    #[test]
+    fn the_bar_over_an_open_one_leads_back() {
+        use crate::ui::tests::{click, context, frame, texts};
+        let clips = std::env::temp_dir().join(format!("rewarp-shot-bar-{}", std::process::id()));
+        let file = clips.join("Screenshots").join("a.png");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        image::RgbaImage::new(16, 9).save(&file).unwrap();
+        let (ctx, mut state) = (context(), RewarpUiState::for_tests());
+        state.snapshot.config.library.folder = clips.to_string_lossy().into_owned();
+        state.browsing.page = crate::state::NavTab::Screenshots;
+        for _ in 0..500 {
+            frame(&ctx, &mut state, vec![]);
+            if state.pages.screenshots.list.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        state.pages.screenshots.open(file);
+        click(&ctx, &mut state, icons::MORE);
+        frame(&ctx, &mut state, vec![]);
+        assert!(texts(&frame(&ctx, &mut state, vec![])).iter().any(|t| t == "Open in editor"), "its menu");
+        frame(&ctx, &mut state, crate::ui::tests::key(egui::Key::Escape));
+        assert!(state.pages.screenshots.is_showing_one());
+        click(&ctx, &mut state, icons::BACK);
+        assert!(!state.pages.screenshots.is_showing_one());
+        let _ = std::fs::remove_dir_all(clips);
+    }
 
     #[test]
     fn a_deleted_one_leaves_the_page_at_once() {

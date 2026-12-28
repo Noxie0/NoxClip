@@ -8,7 +8,7 @@ use rewarp::ui_kit::{self, icons, Button};
 use super::{PhotoEditor, Tool};
 use crate::state::RewarpUiState;
 use crate::ui::pages::{page_bar, widgets};
-use crate::ui::{editor, tr_ui};
+use crate::ui::tr_ui;
 
 pub(super) struct Entry {
     pub(super) tool: Tool,
@@ -139,6 +139,6 @@ pub(super) fn top(ui: &mut Ui, e: &mut PhotoEditor, state: &mut RewarpUiState, r
         e.copy();
     }
     let rest = Rect::from_min_max(Pos2::new(left_end + space::SM, r.top() + 6.0), Pos2::new(s.cursor().right() - space::SM, r.bottom()));
-    editor::drag_window(ui, state, rest);
+    page_bar::drag(ui, state, rest);
     back
 }

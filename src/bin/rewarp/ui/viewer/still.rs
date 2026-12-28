@@ -1,17 +1,14 @@
-//! A screenshot shown the way a clip is: the app blurred behind it, a card
-//! with its name and details, and the buttons below.
+//! A screenshot shown the way a clip is: the app blurred behind it, a bar with
+//! its name and details above, and the buttons below.
 
 use super::*;
+use crate::ui::pages::page_bar;
 use crate::ui::pages::widgets::{self, ItemKind};
 use rewarp::ui_kit::theme::text;
-use rewarp::ui_kit::{self, icons, Button};
+use rewarp::ui_kit::{icons, Button};
 
-const BUTTON: f32 = 32.0;
-const PAD: f32 = 16.0;
 const MENU: &str = "still_menu";
 pub(crate) const MENU_W: f32 = 230.0;
-/// The card is no smaller than this around a small picture.
-const LEAST: Vec2 = Vec2::new(560.0, 280.0);
 
 /// What is known about the picture.
 pub(crate) struct About {
@@ -103,35 +100,30 @@ pub(crate) fn show(
         ctx.request_repaint();
     }
     let opened = ease_out_cubic(progress as f32);
-    let (screen, ppp) = (ctx.screen_rect(), ctx.pixels_per_point());
+    let ([top, screen], ppp) = (page_bar::split(ctx), ctx.pixels_per_point());
     let size = Vec2::new(about.size.0.max(1) as f32, about.size.1.max(1) as f32) / ppp;
-    let around = size.max(LEAST);
     // Never larger than it is.
-    let places = layout::Places::new(screen, around, ppp, true, 1.0);
-    let shown = Rect::from_center_size(places.video.center(), size * (places.video.width() / around.x));
-    let shown = fit::snap_rect(shown, ppp);
+    let places = layout::Places::new(screen, size, ppp, true, 1.0);
 
     let by_key = if about.blocked || still.typing.is_some() || still.menu.is_some() { None } else { key(ctx) };
-    let area = egui::Area::new(Id::new("still_overlay")).order(Order::Foreground).fixed_pos(screen.min).constrain(false).fade_in(false);
+    let area = egui::Area::new(Id::new("still_overlay")).order(Order::Foreground).fixed_pos(top.min).constrain(false).fade_in(false);
     let by_mouse = area
         .show(ctx, |ui| {
             // Behind everything, so clicks never reach the app below.
             let beside = ui.allocate_rect(screen, Sense::click_and_drag());
             backdrop::paint(ui, still.backdrop.as_ref(), screen, opened);
             ui.multiply_opacity(opened);
-            let mut wish = arrows::pair(ui, about.around, ["Previous screenshot", "Next screenshot"], screen, 1.0).map(|on| Wish::Step(if on { 1 } else { -1 }));
+            let mut wish = bar(ui, state, still, about, top);
+            let turned = arrows::pair(ui, about.around, ["Previous screenshot", "Next screenshot"], screen, 1.0);
+            wish = wish.or(turned.map(|on| Wish::Step(if on { 1 } else { -1 })));
 
-            let card = places.card();
-            window::paint_card(ui, card);
+            let card = places.video;
+            let round = radius_of(card);
+            window::paint_card(ui, card, round);
             if let Some(texture) = picture {
                 let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-                // Round only where the picture reaches the corners of the card.
-                let fills = (shown.width() - card.width()).abs() < 2.0 && (shown.bottom() - card.bottom()).abs() < 2.0;
-                let low = if fills { VIDEO_RADIUS } else { 0.0 };
-                let round = Rounding { nw: 0.0, ne: 0.0, sw: low, se: low };
-                crate::art::paint_rounded_image(ui.painter(), texture.id(), shown, round, uv, Color32::WHITE);
+                paint_rounded_image(ui.painter(), texture.id(), card, Rounding::same(round), uv, Color32::WHITE);
             }
-            wish = wish.or(header(ui, state, still, about, places.header));
 
             let slide = Vec2::new(0.0, 36.0 * (1.0 - opened));
             let dock = places.dock.translate(slide);
@@ -155,6 +147,11 @@ pub(crate) fn show(
     by_mouse.or(menu(ctx, still, about)).or(by_key)
 }
 
+/// Tiny pictures are not rounded off to nothing.
+fn radius_of(picture: Rect) -> f32 {
+    VIDEO_RADIUS.min(picture.width().min(picture.height()) / 8.0)
+}
+
 fn key(ctx: &egui::Context) -> Option<Wish> {
     ctx.input_mut(|i| {
         let mut hit = |key| i.consume_key(egui::Modifiers::NONE, key);
@@ -174,43 +171,21 @@ fn key(ctx: &egui::Context) -> Option<Wish> {
     })
 }
 
-fn header(ui: &mut Ui, state: &mut RewarpUiState, still: &mut Still, about: &About, rect: Rect) -> Option<Wish> {
-    let edge = (rect.height() - BUTTON) / 2.0;
-    let slot = |n: usize| {
-        let right = rect.right() - edge - n as f32 * (BUTTON + 4.0);
-        Rect::from_min_size(Pos2::new(right - BUTTON, rect.top() + edge), Vec2::splat(BUTTON))
-    };
-    let mut wish = ui_kit::close_button(&mut window::part(ui, "still_close", slot(0), 1.0), BUTTON).clicked().then_some(Wish::Close);
-    let star = slot(2);
-    let (icon, tint, tip) = if about.favorite {
-        (icons::FAVORITE, color::FAVORITE, "Remove from favorites")
-    } else {
-        (icons::FAVORITE_OUTLINE, color::TEXT_MUTED, "Add to favorites")
-    };
-    let starred = ui_kit::icon_button(&mut window::part(ui, "still_star", star, 1.0), icon, BUTTON, 18.0, tint);
-    if starred.on_hover_text(tr_ui(tip)).clicked() {
-        wish = Some(Wish::Favorite);
-    }
-    let more = slot(1);
-    if ui_kit::icon_button(&mut window::part(ui, "still_more", more, 1.0), icons::MORE, BUTTON, 18.0, color::TEXT_MUTED).clicked() {
+fn bar(ui: &mut Ui, state: &mut RewarpUiState, still: &mut Still, about: &About, at: Rect) -> Option<Wish> {
+    let bar = bar::frame(ui, state, at, Some(about.favorite));
+    if let Some(more) = bar.more.filter(Response::clicked) {
         widgets::forget_menu(ui.ctx(), Id::new(MENU));
-        still.menu = Some(Pos2::new(more.right() - MENU_W, more.bottom() + 4.0));
+        still.menu = Some(more.rect.right_bottom() + Vec2::new(-MENU_W, 4.0));
     }
-    let words = Rect::from_min_max(Pos2::new(rect.left() + PAD, rect.top()), Pos2::new((star.left() - PAD).max(rect.left() + PAD), rect.bottom()));
-    let line = |top: f32, height: f32| Rect::from_min_max(Pos2::new(words.left(), top), Pos2::new(words.right(), top + height));
-    let middle = rect.center().y;
-    wish = wish.or(name(ui, still, about, line(middle - 22.0, 22.0)));
-
-    let below = line(middle, 20.0);
-    let mut left = below.left();
-    if !crate::ui::pages::is_unknown_game(&about.game) {
-        let icon = Rect::from_min_size(Pos2::new(left, below.center().y - 8.0), Vec2::splat(16.0));
-        paint_game_badge(ui, state, icon, &about.game, color::TEXT_MUTED);
-        left = icon.right() + 7.0;
+    let named = name(ui, still, about, bar.name);
+    bar::details(ui, state, &about.game, &about.details, bar.details);
+    if bar.back {
+        Some(Wish::Close)
+    } else if bar.star {
+        Some(Wish::Favorite)
+    } else {
+        named
     }
-    let shown = fit_text_width(ui.painter(), &about.details, text::body(), below.right() - left);
-    ui.painter().text(Pos2::new(left, below.center().y), egui::Align2::LEFT_CENTER, shown, text::body(), color::TEXT_MUTED);
-    wish
 }
 
 /// The name; a click on it changes it.

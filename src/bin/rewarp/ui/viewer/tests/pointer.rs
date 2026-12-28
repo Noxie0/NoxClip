@@ -44,7 +44,7 @@ fn the_play_button_and_space() {
     // Paused, so the bar shows: its first button is 30 wide, 12 from the left.
     v.frame(vec![]);
     v.frame(vec![]);
-    v.click(Pos2::new(144.0 + 27.0, 622.0 - 24.0));
+    v.click(Pos2::new(151.0 + 27.0, 622.0 - 24.0));
     assert!(v.state.player.playing);
 }
 
@@ -97,7 +97,7 @@ fn dragging_the_line_seeks_and_holds_the_controls() {
     v.frame(vec![]);
     let flag = Id::new(("player_scrub_drag", 2_i64));
     let dragged = |v: &Viewer| v.ctx.data(|d| d.get_temp::<bool>(flag)).unwrap_or(false);
-    let at = |frac: f32| Pos2::new(144.0 + 992.0 * frac, 622.0 - 48.0);
+    let at = |frac: f32| Pos2::new(151.0 + 978.0 * frac, 622.0 - 48.0);
     v.frame(vec![Event::PointerMoved(at(0.2))]);
     v.frame(vec![button(at(0.2), true)]);
     v.frame(vec![Event::PointerMoved(at(0.5))]);
@@ -186,7 +186,7 @@ fn the_backdrop_is_asked_for_once_and_waits_shortly() {
     let commands = |v: &Viewer| v.out.viewport_output.values().next().unwrap().commands.clone();
     assert!(commands(&v).contains(&ViewportCommand::Screenshot));
     assert!(v.find("Compress").is_none());
-    let image = Arc::new(egui::ColorImage::new([128, 80], Color32::GRAY));
+    let image = Arc::new(egui::ColorImage::new([1280, 800], Color32::GRAY));
     v.frame(vec![Event::Screenshot { viewport_id: egui::ViewportId::ROOT, image }]);
     assert!(v.state.viewer.backdrop.is_some());
     v.frame(vec![]);
@@ -260,7 +260,7 @@ fn an_upright_clip_keeps_its_controls_inside_the_picture() {
     v.key(Key::Space);
     v.frame(vec![]);
     v.frame(vec![]);
-    let picture = Rect::from_center_size(Pos2::new(640.0, 343.0), Vec2::new(314.0, 558.0));
+    let picture = Rect::from_center_size(Pos2::new(640.0, 347.0), Vec2::new(310.0, 550.0));
     for icon in [icons::PLAY, icons::AUDIO, "1x"] {
         assert!(picture.contains(v.find(icon).expect(icon)), "{icon}");
     }

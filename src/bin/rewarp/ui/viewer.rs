@@ -7,6 +7,7 @@ mod action_row;
 pub(in crate::ui) mod actions;
 mod arrows;
 mod backdrop;
+mod bar;
 pub(crate) mod compress;
 mod controls;
 mod copy_job;
@@ -15,7 +16,6 @@ pub(crate) mod film;
 mod fit;
 pub(crate) mod full_motion;
 mod fullscreen;
-mod header;
 mod hud;
 mod keys;
 mod layout;
@@ -174,7 +174,3 @@ pub(in crate::ui) fn format_kbps(kbps: u32) -> String {
     }
 }
 
-/// The video fills the lower part of the card, so only its bottom is rounded.
-fn video_rounding(radius: f32) -> Rounding {
-    Rounding { nw: 0.0, ne: 0.0, sw: radius, se: radius }
-}
