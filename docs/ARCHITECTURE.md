@@ -61,7 +61,7 @@ Shared by all three binaries.
 | `player` | Video playback for the clip viewer, editor and previews. Public API re-exported from `player/mod.rs`. |
 | `player::decoder`, `worker` | `VideoDecoder`, the UI's handle, and the playback thread behind it (clock, A/V sync, seeking; its sound in `worker/sound`). |
 | `player::video_reader`, `blitter` | Reads a clip's pictures, on the GPU or (`open_cpu`, for thumbnails) on the CPU; scaling on the GPU and zero-copy frames. |
-| `player::audio_decode`, `audio_mix` | Decoding audio tracks to PCM; mixing them with ramped gains and the limiter. |
+| `player::audio_decode`, `audio_mix` | Decoding audio tracks to PCM; mixing them with ramped gains. |
 | `player::stills`, `filmstrip` | Thumbnails, posters and warm-up; the pictures of the trim strip. |
 | `player::pixels`, `frame_pool` | Pixel format conversion on the CPU; picture memory that goes round (`recycle` gives it back). |
 | `player::room` | How many videos are open at once: new ones wait while earlier ones are still closing, but never for ever. Whatever opens videos waits there and ends them with `call_off`. |
@@ -83,7 +83,11 @@ Shared by all three binaries.
 | `audio::mic_meter` | Live level for "Test microphone"; closes itself when nobody reads it. |
 | `player::scrub` | Frame-exact pictures for dragging and hovering (viewer, strip, library cards). The player only seeks when the pointer rests. |
 | `audio::out` | The one stream everything is played through (clips, UI sounds). Fades inside the mix; never reset the device. |
-| `audio::mic_fx` | Microphone noise reduction (RNNoise) and the push-to-talk gate. |
+| `audio::stream`, `listener`, `program` | One recorded sound. A thread of its own takes it from Windows, which keeps no more than 30 ms of a program. Whatever comes after it can take its time. |
+| `audio::pending`, `track` | Several sounds, lined up by when they were heard and added up to one track; its place in time. |
+| `audio::gate` | The microphone's switch and push to talk. Applied where its sound comes in, so nothing said before counts. |
+| `audio::mic_fx`, `denoise`, `sides` | The microphone: noise reduction (RNNoise), and those that use only one side. |
+| `audio::limiter` | Turns sounds that are too loud together down for a moment. Used wherever sounds are added up while recording, playing or exporting. |
 | `test_dir` | Tests only: a folder that removes itself. |
 | `auto_clip` | All builds understand existing marks and montages. With `auto-clips`, highlights (kill, multikill, ace, round won) from League's Live Client Data (`league`, read with WinHTTP in `live_client`) and Valve's Game State Integration (`gsi`; its cfg file in the game, `gsi_files`); `Combiner` makes one clip of a multikill. |
 | `updater`, `discord_rpc`, `log`, `app_icon` | Update checks, Discord status, logging, icons. |

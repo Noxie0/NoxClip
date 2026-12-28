@@ -1,14 +1,22 @@
 //! Records the game, chosen programs and the microphone, each on its own
 //! track, and copes with programs and devices that come and go.
 
+mod denoise;
 mod devices;
+pub mod gate;
 pub(crate) mod limiter;
+mod listener;
+#[cfg(test)]
+mod live;
 pub mod mic_fx;
 pub mod mic_meter;
 pub mod out;
 pub mod own_sounds;
+mod pending;
+mod program;
 mod routing;
 mod sessions;
+mod sides;
 mod sounds;
 mod stream;
 mod track;
@@ -16,17 +24,15 @@ mod track;
 pub use devices::{enumerate_input_devices, enumerate_output_devices, full_name, DEFAULT_INPUT, DEFAULT_OUTPUT};
 pub use sounds::{play, preview_sound, set_sounds, Chime};
 pub(crate) use stream::f32_48k;
-pub use stream::{skipped, SoundStream};
+pub use stream::SoundStream;
 
 use std::time::{Duration, Instant};
-
-use windows::Win32::Foundation::{HANDLE, WAIT_FAILED};
-use windows::Win32::System::Threading::WaitForMultipleObjects;
 
 use crate::config::{AppConfig, APP_TRACKS};
 use crate::audio::mic_fx::MicFx;
 use crate::ring_buffer::{EncodedPacket, PacketTrack};
 use devices::Way;
+use gate::{Gate, Talks};
 use routing::{volume_of, GameRoute, Plan};
 use sessions::{Fix, SessionScan, SilenceWatch};
 use track::{Clock, Track};
@@ -38,8 +44,8 @@ const DEVICE_AGAIN: Duration = Duration::from_secs(2);
 const PROGRAM_AGAIN: Duration = Duration::from_secs(30);
 /// A shorter time without sound says nothing.
 const LISTEN_AT_LEAST: Duration = Duration::from_secs(1);
-/// The most events Windows can wait for at once.
-const MAX_EVENTS: usize = 64;
+/// So long the last words of a microphone that is switched off can take.
+const LAST_WORDS: Duration = Duration::from_millis(500);
 
 /// Names of the programs that make sound right now.
 pub fn enumerate_active_audio_apps() -> Vec<String> {
@@ -81,14 +87,9 @@ struct Game {
     root: u32,
 }
 
-impl Default for AudioCaptureManager {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl AudioCaptureManager {
-    pub fn new() -> Self {
+    /// `talks`: for push to talk.
+    pub fn new(talks: Talks) -> Self {
         Self {
             fell_back: false,
             apps: Vec::new(),
@@ -104,7 +105,7 @@ impl AudioCaptureManager {
             silence: SilenceWatch::default(),
             listening_since: None,
             programs: std::array::from_fn(|slot| ProgramTrack::new(PacketTrack::AppAudio(slot as u8))),
-            microphone: Microphone::new(),
+            microphone: Microphone::new(talks),
         }
     }
 
@@ -127,7 +128,7 @@ impl AudioCaptureManager {
         self.game_tries.forget();
         self.listening_since = None;
         self.programs.iter_mut().for_each(ProgramTrack::clear);
-        self.microphone = Microphone::new();
+        self.microphone = Microphone::new(self.microphone.talks.clone());
     }
 
     /// The game, where it has to be told from other programs.
@@ -182,33 +183,17 @@ impl AudioCaptureManager {
         lost
     }
 
-    /// Sleeps until a stream has new sound or the time is over.
-    pub fn wait(&self, at_most_ms: u32) {
-        let mut events = [HANDLE::default(); MAX_EVENTS];
-        let mut count = 0;
-        for (slot, stream) in events.iter_mut().zip(self.streams()) {
-            *slot = stream.event();
-            count += 1;
-        }
-        let events = events.get(..count).unwrap_or_default();
-        // SAFETY: the streams own the events and are borrowed meanwhile.
-        let waited = !events.is_empty()
-            && unsafe { WaitForMultipleObjects(events, false, at_most_ms) } != WAIT_FAILED;
-        if !waited {
-            std::thread::sleep(Duration::from_millis(at_most_ms.into()));
-        }
-    }
-
-    /// All sound since the last call, at most one packet for each track.
-    pub fn read(&mut self, cfg: &AppConfig, now: i64) -> Vec<EncodedPacket> {
+    /// All sound since the last call, at most one packet for each track. The
+    /// streams gather it by themselves, so it can wait.
+    pub fn read(&mut self, cfg: &AppConfig) -> Vec<EncodedPacket> {
         let the_game = self.playing.as_ref().map(|game| game.root);
         let volume = |stream: &SoundStream| volume_of(&cfg.sound, the_game, stream.program, stream.only);
-        let game = self.game.read(volume, now);
+        let game = self.game.read(volume);
         let mut packets: Vec<EncodedPacket> = game.into_iter().collect();
         for (program, app) in self.programs.iter_mut().zip(cfg.sound.apps()) {
-            packets.extend(program.track.read(|_| app.volume, now));
+            packets.extend(program.track.read(|_| app.volume));
         }
-        packets.extend(self.microphone.read(cfg, now));
+        packets.extend(self.microphone.read(cfg));
         packets
     }
 
@@ -465,16 +450,20 @@ struct Microphone {
     stream: Option<SoundStream>,
     device: Option<String>,
     tried: Option<Instant>,
+    off_since: Option<Instant>,
+    talks: Talks,
     effects: MicFx,
     clock: Clock,
 }
 
 impl Microphone {
-    fn new() -> Self {
+    fn new(talks: Talks) -> Self {
         Self {
             stream: None,
             device: None,
             tried: None,
+            off_since: None,
+            talks,
             effects: MicFx::default(),
             clock: Clock::new(PacketTrack::MicAudio),
         }
@@ -483,42 +472,51 @@ impl Microphone {
     /// Only open while it is on: an open microphone shows as in use, and turns
     /// the sound of Bluetooth headphones into that of a phone call.
     fn update(&mut self, chosen: &str, on: bool) {
+        if self.stream.as_ref().is_some_and(|stream| stream.lost) {
+            self.close();
+        }
         if !on {
-            // It fades out first and is closed the next time.
-            if self.effects.is_off() {
-                self.stream = None;
+            // The last words come first, so it is closed the next time.
+            let since = *self.off_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= LAST_WORDS {
+                self.close();
                 self.tried = None;
             }
             return;
         }
+        self.off_since = None;
         let device = devices::wanted(Way::In, chosen);
-        if self.stream.as_ref().is_some_and(|stream| stream.lost) {
-            self.stream = None;
-        }
         let settled = self.stream.is_some() || !is_over(self.tried, DEVICE_AGAIN);
         if self.device == device && settled {
             return;
         }
         // Closed first: some drivers allow only one stream at a time.
-        self.stream = None;
-        self.stream = device.as_deref().and_then(SoundStream::of_microphone);
+        self.close();
+        let gate = || Some(Gate::new(self.talks.clone()));
+        self.stream = device.as_deref().and_then(|id| SoundStream::of_microphone(id, gate()));
         self.device = device;
         self.tried = Some(Instant::now());
+    }
+
+    /// Nothing of it is left for the one that comes next.
+    fn close(&mut self) {
+        self.stream = None;
+        self.effects = MicFx::default();
         self.clock.restart();
     }
 
-    fn read(&mut self, cfg: &AppConfig, now: i64) -> Option<EncodedPacket> {
+    fn read(&mut self, cfg: &AppConfig) -> Option<EncodedPacket> {
         let gain = cfg.sound.mic.volume.min(100) as f32 / 100.0;
-        let raw = self.stream.as_mut()?.read(gain);
-        let pcm = self
-            .effects
-            .process(raw, cfg.sound.mic.noise_reduction, cfg.sound.mic.push_to_talk);
+        let (raw, ended) = self.stream.as_mut()?.read(gain);
+        let pcm = self.effects.process(raw, cfg.sound.mic.noise_reduction);
+        let held = track::length(self.effects.held());
+        let was_off = self.effects.is_off() && pcm.is_empty();
+        let packet = if was_off { None } else { self.clock.stamp(&pcm, ended - held) };
         if self.effects.is_off() {
             // The time while it is off must not be filled in later.
             self.clock.restart();
-            return None;
         }
-        self.clock.stamp(&pcm, now)
+        packet
     }
 }
 
@@ -638,20 +636,20 @@ mod tests {
         println!("as the game: {} at {:.3}", game.exe_name, game.peak);
         let mut cfg = AppConfig::default();
         cfg.sound.voice.on = false;
-        let mut sounds = AudioCaptureManager::new();
+        let mut sounds = AudioCaptureManager::new(std::sync::Arc::new(|| true));
         sounds.set_game(Some(game.root_pid));
         for (loud, rest) in [(100, 100), (100, 40), (0, 40), (100, 0)] {
             (cfg.sound.output_volume, cfg.sound.rest_volume) = (loud, rest);
             let (start, mut bytes, mut heard) = (Instant::now(), 0, [false; 2]);
             while start.elapsed() < Duration::from_millis(2200) {
                 sounds.refresh(&cfg);
-                for packet in sounds.read(&cfg, crate::win_ffi::qpc_now_100ns()) {
+                for packet in sounds.read(&cfg) {
                     bytes += usize::from(packet.track == PacketTrack::GameAudio) * packet.data.len();
                 }
                 for stream in &sounds.game.streams {
                     heard[usize::from(!(stream.only && stream.program == game.root_pid))] |= stream.heard;
                 }
-                sounds.wait(16);
+                std::thread::sleep(Duration::from_millis(20));
             }
             let streams = sounds.game.streams.len();
             println!("{loud}/{rest}: {:?}, {streams} streams, {:.2} s, heard game {} other {}", sounds.bound_route, bytes as f64 / 192_000.0, heard[0], heard[1]);

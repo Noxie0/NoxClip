@@ -1,30 +1,29 @@
-//! The thread that captures the sound.
+//! The thread that hands on the sound. The streams gather it on threads of
+//! their own, so nothing here has to be fast.
 
+use std::sync::atomic::AtomicI64;
 use std::sync::mpsc::SyncSender;
 
 use rewarp::win_ffi::is_rewarp_ui_open;
-use windows::core::w;
-use windows::Win32::System::Threading::{AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW};
 
 use super::talk_key::TalkKey;
 use super::*;
 
-/// Has Windows treat this thread as one that must not miss a beat, until it
-/// goes out of scope.
-struct ProAudio(Option<HANDLE>);
+/// When the last round began that has handed on its sound, in 100 ns. While
+/// nothing is recorded there is none to wait for.
+static HANDED_ON: AtomicI64 = AtomicI64::new(i64::MAX);
 
-impl ProAudio {
-    fn start() -> Self {
-        let mut task = 0;
-        Self(unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task) }.ok())
-    }
-}
-
-impl Drop for ProAudio {
-    fn drop(&mut self) {
-        if let Some(h) = self.0 {
-            let _ = unsafe { AvRevertMmThreadCharacteristics(h) };
-        }
+/// Waits until the sound of now has been handed on. What ends with a key press
+/// would lack the last word otherwise: sound gets there later than it was
+/// heard, that of the microphone the most, as noise reduction holds it back.
+/// A device that is slow to open can hold up all of it.
+pub(super) fn wait_for_sound() {
+    const HELD_BACK: Duration = Duration::from_millis(150);
+    const AT_MOST: Duration = Duration::from_secs(2);
+    let (now, began) = (qpc_now_100ns(), Instant::now());
+    let enough = now + HELD_BACK.as_nanos() as i64 / 100;
+    while HANDED_ON.load(Ordering::Acquire) < enough && began.elapsed() < AT_MOST {
+        thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -32,9 +31,10 @@ pub(super) fn run_audio_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &impl 
     /// How often the settings learn what can be chosen there, while the
     /// window is open.
     const LIST: Duration = Duration::from_secs(4);
-    let _priority = ProAudio::start();
-    let mut sounds = AudioCaptureManager::new();
-    let mut talk = TalkKey::default();
+    rewarp::win_ffi::boost_current_thread_priority();
+    let talk = Arc::new(TalkKey::default());
+    let asked = talk.clone();
+    let mut sounds = AudioCaptureManager::new(Arc::new(move || asked.is_open()));
     let mut live: Option<Live> = None;
     let mut listed: Option<Instant> = None;
     while !stop() {
@@ -43,6 +43,9 @@ pub(super) fn run_audio_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &impl 
             sounds.set_game(game.and_then(rewarp::game_detector::shown_pid));
         }
         let capturing = live.as_ref().filter(|l| l.capturing);
+        if let Some(live) = capturing {
+            talk.set(&live.cfg);
+        }
         let lost = capturing.is_some_and(|l| sounds.refresh(&l.cfg));
         if listed.is_none_or(|t| t.elapsed() >= LIST) && is_rewarp_ui_open() {
             listed = Some(Instant::now());
@@ -50,6 +53,7 @@ pub(super) fn run_audio_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &impl 
         }
         let Some(live) = capturing else {
             sounds.clear();
+            HANDED_ON.store(i64::MAX, Ordering::Release);
             AUDIO_CHANGE.wait(Some(LIST));
             continue;
         };
@@ -59,18 +63,18 @@ pub(super) fn run_audio_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &impl 
         if std::mem::take(&mut sounds.fell_back) {
             tell(core, "Game audio: per-app capture unavailable, using system audio for this session");
         }
-        talk.look(&live.cfg);
-        let read = sounds.read(&live.cfg, qpc_now_100ns());
+        let began = qpc_now_100ns();
+        let read = sounds.read(&live.cfg);
         if !read.is_empty() {
-            if packets.try_send(SinkMsg::Packets(read)).is_err() {
-                rewarp::audio::skipped("the recorder was busy");
-            }
+            let _ = packets.send(SinkMsg::Packets(read));
         }
-        sounds.wait(16);
+        HANDED_ON.store(began, Ordering::Release);
+        thread::sleep(Duration::from_millis(20));
     }
+    HANDED_ON.store(i64::MAX, Ordering::Release);
 }
 
-/// Never waits for the core: sound would be missing.
+/// Never waits for the core: the sound would be late.
 fn tell(core: &Mutex<DaemonCore>, what: &str) {
     if let Ok(mut g) = core.try_lock() {
         g.push_event(what);
@@ -81,5 +85,31 @@ fn list_sounds(core: &Arc<Mutex<DaemonCore>>, apps: Vec<String>) {
     let (outputs, inputs) = (enumerate_output_devices(), enumerate_input_devices());
     if let Ok(mut g) = core.try_lock() {
         g.set_sounds(outputs, inputs, apps);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_end_waits_for_the_sound_before_it_but_not_for_ever() {
+        let waited = || {
+            let began = Instant::now();
+            wait_for_sound();
+            began.elapsed().as_millis()
+        };
+        assert!(waited() < 100, "nothing is recorded");
+        // As while a device is opened.
+        HANDED_ON.store(qpc_now_100ns(), Ordering::Release);
+        thread::scope(|s| {
+            s.spawn(|| {
+                thread::sleep(Duration::from_millis(500));
+                HANDED_ON.store(qpc_now_100ns(), Ordering::Release);
+            });
+            assert!((490..1_500).contains(&waited()));
+        });
+        assert!((1_990..).contains(&waited()));
+        HANDED_ON.store(i64::MAX, Ordering::Release);
     }
 }

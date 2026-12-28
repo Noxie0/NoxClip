@@ -21,7 +21,7 @@ use rewarp::library::{ClipLibrary, ClipRecord};
 use rewarp::recorder::RecordingSpooler;
 use rewarp::ring_buffer::{CompressedRingBuffer, StreamFormat};
 use rewarp::win_ffi::{qpc_now_100ns, unix_now_secs};
-use rewarp::{log, audio::mic_fx};
+use rewarp::{audio::gate, log};
 
 use super::hardware::{effective_config, replay_budget};
 use super::lifecycle::Background;
@@ -510,7 +510,7 @@ impl DaemonCore {
 
     pub(super) fn set_microphone(&mut self, on: bool) {
         self.config.sound.mic.on = on;
-        mic_fx::set_mic_on(on);
+        gate::set_mic_on(on);
         self.save_settings();
         play(if on { Chime::MicOn } else { Chime::MicOff });
     }

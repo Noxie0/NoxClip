@@ -19,6 +19,7 @@ use rewarp::recorder::{remove_spool, spool_dir, RecordingSpooler, SpoolMeta};
 use rewarp::ring_buffer::StreamFormat;
 use rewarp::win_ffi::unix_now_secs;
 
+use super::audio_loop::wait_for_sound;
 use super::capture_loop::FORCE_IDR_REQUEST;
 use super::core::{hold, Core, DaemonCore, Phase, DESKTOP};
 use super::lifecycle::Claim;
@@ -55,8 +56,9 @@ pub(super) fn toggle_recording(core: &Core) -> Result<String, String> {
         Phase::Idle => {}
     }
     if c.is_recording() {
-        let spooler = stop_recording_locked(&mut c);
         drop(c);
+        wait_for_sound();
+        let spooler = stop_recording_locked(&mut hold(core));
         finish_recording(core, spooler);
         return Ok("Stopping recording...".into());
     }

@@ -7,7 +7,7 @@ use rewarp::audio::{enumerate_input_devices, enumerate_output_devices, full_name
 use rewarp::capture::detect_hardware;
 use rewarp::config::AppConfig;
 use rewarp::library::ClipLibrary;
-use rewarp::{log, audio::mic_fx, report};
+use rewarp::{audio::gate, log, report};
 
 use super::{DaemonCore, DESKTOP};
 use crate::hardware::{describe, sanitize_config_for_hardware, use_measurement};
@@ -18,7 +18,7 @@ impl DaemonCore {
     pub(crate) fn new() -> Self {
         let data_dir = AppConfig::app_data_dir();
         let mut config = AppConfig::load_from_dir(&data_dir);
-        mic_fx::set_mic_on(config.sound.mic.on);
+        gate::set_mic_on(config.sound.mic.on);
         set_sounds(&config);
 
         let mut hardware = detect_hardware(&config.video.gpu);

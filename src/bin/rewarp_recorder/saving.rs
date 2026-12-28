@@ -17,6 +17,7 @@ use rewarp::log;
 use rewarp::ring_buffer::{useful_parts, Footage, FootagePart};
 use rewarp::win_ffi::unix_now_secs;
 
+use super::audio_loop::wait_for_sound;
 use super::core::{hold, with_library, Core, DaemonCore, PacketSink, TICKS_PER_SEC};
 use super::lifecycle::{in_background, wait_for_more};
 
@@ -55,7 +56,7 @@ impl Drop for SaveInFlightGuard {
 struct Wanted {
     game: String,
     live: AppConfig,
-    /// What there was at that moment. Only if there is a wait.
+    /// What there was when the key was pressed.
     so_far: Option<Footage>,
 }
 
@@ -85,9 +86,7 @@ pub(super) fn trigger_save_clip(core: &Core) -> Result<String, String> {
         let extra_secs = wanted.live.replay.after_secs.min(MAX_POST_CLIP_SECS);
         (extra_secs, wanted, c.packet_sink.clone())
     };
-    if extra_secs > 0 {
-        wanted.so_far = Some(hold(&sink).ring_buffer.footage());
-    }
+    wanted.so_far = Some(hold(&sink).ring_buffer.footage());
     play(Chime::Clip);
     in_background(core, "collect clip", |e| format!("Save failed: {e}"), move |core| {
         let _claim = claim;
@@ -128,6 +127,7 @@ fn save_wanted(core: &Core, wanted: Wanted, title: Option<String>) -> Result<(),
         };
         (job, c.packet_sink.clone())
     };
+    wait_for_sound();
     let parts = match so_far {
         Some(so_far) => footage_with(&sink, &live, so_far)?,
         None => collect_footage(&sink, live.total_replay_window_secs(), FOOTAGE_WAIT)?,
@@ -433,6 +433,21 @@ mod tests {
         core.wait_for_saves();
         let clips = core.hold().snapshot().library.clips;
         assert_eq!((clips.len(), clips[0].secs, clips[0].game.as_str()), (1, 4.0, "Quake"));
+    }
+
+    #[test]
+    fn a_replay_turned_off_right_after_the_key_costs_nothing() {
+        let _turn = one_at_a_time();
+        for _ in 0..20 {
+            let core = TestCore::new();
+            core.hold().track_game(&game(1, "Quake"));
+            core.fill_buffer(4);
+            trigger_save_clip(&core.arc()).unwrap();
+            core.hold().set_replay(false);
+            core.wait_for_saves();
+            let clips = core.hold().snapshot().library.clips;
+            assert_eq!((clips.len(), clips[0].secs), (1, 4.0));
+        }
     }
 
     #[test]
