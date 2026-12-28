@@ -3,10 +3,15 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use rewarp::recorder::{leftover_spools, put_aside_spools_without_details};
 
+use crate::core::hold;
+
 const FILE: &str = "recording-folders.txt";
+/// Held from reading the file to writing it.
+static CHANGES: Mutex<()> = Mutex::new(());
 
 /// Call it when the clips folder changes. A recording may still run in the old
 /// one, or wait there to be saved.
@@ -14,6 +19,7 @@ pub(crate) fn left_folder(data_dir: &Path, folder: &Path) {
     if leftover_spools(folder).is_empty() {
         return;
     }
+    let _alone = hold(&CHANGES);
     let mut folders = remembered(data_dir);
     if !folders.iter().any(|f| f == folder) {
         folders.push(folder.to_path_buf());

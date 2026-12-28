@@ -286,10 +286,15 @@ impl DaemonCore {
         self.clips_folder_left(&old);
     }
 
-    /// A recording may still be on its way in the folder used until now.
+    /// A recording may still be on its way in the folder used until now. Looked
+    /// for elsewhere, as its drive may take a while to answer.
     pub(super) fn clips_folder_left(&self, old: &str) {
         if old != self.config.library.folder {
-            left_folder(&self.data_dir, Path::new(old));
+            let (work, data_dir, old) = (self.background.begin(), self.data_dir.clone(), PathBuf::from(old));
+            std::thread::spawn(move || {
+                let _work = work;
+                left_folder(&data_dir, &old);
+            });
         }
     }
 

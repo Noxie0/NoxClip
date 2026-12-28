@@ -496,6 +496,7 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("Windows uses this shortcut. Choose another one.", "Windows nutzt diese Tastenkombination. Wähle eine andere.", "Τα Windows χρησιμοποιούν αυτή τη συντόμευση. Διάλεξε άλλη."),
     ("Another app uses this key. Choose another one.", "Ein anderes Programm nutzt diese Taste. Wähle eine andere.", "Άλλη εφαρμογή χρησιμοποιεί αυτό το πλήκτρο. Διάλεξε άλλο."),
     ("Hotkey already in use", "Tastenkürzel schon belegt", "Η συντόμευση χρησιμοποιείται ήδη"),
+    ("Can't use this folder. Choose another one.", "Dieser Ordner geht nicht. Wähle einen anderen.", "Αυτός ο φάκελος δεν μπορεί να χρησιμοποιηθεί. Διάλεξε άλλον."),
     ("Another app uses it. Choose another one in the Hotkeys settings.", "Ein anderes Programm nutzt es. Wähle ein anderes in den Einstellungen unter Tastenkürzel.", "Τη χρησιμοποιεί άλλη εφαρμογή. Διάλεξε άλλη στις ρυθμίσεις, στις Συντομεύσεις."),
     ("Change hotkey", "Tastenkürzel ändern", "Αλλαγή συντόμευσης"),
     ("AV1", "AV1", "AV1"),

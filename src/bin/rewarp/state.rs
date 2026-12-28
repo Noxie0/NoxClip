@@ -23,7 +23,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
 
 use egui::{ColorImage, TextureHandle};
-use rewarp::config::Hotkey;
+use rewarp::config::{AppConfig, Hotkey};
 use rewarp::ipc::{RecorderState, Request};
 use rewarp::library::ClipRecord;
 use rewarp::player::VideoDecoder;
@@ -323,6 +323,15 @@ impl RewarpUiState {
     pub fn pick_clips_folder(&mut self, now_secs: f64) {
         let current = &self.snapshot.config.library.folder;
         if let Some(path) = rewarp::win_ffi::pick_folder_dialog(current) {
+            self.use_clips_folder(path, now_secs);
+        }
+    }
+
+    /// Any but those of Rewarp itself, where it removes old files.
+    fn use_clips_folder(&mut self, path: String, now_secs: f64) {
+        if rewarp::library::is_inside(&AppConfig::app_data_dir(), Path::new(&path)) {
+            self.banner = Some(("Can't use this folder. Choose another one.".to_owned(), now_secs));
+        } else {
             self.dispatch_ipc(Request::MoveLibrary { to: path }, now_secs);
         }
     }

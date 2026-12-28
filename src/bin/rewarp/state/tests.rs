@@ -383,6 +383,20 @@ fn settings_changed_during_a_move_keep_the_new_folder() {
 }
 
 #[test]
+fn clips_are_never_put_where_rewarp_removes_old_files() {
+    let (mut state, recorder) = test_state();
+    let own = AppConfig::app_data_dir();
+    let before = state.snapshot.config.library.folder.clone();
+    for folder in [own.clone(), own.join("exports")] {
+        state.use_clips_folder(folder.to_string_lossy().into_owned(), 0.0);
+        assert!(state.banner.take().is_some() && recorder.requests.try_recv().is_err());
+        assert_eq!(state.snapshot.config.library.folder, before);
+    }
+    state.use_clips_folder("D:/clips".into(), 0.0);
+    assert!(matches!(recorder.next().request, Request::MoveLibrary { to } if to == "D:/clips"));
+}
+
+#[test]
 fn settings_wait_for_a_backup_and_keep_what_it_brings() {
     let (mut state, recorder) = test_state();
     let ctx = egui::Context::default();
