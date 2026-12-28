@@ -1,16 +1,24 @@
-Safer updates and fewer background starts.
+Better sound, faster app window, new Setup and fewer false positives.
+
+### New
+- New Setup and uninstaller
+- Message when another app already uses your hotkey
 
 ### Improved
-- App window no longer started in the background when Windows starts
-- Hotkeys no longer need to read every key press
-- Rewarp no longer changes folder permissions or creates Windows tasks
-- Recorder no longer changes the Windows startup list
-- Rewarp only offers itself for Win + Shift + S when you ask for it in Screenshots settings
-- VirusTotal scan of the app and the recorder, not only the installer
+- App window uses less memory, processor and graphics power
+- Background noise reduction for the microphone
+- Microphone and app tracks in better quality
+- Bitrate in kbps instead of MB per clip in Video settings
+- Hotkeys no longer read the keyboard
+- Win + Shift + S is now set up in Screenshots settings
 
 ### Fixed
-- Setup closing programs with the same name in other folders
-- Setup waiting for or closing BioBuch's Rewind when updating from our old Rewind
+- False positives on VirusTotal
+- Crackling and missing sound while the PC is busy
+- Distorted sound in loud clips
+- Microphones heard on only one side
+- App window opening small instead of maximized or in full screen
+- Possible fix for the PC slowing down while the app window is open
 
 **To install or update:** run `Rewarp-Setup-x64.exe` below, or click the bell in the app. Your clips and settings stay.
 
