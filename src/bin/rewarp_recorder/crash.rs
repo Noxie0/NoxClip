@@ -3,8 +3,6 @@
 //! is handled by `supervised`, and footage that was being recorded by
 //! `recover_interrupted_recordings` at the new start.
 
-use std::os::windows::process::CommandExt;
-
 use super::*;
 
 /// One that crashes sooner would most likely do so again and again. So there is
@@ -81,8 +79,7 @@ unsafe extern "system" fn crashed(what: *const *const u32) -> i32 {
         if !ending {
             let how = next_start(started.elapsed(), restarts(std::env::args()).unwrap_or(0));
             // Waits for this one to be gone.
-            const NO_WINDOW: u32 = 0x0800_0000;
-            let _ = std::process::Command::new(exe).arg(how).creation_flags(NO_WINDOW).spawn();
+            let _ = std::process::Command::new(exe).arg(how).spawn();
         }
         let code = if what.is_null() || (*what).is_null() { 0 } else { **what };
         // Last, and on another thread: the log may be in use by the one that crashed.
@@ -105,9 +102,9 @@ mod tests {
     #[test]
     fn after_early_crashes_the_pauses_get_longer_but_it_never_gives_up() {
         let args = |all: &[&str]| restarts(all.iter().map(|a| (*a).to_owned()));
-        assert_eq!(args(&["rewarp-recorder.exe"]), None);
-        assert_eq!(args(&["rewarp-recorder.exe", "--restart"]), Some(0));
-        assert_eq!(args(&["rewarp-recorder.exe", "--restart=2"]), Some(2));
+        assert_eq!(args(&["noxclip-recorder.exe"]), None);
+        assert_eq!(args(&["noxclip-recorder.exe", "--restart"]), Some(0));
+        assert_eq!(args(&["noxclip-recorder.exe", "--restart=2"]), Some(2));
         let soon = Duration::from_secs(5);
         let mut early = 0;
         let mut waited = Vec::new();

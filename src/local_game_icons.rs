@@ -145,7 +145,7 @@ fn work(jobs: Receiver<Job>) {
     let folder = icon_folder();
     for job in jobs {
         let program = crate::game_detector::shown_pid(job.window)
-            .and_then(crate::game_detector::game_program_path);
+            .and_then(crate::game_detector::program_path);
         if let Some(program) = program {
             save_program_icon(&icon_file(&folder, &job.name), &program);
         }

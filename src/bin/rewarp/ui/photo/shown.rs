@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use rewarp::photo::{self, Photo};
+use rewarp::ui_kit::{replace_picture, show_picture};
 
 use super::{fitted, look_of, pixels, PhotoEditor, Preview, PREVIEW};
 
@@ -54,7 +55,7 @@ impl PhotoEditor {
                     if w.max(h) <= most {
                         texture.set_partial([part[0] as usize, part[1] as usize], pixels(&new), options);
                     } else {
-                        texture.set(fitted(&self.shown, most), options);
+                        replace_picture(texture, fitted(&self.shown, most), options);
                     }
                 }
                 self.drawn = Some(now.clone());
@@ -69,11 +70,7 @@ impl PhotoEditor {
         if !(same_base && self.drawn.as_ref().is_some_and(|d| d.marks == now.marks)) {
             self.shown = photo::draw_part(now, &self.base, [0, 0, w, h]);
         }
-        let picture = fitted(&self.shown, most);
-        match &mut self.texture {
-            Some(texture) => texture.set(picture, options),
-            None => self.texture = Some(ctx.load_texture("photo", picture, options)),
-        }
+        show_picture(ctx, &mut self.texture, "photo", fitted(&self.shown, most), options);
         self.drawings += 1;
         self.drawn = Some(now.clone());
     }
@@ -100,7 +97,7 @@ impl PhotoEditor {
                 shown = photo::draw_part(&now.scaled(small, (w, h)), &shown, [0, 0, w, h]);
             }
             if let Some(texture) = &mut self.texture {
-                texture.set(pixels(&shown), look_of(false));
+                replace_picture(texture, pixels(&shown), look_of(false));
             }
             self.drawn = None;
         }

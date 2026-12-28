@@ -172,12 +172,16 @@ impl CheckedInstaller {
 
 /// Downloads the programs of `info` and checks them. Blocks until that is done.
 pub fn download_installer(info: &ReleaseInfo) -> Result<CheckedInstaller, String> {
-    if info.installer.is_none() {
+    let by_hand = match &info.installer {
+        None => Some(NO_INSTALLER),
+        Some(_) if needs_admin(&own_folder()) => Some(NEEDS_ADMIN),
+        Some(_) => None,
+    };
+    if let Some(why) = by_hand {
         open_url(page_or_default(Some(&info.page)));
-        return Err(format!("{NO_INSTALLER}; opened Releases page."));
+        return Err(why.to_owned());
     }
-    let folder = own_folder();
-    let result = if needs_admin(&folder) { Err(NEEDS_ADMIN.to_owned()) } else { install(info, &updates_dir()) };
+    let result = install(info, &updates_dir());
     if let Err(why) = &result {
         log::warn("updater", why);
     }

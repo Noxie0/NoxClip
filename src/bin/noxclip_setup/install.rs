@@ -13,13 +13,13 @@ use std::time::{Duration, Instant};
 use rewarp::config::AppConfig;
 use rewarp::installed::{self, SETUP_EXE};
 use rewarp::ipc::RECORDER_EXE;
-use rewarp::self_update::{self, APP_EXE};
+use rewarp::self_update::{self, remove_replaced, APP_EXE};
 use rewarp::updater::{self, ReleaseInfo};
 use rewarp::win_ffi::{
-    can_be_admin, is_elevated, keep_from_starting, set_start_with_windows, start_as_admin, start_as_user, start_task_for, to_wide_null,
+    can_be_admin, is_elevated, set_start_with_windows, start_as_admin, start_as_user, start_task_for, to_wide_null,
     STARTUP_NAME,
 };
-use rewarp::{old_name, scripted, stats};
+use rewarp::{scripted, stats};
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Shell::{FOLDERID_Desktop, IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT};
@@ -123,12 +123,9 @@ fn found() -> Option<Target> {
     [beside, installed::folder(), Some(usual_dir())].into_iter().flatten().map(|dir| Target::at(&dir)).find(Target::exists)
 }
 
-/// The NoxClip that is installed, or the usual place for it. It starts with
-/// Windows if it did before, also after it was removed with its settings kept.
+/// The NoxClip that is installed, or the usual place for it.
 pub fn find_target() -> Target {
-    let target = found().unwrap_or_else(|| Target::at(&asked_for().unwrap_or_else(usual_dir)));
-    let kept = settings_in(&data_dir(&target));
-    Target { start_with_windows: kept.is_none_or(|cfg| cfg.app.start_with_windows), ..target }
+    found().unwrap_or_else(|| Target::at(&asked_for().unwrap_or_else(usual_dir)))
 }
 
 fn settings_in(data: &Path) -> Option<AppConfig> {
@@ -297,12 +294,12 @@ fn put_everything(to: &Target, newer: Option<&ReleaseInfo>, progress: &AtomicU32
         }
         installed::register(&dir, &icon, &version);
     }
-    if !existed {
-        // A portable copy would take the place of the one that is installed.
-        first_settings(&data_dir(to), to.start_with_windows && !to.portable);
-        // What an earlier one left in Windows' list does not count. The
-        // recorder makes the entry anew if it is wanted.
-        let _ = keep_from_starting(&recorder);
+    // A portable copy would take the place of the one that is installed, and a
+    // check has nothing to do in Windows' list.
+    if !existed && !to.portable && scripted::var("REWARP_DEV_NAME").is_none() {
+        if let Err(e) = set_start_with_windows(to.start_with_windows, &recorder) {
+            rewarp::log::warn("installer", &e);
+        }
     }
     step(90);
     if start {
@@ -322,20 +319,6 @@ fn put_setup(dir: &Path) {
     }
     if let Err(e) = fs::copy(me, to) {
         rewarp::log::warn("installer", &format!("Setup was not kept: {e}"));
-    }
-}
-
-/// A new install starts with the choice made in Setup. The other settings from
-/// before stay as they were.
-fn first_settings(data: &Path, start_with_windows: bool) {
-    let kept = settings_in(data);
-    if kept.as_ref().is_some_and(|cfg| cfg.app.start_with_windows == start_with_windows) {
-        return;
-    }
-    let mut cfg = kept.unwrap_or_default();
-    cfg.app.start_with_windows = start_with_windows;
-    if let Err(e) = cfg.save_to_dir(data) {
-        rewarp::log::warn("installer", &format!("first settings not written: {e}"));
     }
 }
 
@@ -370,7 +353,6 @@ pub fn uninstall(keep: bool, progress: &AtomicU32, force: bool) -> Result<Option
     let ours = scripted::var("REWARP_DEV_NAME").is_none() && !target.portable;
     let mut left = None;
     if ours {
-        let _ = keep_from_starting(&recorder);
         let _ = set_start_with_windows(false, &recorder);
         rewarp::screenshot::app::withdraw(&recorder);
         if stats::helper::is_there() && stats::helper::remove().is_err() {
@@ -392,7 +374,7 @@ pub fn uninstall(keep: bool, progress: &AtomicU32, force: bool) -> Result<Option
     }
     step(85);
     let _ = fs::remove_file(dir.join(ICON));
-    old_name::remove_replaced(&dir);
+    remove_replaced(&dir);
     if !(keep && target.portable) {
         let _ = fs::remove_file(dir.join(PORTABLE));
     }
@@ -533,18 +515,6 @@ mod tests {
         cfg.save_to_dir(&dir).unwrap();
         forget_everything(&dir);
         assert!(!dir.exists());
-    }
-
-    #[test]
-    fn the_first_settings_keep_the_others() {
-        let dir = test_folder("first");
-        let mut cfg = AppConfig::default();
-        (cfg.keys.save_clip, cfg.app.start_with_windows) = ("F3".into(), false);
-        cfg.save_to_dir(&dir).unwrap();
-        first_settings(&dir, true);
-        let now = AppConfig::load_from_dir(&dir);
-        assert!(now.app.start_with_windows && now.keys.save_clip == "F3");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

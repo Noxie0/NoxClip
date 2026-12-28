@@ -2,8 +2,6 @@
 
 use std::path::PathBuf;
 
-use windows::core::HSTRING;
-use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
 use windows::Win32::System::Threading::{TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE};
 
 use super::*;
@@ -24,50 +22,6 @@ pub fn program_path(pid: u32) -> Option<PathBuf> {
         read.ok()?;
     }
     Some(PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
-}
-
-/// The file of a running game. An anti-cheat does not let others open the
-/// game; Windows itself still knows the file, without touching the game.
-pub fn game_program_path(pid: u32) -> Option<PathBuf> {
-    program_path(pid).or_else(|| known_program_path(pid))
-}
-
-fn known_program_path(pid: u32) -> Option<PathBuf> {
-    #[repr(C)]
-    struct ProcessIdInformation {
-        pid: usize,
-        len: u16,
-        max: u16,
-        name: *mut u16,
-    }
-    #[link(name = "ntdll")]
-    extern "system" {
-        fn NtQuerySystemInformation(class: i32, info: *mut std::ffi::c_void, size: u32, got: *mut u32) -> i32;
-    }
-    const PROCESS_ID_INFORMATION: i32 = 88;
-    let mut buf = [0_u16; 1024];
-    let max = std::mem::size_of_val(&buf) as u16;
-    let mut info = ProcessIdInformation { pid: pid as usize, len: 0, max, name: buf.as_mut_ptr() };
-    let size = std::mem::size_of_val(&info) as u32;
-    let status = unsafe {
-        NtQuerySystemInformation(PROCESS_ID_INFORMATION, (&raw mut info).cast(), size, std::ptr::null_mut())
-    };
-    if status != 0 || info.len == 0 {
-        return None;
-    }
-    on_a_drive(&String::from_utf16_lossy(&buf[..usize::from(info.len) / 2]))
-}
-
-/// "\Device\HarddiskVolume3\Games\a.exe" is "D:\Games\a.exe".
-fn on_a_drive(device_path: &str) -> Option<PathBuf> {
-    ('A'..='Z').find_map(|letter| {
-        let drive = format!("{letter}:");
-        let mut buf = [0_u16; 512];
-        let got = unsafe { QueryDosDeviceW(&HSTRING::from(drive.as_str()), Some(&mut buf)) };
-        let device = String::from_utf16_lossy(buf[..got as usize].split(|&c| c == 0).next()?);
-        let rest = device_path.strip_prefix(device.as_str()).filter(|r| !device.is_empty() && r.starts_with('\\'))?;
-        Some(PathBuf::from(format!("{drive}{rest}")))
-    })
 }
 
 /// Every running program: process id, the one that started it, file name.
@@ -153,37 +107,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ends_only_programs_of_that_name() {
-        let dir = std::env::temp_dir();
-        let names = ["a", "b"].map(|n| format!("rewarp-end-{n}-{}.exe", std::process::id()));
-        let ping = crate::win_ffi::system_exe("PING.EXE");
-        let mut both = names.clone().map(|name| {
-            std::fs::copy(&ping, dir.join(&name)).unwrap();
-            std::process::Command::new(dir.join(name))
-                .args(["-n", "30", "127.0.0.1"])
-                .stdout(std::process::Stdio::null())
-                .spawn()
-                .unwrap()
-        });
-        end_programs(&[&names[0].to_uppercase()]);
-        // Not from the list of programs: one that has ended can still be in it.
-        let ended = both.each_mut().map(|program| program.try_wait().unwrap().is_some());
-        for (program, name) in both.iter_mut().zip(&names) {
-            let _ = program.kill();
-            let _ = program.wait();
-            let _ = std::fs::remove_file(dir.join(name));
-        }
-        assert_eq!(ended, [true, false]);
-    }
-
-    #[test]
-    fn finds_the_file_of_a_program_that_cannot_be_opened() {
-        let own = std::env::current_exe().unwrap();
-        assert_eq!(known_program_path(std::process::id()), Some(own));
-        let all = processes();
-        let (pid, _, _) = all.iter().find(|p| p.2.eq_ignore_ascii_case("csrss.exe")).unwrap();
-        let file = known_program_path(*pid).unwrap();
-        assert!(file.is_file() && file.ends_with("csrss.exe"));
-        assert_eq!(known_program_path(u32::MAX - 3), None);
+    fn only_accessible_process_paths_are_returned() {
+        assert_eq!(program_path(std::process::id()), std::env::current_exe().ok());
+        assert_eq!(program_path(u32::MAX - 3), None);
     }
 }

@@ -304,7 +304,7 @@ fn solid_button(
 
 /// Under a hotkey that another program holds.
 fn taken_note(ui: &mut Ui) {
-    let note = tr_ui("Another app uses this key too.");
+    let note = tr_ui("Another app uses this key. Choose another one.");
     ui.label(RichText::new(note).font(text::caption()).color(color::TEXT_MUTED));
 }
 

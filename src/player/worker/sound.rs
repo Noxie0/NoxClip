@@ -16,7 +16,7 @@ use windows::Win32::System::Threading::{
 use super::super::audio_decode::{
     byte_at as byte_at_f64, decode_audio_tracks, probe_audio_track_specs, AudioTrackInfo, PreloadedAudioTrack, Span,
 };
-use super::super::audio_mix::{mix_tracks_slice, ramp_gain};
+use super::super::audio_mix::Mixer;
 use super::super::stretch::Stretch;
 use crate::audio::out::PcmOut;
 
@@ -89,24 +89,29 @@ pub(super) struct Sound {
     /// Next byte to queue, and the byte playing began at.
     cursor: usize,
     anchor: usize,
-    /// Gains of the last chunk; the next one ramps on from them.
-    gain: f32,
-    gains: Vec<(usize, f32)>,
+    mixer: Mixer,
     stretch: Stretch,
-    accum: Vec<i32>,
 }
 
 impl Sound {
-    pub(super) fn load(path: PathBuf, dur_hint: f32, gain: Arc<AtomicU32>, cancel: Arc<AtomicBool>) -> Self {
+    /// The sound around `at` comes first.
+    pub(super) fn load(path: PathBuf, dur_hint: f32, at: f32, gain: Arc<AtomicU32>, cancel: Arc<AtomicBool>) -> Self {
         let (tx, rx) = mpsc::channel();
         let (asks, wanted) = mpsc::channel();
-        let _ = asks.send(Ask { at: 0.0, now: true });
+        let _ = asks.send(Ask { at, now: true });
         let thread = thread::spawn(move || load(&path, f64::from(dur_hint), gain, &cancel, &wanted, &tx));
+        let mut sound = Self::none();
+        (sound.loader, sound.asked, sound.thread) = (Some((asks, rx)), Some(at), Some(thread));
+        sound
+    }
+
+    /// Silence, for a clip that nobody listens to.
+    pub(super) fn none() -> Self {
         Self {
             wishes: Wishes::default(),
-            loader: Some((asks, rx)),
-            asked: Some(0.0),
-            thread: Some(thread),
+            loader: None,
+            asked: None,
+            thread: None,
             tracks: Vec::new(),
             out: None,
             from: 0,
@@ -114,10 +119,8 @@ impl Sound {
             last: false,
             cursor: 0,
             anchor: 0,
-            gain: 0.0,
-            gains: Vec::new(),
+            mixer: Mixer::fading_in(),
             stretch: Stretch::default(),
-            accum: vec![0; 8192],
         }
     }
 
@@ -203,8 +206,7 @@ impl Sound {
     /// Starts afresh at `at`, faded in so it does not pop.
     pub(super) fn restart(&mut self, at: f32) {
         self.requeue(at);
-        self.gain = 0.0;
-        self.gains.clear();
+        self.mixer = Mixer::fading_in();
     }
 
     /// The moment of the clip that is being heard.
@@ -216,24 +218,11 @@ impl Sound {
     /// Queues sound for a picture at `now`.
     pub(super) fn feed(&mut self, now: f32, rate: f32) {
         self.want(now);
-        let Self { wishes, tracks, out: Some(out), end, cursor, gain, gains, stretch, accum, .. } = self else {
+        let Self { wishes: Wishes { muted, volumes }, tracks, out: Some(out), end, cursor, mixer, stretch, .. } = self else {
             return;
         };
         let end = *end;
         let want = byte_at(now + AHEAD_SECS * rate).min(end);
-        let mut mix = |from, to, gain: &mut f32, gains: &mut Vec<(usize, f32)>| {
-            mix_tracks_slice(
-                tracks,
-                &wishes.muted,
-                &wishes.volumes,
-                from,
-                to,
-                1.0,
-                gain,
-                gains,
-                accum,
-            )
-        };
         if (rate - 1.0).abs() < 0.001 {
             while *cursor < want {
                 let to = match *cursor + CHUNK {
@@ -241,7 +230,7 @@ impl Sound {
                     _ if want == end => end,
                     _ => break,
                 };
-                out.push_pcm(&mix(*cursor, to, gain, gains));
+                out.push_pcm(&mixer.mix(tracks, muted, volumes, *cursor, to));
                 *cursor = to;
             }
             return;
@@ -250,11 +239,9 @@ impl Sound {
             stretch.restart(*cursor);
         }
         while *cursor < want {
-            // The pieces overlap, so each is mixed at fixed gains: the crossfade
-            // smooths track changes, and the start is faded in afterwards.
-            let mut pcm = stretch.step(rate, |from, to| mix(from, to, &mut 1.0, &mut Vec::new()));
-            ramp_gain(&mut pcm, *gain, 1.0);
-            *gain = 1.0;
+            // The crossfade between the pieces smooths changes of the volumes.
+            let mut pcm = stretch.step(rate, |from, to| Mixer::mix_apart(tracks, muted, volumes, from, to));
+            mixer.fade_in(&mut pcm);
             out.push_pcm(&pcm);
             *cursor = stretch.cursor();
         }
@@ -340,9 +327,13 @@ mod tests {
 
     /// A long clip whose loader is played by the test.
     fn long_clip() -> (Sound, Receiver<Ask>, Sender<Loaded>) {
+        long_clip_at(0.0)
+    }
+
+    fn long_clip_at(at: f32) -> (Sound, Receiver<Ask>, Sender<Loaded>) {
         let (tx, rx) = mpsc::channel();
         let (asks, wanted) = mpsc::channel();
-        let mut sound = Sound::load(PathBuf::from("no such clip"), 1.0, Arc::default(), Arc::new(AtomicBool::new(true)));
+        let mut sound = Sound::load(PathBuf::from("no such clip"), 1.0, at, Arc::default(), Arc::new(AtomicBool::new(true)));
         sound.loader = Some((asks, rx));
         (sound, wanted, tx)
     }
@@ -366,7 +357,7 @@ mod tests {
     #[ignore]
     fn long_clips_can_be_heard_everywhere() {
         let Ok(path) = std::env::var("REWARP_TEST_CLIP") else { return };
-        let mut s = Sound::load(path.into(), 1500.0, Arc::default(), Arc::default());
+        let mut s = Sound::load(path.into(), 1500.0, 0.0, Arc::default(), Arc::default());
         for at in [0.0, 1200.0, 720.0, 1450.0, 3.0] {
             let began = std::time::Instant::now();
             s.requeue(at);
@@ -384,6 +375,16 @@ mod tests {
             let pcm = &s.tracks[0].pcm[byte_at(at) - s.from..][..byte_at(1.0)];
             assert!(pcm.iter().any(|b| *b != 0));
         }
+    }
+
+    #[test]
+    fn switched_on_later_it_begins_where_the_picture_is() {
+        let (mut sound, wanted, tx) = long_clip_at(90.0);
+        sound.feed(90.1, 1.0);
+        assert!(wanted.try_recv().is_err(), "on its way already");
+        tx.send(loaded(89.5, 10.0, true, false)).unwrap();
+        sound.poll(90.2).unwrap();
+        assert!(sound.ready() && sound.has(90.2) && sound.cursor == byte_at(90.2));
     }
 
     #[test]

@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -14,8 +13,12 @@ use rewarp::local_game_icons::{is_fetchable_game, resolve_local_icon};
 
 use super::{RewarpUiState, Waker};
 use crate::game_icon::GameIcon;
+use crate::newest_first::NewestFirst;
 
 const MAX_THUMBS: usize = 64;
+/// This many thumbnails may wait to be read. Whoever scrolls on does not need
+/// the others.
+const MAX_WAITING: usize = 200;
 const MAX_ICONS: usize = 64;
 const MAX_WIDTH: u32 = 2560;
 const MAX_HEIGHT: u32 = 1440;
@@ -36,8 +39,6 @@ pub(super) fn read_picture(path: &Path) -> Option<ColorImage> {
 struct ThumbJob {
     path: String,
     ticket: u64,
-    reply: Sender<ThumbResult>,
-    waker: Waker,
 }
 
 struct ThumbResult {
@@ -46,50 +47,20 @@ struct ThumbResult {
     picture: Option<ColorImage>,
 }
 
-/// Two threads for the whole program, started with the first thumbnail.
-fn thumb_readers() -> &'static Sender<ThumbJob> {
-    static READERS: OnceLock<Sender<ThumbJob>> = OnceLock::new();
-    READERS.get_or_init(|| {
-        let (tx, rx) = channel();
-        let jobs = Arc::new(Mutex::new(rx));
-        for _ in 0..2 {
-            let jobs = jobs.clone();
-            thread::spawn(move || read_thumbs(&jobs));
-        }
-        tx
-    })
-}
-
-fn read_thumbs(jobs: &Mutex<Receiver<ThumbJob>>) {
-    loop {
-        // A separate statement, so the lock is free again while reading.
-        let job = jobs.lock().unwrap_or_else(PoisonError::into_inner).recv();
-        let Ok(ThumbJob {
-            path,
-            ticket,
-            reply,
-            waker,
-        }) = job
-        else {
-            return;
-        };
+fn start_thumb_readers(reply: Sender<ThumbResult>, waker: Waker) -> NewestFirst<ThumbJob> {
+    NewestFirst::start(2, MAX_WAITING, move |ThumbJob { path, ticket }| {
         let picture = read_picture(Path::new(&path));
-        if reply
-            .send(ThumbResult {
-                path,
-                ticket,
-                picture,
-            })
-            .is_ok()
-        {
+        if reply.send(ThumbResult { path, ticket, picture }).is_ok() {
             waker.wake();
         }
-    }
+    })
 }
 
 /// The bookkeeping around the public `thumb_cache`.
 pub(super) struct ThumbLoader {
     waker: Waker,
+    /// Started with the first thumbnail.
+    readers: Option<NewestFirst<ThumbJob>>,
     reply: Sender<ThumbResult>,
     results: Receiver<ThumbResult>,
     /// Paths being read, with the ticket of the read that counts. A result
@@ -109,6 +80,7 @@ impl ThumbLoader {
         let (reply, results) = channel();
         Self {
             waker,
+            readers: None,
             reply,
             results,
             pending: HashMap::new(),
@@ -136,14 +108,19 @@ impl ThumbLoader {
         }
         self.last_ticket += 1;
         self.pending.insert(path.to_owned(), self.last_ticket);
-        let job = ThumbJob {
-            path: path.to_owned(),
-            ticket: self.last_ticket,
-            reply: self.reply.clone(),
-            waker: self.waker.clone(),
-        };
-        // The readers live as long as the program.
-        let _ = thumb_readers().send(job);
+        let readers = self.readers.get_or_insert_with(|| start_thumb_readers(self.reply.clone(), self.waker.clone()));
+        let passed = readers.add(ThumbJob { path: path.to_owned(), ticket: self.last_ticket });
+        if let Some(job) = passed.filter(|job| self.pending.get(&job.path) == Some(&job.ticket)) {
+            // Asked for again when it comes back into view.
+            self.pending.remove(&job.path);
+        }
+    }
+
+    fn begin_frame(&mut self) {
+        self.on_screen_since = self.uses;
+        if let Some(readers) = self.readers.as_ref().filter(|_| !self.pending.is_empty()) {
+            readers.begin_group();
+        }
     }
 
     /// The next finished read that is still wanted.
@@ -305,7 +282,7 @@ impl RewarpUiState {
         if any {
             self.drop_old_thumbnails();
         }
-        self.thumbs.on_screen_since = self.thumbs.uses;
+        self.thumbs.begin_frame();
         any
     }
 
@@ -433,6 +410,21 @@ mod tests {
         state.thumbs.reply.send(old).unwrap();
         assert!(!state.take_thumbnails(&egui::Context::default()));
         assert!(state.pictures.thumbs.is_empty());
+    }
+
+    #[test]
+    fn what_was_scrolled_past_is_not_waited_for() {
+        let (mut state, _recorder) = test_state();
+        // Nobody reads.
+        state.thumbs.readers = Some(NewestFirst::start(0, MAX_WAITING, |_| {}));
+        for n in 0..MAX_WAITING + 3 {
+            state.thumbs.request(&n.to_string());
+        }
+        assert_eq!(state.thumbs.pending.len(), MAX_WAITING);
+        assert!(!state.thumbs.pending.contains_key("2") && state.thumbs.pending.contains_key("3"));
+        // Back in view, it is asked for again.
+        state.thumbs.request("2");
+        assert!(state.thumbs.pending.contains_key("2") && !state.thumbs.pending.contains_key("3"));
     }
 
     #[test]

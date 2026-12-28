@@ -1,6 +1,7 @@
 //! The connected screens.
 
 use super::*;
+use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS, MONITORINFOEXW};
 
 /// A screen connected to this PC.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,7 +70,7 @@ pub fn monitors() -> Vec<Monitor> {
 
 /// The same without `model` and `built_in`, which take longer to find out.
 fn plain_monitors() -> Vec<Monitor> {
-    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, MONITORINFOEXW};
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC};
 
     unsafe extern "system" fn add(h: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
         let list = &mut *(out.0 as *mut Vec<(i32, Monitor)>);
@@ -122,19 +123,45 @@ pub fn monitor_rect(screen: HMONITOR) -> Option<RECT> {
     (known && r.right > r.left && r.bottom > r.top).then_some(r)
 }
 
+/// The screen with our window.
+pub struct OurScreen {
+    /// Its HMONITOR.
+    pub handle: isize,
+    /// Windows' name for it, like "\\.\DISPLAY1".
+    pub name: String,
+    /// Pictures per second it is set to.
+    pub hz: u32,
+    /// Our window is the one in use.
+    pub in_front: bool,
+}
+
+/// `None` without a window, or while Windows does not know the screen.
+pub fn our_screen() -> Option<OurScreen> {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let ours = find_own_main_hwnd()?;
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    // SAFETY: only asks. `info` is as large as it says and outlives the calls.
+    unsafe {
+        let screen = MonitorFromWindow(ours, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(screen, &mut info.monitorInfo).as_bool().then_some(())?;
+        Some(OurScreen {
+            handle: screen.0 as isize,
+            name: from_wide_slice(&info.szDevice),
+            hz: refresh_hz(PCWSTR(info.szDevice.as_ptr()))?,
+            in_front: GetForegroundWindow() == ours,
+        })
+    }
+}
+
 /// How often the screen with our window (or the main one) shows a picture.
 pub fn display_refresh_hz() -> u32 {
-    use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS, MONITORINFOEXW};
-    let hz = |screen: PCWSTR| {
-        let mut mode = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
-        let known = unsafe { EnumDisplaySettingsW(screen, ENUM_CURRENT_SETTINGS, &mut mode) }.as_bool();
-        (known && (24..=1000).contains(&mode.dmDisplayFrequency)).then_some(mode.dmDisplayFrequency)
-    };
-    let of_our_window = || unsafe {
-        let mut info = MONITORINFOEXW::default();
-        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
-        let screen = MonitorFromWindow(find_own_main_hwnd()?, MONITOR_DEFAULTTONEAREST);
-        GetMonitorInfoW(screen, &mut info.monitorInfo).as_bool().then(|| hz(PCWSTR(info.szDevice.as_ptr())))?
-    };
-    of_our_window().or_else(|| hz(PCWSTR::null())).unwrap_or(60)
+    our_screen().map(|s| s.hz).or_else(|| refresh_hz(PCWSTR::null())).unwrap_or(60)
+}
+
+fn refresh_hz(screen: PCWSTR) -> Option<u32> {
+    let mut mode = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+    // SAFETY: `screen` is null or ends with a zero, and `mode` is writable.
+    let known = unsafe { EnumDisplaySettingsW(screen, ENUM_CURRENT_SETTINGS, &mut mode) }.as_bool();
+    (known && (24..=1000).contains(&mode.dmDisplayFrequency)).then_some(mode.dmDisplayFrequency)
 }

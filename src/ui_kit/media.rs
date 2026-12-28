@@ -1,7 +1,9 @@
 //! Bits shared by everything that shows a video: the progress line (library
 //! previews and the clip player look the same) and flat icon buttons.
 
-use egui::{Color32, CursorIcon, Painter, Pos2, Rect, Response, Rounding, Sense, Ui, Vec2};
+use egui::{
+    Color32, Context, CursorIcon, ImageData, Painter, Pos2, Rect, Response, Rounding, Sense, TextureHandle, TextureOptions, Ui, Vec2,
+};
 
 use super::icons;
 use super::theme::{color, radius};
@@ -10,6 +12,26 @@ use super::theme::{color, radius};
 const LINE_REST: f32 = 3.0;
 const LINE_ACTIVE: f32 = 5.0;
 const KNOB_R: f32 = 6.0;
+
+/// Puts a new picture into a texture. One of the same size goes into the memory
+/// the graphics card has for it already: getting new memory for every picture
+/// of a video is slow, and the driver may be late to free the old.
+pub fn replace_picture(texture: &mut TextureHandle, picture: impl Into<ImageData>, options: TextureOptions) {
+    let picture = picture.into();
+    if texture.size() == picture.size() {
+        texture.set_partial([0, 0], picture, options);
+    } else {
+        texture.set(picture, options);
+    }
+}
+
+/// [`replace_picture`], or a new texture for the first one.
+pub fn show_picture(ctx: &Context, texture: &mut Option<TextureHandle>, name: &str, picture: impl Into<ImageData>, options: TextureOptions) {
+    match texture {
+        Some(texture) => replace_picture(texture, picture, options),
+        None => *texture = Some(ctx.load_texture(name, picture, options)),
+    }
+}
 
 /// Thickness of [`progress_line`] for this `active`.
 pub fn line_height(active: f32) -> f32 {

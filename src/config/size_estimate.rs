@@ -1,4 +1,4 @@
-//! How big a clip will be and how much memory the replay needs.
+//! How much memory the replay needs.
 
 use super::normalize::{allowed_post_buffer, QP_RANGE};
 use super::video::{pixels, FULL_HD};
@@ -19,15 +19,9 @@ impl AppConfig {
     }
 
     /// Expected size of a clip. Native is as large as `screen`.
-    pub fn estimated_clip_mb(&self, screen: (u32, u32)) -> u32 {
-        self.mb_of(&self.video, screen)
-    }
-
-    /// The same with another size of the picture.
-    pub fn estimated_clip_mb_at(&self, resolution: Resolution, fps: FrameRate) -> u32 {
-        let mut video = self.video.clone();
-        video.set_size(resolution, fps);
-        self.mb_of(&video, FULL_HD)
+    fn estimated_clip_mb(&self, screen: (u32, u32)) -> u32 {
+        let seconds = self.total_replay_window_secs() as f32;
+        (self.video.megabits_per_sec(screen) * seconds / 8.0).round() as u32
     }
 
     /// Memory the replay is expected to take, for showing to the user.
@@ -82,11 +76,6 @@ impl AppConfig {
 
     fn sound_mb(&self) -> u64 {
         u64::from(self.total_replay_window_secs()) * 384 / 1024
-    }
-
-    fn mb_of(&self, video: &VideoSettings, source: (u32, u32)) -> u32 {
-        let seconds = self.total_replay_window_secs() as f32;
-        (video.megabits_per_sec(source) * seconds / 8.0).round() as u32
     }
 }
 
@@ -192,17 +181,6 @@ mod tests {
         check(|c| c.video.rate_control = RateControl::Cbr, 113, 140, 168);
         // Twice the bitrate at most, and the replay has room for that.
         check(|c| c.video.rate_control = RateControl::Vbr, 113, 140, 309);
-    }
-
-    #[test]
-    fn a_tile_tells_the_size_it_gives() {
-        for mode in RateControl::ALL {
-            let mut cfg = with(|c| c.video.rate_control = mode);
-            let told = cfg.estimated_clip_mb_at(Resolution::K4, FrameRate::Fps60);
-            cfg.video.set_size(Resolution::K4, FrameRate::Fps60);
-            assert_eq!(told, cfg.estimated_clip_mb(FULL_HD));
-            assert!(told > with(|_| ()).estimated_clip_mb(FULL_HD));
-        }
     }
 
     #[test]

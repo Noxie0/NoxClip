@@ -56,7 +56,7 @@ pub(super) fn paint(ui: &Ui, e: &mut Editor, painter: &egui::Painter, part: &Par
         let options = if how.soft { TextureOptions::LINEAR } else { TextureOptions::NEAREST };
         let of = (*how, *frame, tall, below.to_vec());
         if let Some(d) = e.hidden.get_mut(&part.id) {
-            d.texture.set(img, options);
+            rewarp::ui_kit::replace_picture(&mut d.texture, img, options);
             d.of = of;
         } else {
             e.hidden.insert(part.id, Drawn { of, texture: ui.ctx().load_texture("editor_hidden", img, options) });

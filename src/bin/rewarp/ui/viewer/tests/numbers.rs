@@ -97,6 +97,8 @@ fn sizes_and_speeds_read_well() {
     assert_eq!(format_file_size(43_725_619), "41.7 MB");
     assert_eq!(format_file_size(0), "0.0 MB");
     assert_eq!(format_file_size(1536 * 1_048_576), "1.5 GB");
+    let rates = [16_000, 150_000, 5_000, 16_250, 1_005, 900].map(format_kbps);
+    assert_eq!(rates, ["16,000 kbps", "150,000 kbps", "5,000 kbps", "16,250 kbps", "1,005 kbps", "900 kbps"]);
     let labels = [0.5, 0.25, 2.0, 1.0, 1.25].map(speed::speed_label);
     assert_eq!(labels, ["0.5x", "0.25x", "2x", "1x", "1.25x"]);
 }

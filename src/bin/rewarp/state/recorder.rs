@@ -331,6 +331,12 @@ impl RewarpUiState {
                 self.link.unsent = None;
                 self.snapshot.config.clone_from(config);
             }
+            Request::Window(window) => {
+                self.snapshot.config.window.clone_from(window);
+                if let Some(waiting) = &mut self.link.unsent {
+                    waiting.window.clone_from(window);
+                }
+            }
             Request::Clip { id, change: ClipChange::Star } => {
                 self.change_clip(*id, |clip| clip.favorite = !clip.favorite);
             }

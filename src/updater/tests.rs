@@ -272,11 +272,12 @@ fn only_downloaded_installers_are_removed() {
 }
 
 #[test]
-fn admin_rights_are_only_asked_for_where_they_are_needed() {
+fn a_folder_for_administrators_is_noticed() {
     let dir = TempFolder::new("rights");
     assert!(!needs_admin(&dir.0));
     assert!(!needs_admin(&dir.0.join("missing")), "another problem");
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0, "nothing stays there");
-    let programs = std::env::var_os("ProgramFiles").unwrap();
-    assert_eq!(needs_admin(Path::new(&programs)), !win_ffi::is_elevated());
+    // Nobody but Windows itself may write here, not even an administrator.
+    let windows = std::env::var_os("SystemRoot").unwrap();
+    assert!(needs_admin(&Path::new(&windows).join(r"servicing\Packages")));
 }

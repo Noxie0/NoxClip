@@ -53,7 +53,7 @@ const PLACES: &[(&str, &str)] = &[
 
     ("compress_mb", "sharing.mb"), ("compress_height", "sharing.height"), ("compress_fps", "sharing.fps"),
 
-    ("language", "app.language"), ("start_with_windows", "app.start_with_windows"),
+    ("language", "app.language"),
     ("close_ui_on_game_launch", "app.close_for_games"), ("onboarding_completed", "app.welcomed"),
     ("suppress_recording_close_prompt", "app.close_without_notice"), ("autoplay_clips", "app.autoplay"),
     ("ui_sounds", "app.sounds"), ("ui_sound_volume", "app.sound_volume"), ("sounds_off", "app.sounds_off"),
@@ -131,7 +131,7 @@ mod tests {
     }
 
     /// Settings there never was an old key for.
-    const NEW: [&str; 57] = [
+    const NEW: [&str; 59] = [
         "keys.overlay", "keys.overlay_mode", "keys.benchmark", "overlay.on", "overlay.mode", "overlay.place", "overlay.borderless", "overlay.excluded",
         "overlay.margin", "overlay.across", "overlay.down", "overlay.look.size", "overlay.look.text", "overlay.look.names", "overlay.look.graph",
         "overlay.look.ink_opacity", "overlay.look.shadow", "overlay.look.back", "overlay.look.back_opacity", "overlay.look.round",
@@ -141,7 +141,8 @@ mod tests {
         "library.by_game", "screenshots.bar", "screenshots.card", "screenshots.card_secs", "screenshots.copy", "screenshots.edit",
         "screenshots.pointer", "screenshots.save", "keys.quick_screenshot",
         "games.auto.keep", "games.auto.moments.aces", "games.auto.moments.kills", "games.auto.moments.multikills",
-        "games.auto.moments.rounds", "games.auto.moments.wins", "games.auto.words", "video.own_choice", "video.max_mbps", "video.gpu", "replay.saved_card",
+        "games.auto.moments.rounds", "games.auto.moments.wins", "games.auto.words", "video.own_choice", "video.max_mbps", "video.gpu",
+        "replay.saved_card", "window.fullscreen", "window.maximized",
     ];
 
     /// Every place exists, and every other setting is reached by some old key.

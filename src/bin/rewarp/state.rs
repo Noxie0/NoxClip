@@ -23,6 +23,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
 
 use egui::{ColorImage, TextureHandle};
+use rewarp::config::{AppConfig, Hotkey};
 use rewarp::ipc::{RecorderState, Request};
 use rewarp::library::ClipRecord;
 use rewarp::player::VideoDecoder;
@@ -39,7 +40,6 @@ pub enum NavTab {
     Fps,
     Screenshots,
     Favorites,
-    Folders,
     Settings,
 }
 
@@ -67,7 +67,6 @@ impl NavTab {
             Self::Fps => "fps",
             Self::Screenshots => "screenshots",
             Self::Favorites => "favorites",
-            Self::Folders => "folders",
             Self::Settings => "settings",
         }
     }
@@ -292,16 +291,24 @@ impl RewarpUiState {
     }
 
     /// Stores the pressed combination in the hotkey that waits for one. It goes
-    /// on waiting when Windows needs that combination.
+    /// on waiting when Windows or another hotkey needs that combination.
     pub fn apply_rebind(&mut self, combo: String, now_secs: f64) {
         if rewarp::win_ffi::is_windows_shortcut(&combo) {
             if self.settings.rebind.is_some() {
-                self.settings.rebind_after_release = true;
                 self.banner = Some((TAKEN_BY_WINDOWS.to_owned(), now_secs));
             }
             return;
         }
         let Some(hotkey) = self.settings.rebind.take() else { return };
+        // Only one of the two would work.
+        let keys = &self.snapshot.config.keys;
+        let pressed = rewarp::win_ffi::parse_hotkey_combo(&combo);
+        let has = |other: Hotkey| rewarp::win_ffi::parse_hotkey_combo(&keys[other]) == pressed;
+        if pressed.is_some() && Hotkey::ALL.into_iter().any(|other| other != hotkey && has(other)) {
+            self.settings.rebind = Some(hotkey);
+            self.banner = Some(("Hotkey already in use".to_owned(), now_secs));
+            return;
+        }
         self.snapshot.config.keys.set(hotkey, combo);
         self.push_config_update(now_secs);
     }
@@ -320,6 +327,15 @@ impl RewarpUiState {
     pub fn pick_clips_folder(&mut self, now_secs: f64) {
         let current = &self.snapshot.config.library.folder;
         if let Some(path) = rewarp::win_ffi::pick_folder_dialog(current) {
+            self.use_clips_folder(path, now_secs);
+        }
+    }
+
+    /// Any but those of Rewarp itself, where it removes old files.
+    fn use_clips_folder(&mut self, path: String, now_secs: f64) {
+        if rewarp::library::is_inside(&AppConfig::app_data_dir(), Path::new(&path)) {
+            self.banner = Some(("Can't use this folder. Choose another one.".to_owned(), now_secs));
+        } else {
             self.dispatch_ipc(Request::MoveLibrary { to: path }, now_secs);
         }
     }

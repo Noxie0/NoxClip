@@ -43,14 +43,11 @@ pub(super) fn run_discord_rpc_loop(core: &Arc<Mutex<DaemonCore>>, stop: &AtomicB
         } else if shown.take().is_some() {
             discord.clear();
         }
-        // Discord is not running: looked for ten times a minute.
-        let pause = if on && shown.is_none() { 120 } else { 5 };
-        for _ in 0..pause {
-            if stop.load(Ordering::Acquire) {
-                break;
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
+        // A source or setting change wakes us immediately. Otherwise only
+        // reconnect or refresh the status, and sleep indefinitely while off.
+        let timeout = on.then(|| shown.as_ref().map_or(Duration::from_secs(6),
+            |(_, _, at)| SEND_AGAIN.saturating_sub(at.elapsed())));
+        STATUS_CHANGE.wait(timeout);
     }
     discord.clear();
 }

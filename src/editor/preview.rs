@@ -474,12 +474,19 @@ impl Shared {
     /// Hands out a picture of run `no`, in place of an older one.
     fn show(&self, no: u64, shot: Shot) {
         let Ok(mut g) = self.st.lock() else { return };
+        let mut unused = Some(shot);
         if g.run.as_ref().is_some_and(|r| r.no == no) {
-            g.out.retain(|s| s.slot != shot.slot);
-            g.out.push(shot);
+            let slot = unused.as_ref().map(|s| s.slot);
+            match g.out.iter_mut().find(|s| Some(s.slot) == slot) {
+                Some(older) => unused = unused.map(|shot| std::mem::replace(older, shot)),
+                None => g.out.extend(unused.take()),
+            }
         }
         drop(g);
-        self.ctx.request_repaint();
+        if let Some(shot) = unused {
+            crate::player::recycle(shot.img);
+        }
+        crate::redraw::once(&self.ctx);
     }
 }
 

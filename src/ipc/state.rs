@@ -113,25 +113,3 @@ pub struct News {
     pub screenshot: Option<String>,
 }
 
-/// The little that is read from the answer of a recorder from before 2.2, to
-/// close it for the new one at a good moment.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct FormerState {
-    recording_active: bool,
-    replay_on: bool,
-    ring_buffer_bytes: u64,
-}
-
-impl RecorderState {
-    /// Whether closing it now would lose footage.
-    pub fn is_busy(&self) -> bool {
-        self.recording.on || (self.config.replay.on && self.capture.held_bytes > 0)
-    }
-}
-
-impl FormerState {
-    pub fn is_busy(&self) -> bool {
-        self.recording_active || (self.replay_on && self.ring_buffer_bytes > 0)
-    }
-}

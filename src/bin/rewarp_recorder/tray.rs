@@ -20,13 +20,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetMessageW, KillTimer, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     SetTimer, TranslateMessage, HICON, IDI_APPLICATION, MSG, MSGFLT_ALLOW, SW_SHOWNORMAL, WINDOW_EX_STYLE,
-    WM_APP, WM_CLOSE, WM_DESTROY, WM_DRAWITEM, WM_HOTKEY, WM_INPUT, WM_LBUTTONUP, WM_MEASUREITEM,
-    WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
+    WM_APP, WM_CLOSE, WM_DESTROY, WM_DRAWITEM, WM_HOTKEY, WM_LBUTTONUP, WM_MEASUREITEM,
+    WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
 };
 
 use super::core::{hold, Core, DaemonCore};
 use super::health::{health, Health};
-use super::hotkeys::{self, WM_REBIND_HOTKEYS, WM_RETRY_HOTKEYS};
+use super::hotkeys::{self, WM_GAME_HOTKEYS, WM_REBIND_HOTKEYS, WM_RETRY_HOTKEYS};
 use super::menu::{self, Action};
 use super::recording::toggle_recording;
 use super::saving::trigger_save_clip;
@@ -78,7 +78,6 @@ pub(super) fn run(core: &Core) -> Result<(), String> {
     // hotkeys and messages.
     unsafe {
         hotkeys::register_all_hotkeys(hwnd, &config);
-        hotkeys::register_raw_keyboard_input(hwnd);
     }
     draw_icon();
     add_icon(hwnd);
@@ -266,7 +265,6 @@ unsafe extern "system" fn on_message(
         match message {
             WM_TRAY_ICON => match lparam.0 as u32 {
                 WM_LBUTTONUP | NIN_BALLOONUSERCLICK => window::open(),
-                WM_MOUSEMOVE => window::get_ready(),
                 WM_RBUTTONUP => {
                     if let Some(core) = core {
                         show_menu(hwnd, core);
@@ -285,10 +283,7 @@ unsafe extern "system" fn on_message(
             WM_TIMER if wparam.0 == ICON_TIMER => add_icon(hwnd),
             WM_HEALTH => change_icon(hwnd),
             WM_HOTKEY => hotkeys::hotkey_message(wparam.0 as i32),
-            WM_INPUT => {
-                hotkeys::handle_raw_input(lparam);
-                return DefWindowProcW(hwnd, message, wparam, lparam);
-            }
+            WM_GAME_HOTKEYS => hotkeys::follow_game(hwnd),
             WM_REBIND_HOTKEYS | WM_RETRY_HOTKEYS => {
                 if let Some(core) = core {
                     let config = hold(core).config.clone();

@@ -62,7 +62,21 @@ const PAGES: [Page; 2] = [
 ];
 
 /// Newest first. Only what somebody notices.
-const NEWS: [News; 23] = [
+const NEWS: [News; 25] = [
+    News {
+        version: "2.5.6",
+        icon: icons::MIC,
+        title: "Reduce background noise",
+        text: "Sounds cleaner now. Turn it on in Audio settings.",
+        at: Some(NavTab::Settings),
+    },
+    News {
+        version: "2.5.6",
+        icon: icons::WINDOW,
+        title: "App window",
+        text: "Opens the way you left it, also maximized or in full screen.",
+        at: None,
+    },
     News {
         version: "2.5.5",
         icon: icons::GAMES,

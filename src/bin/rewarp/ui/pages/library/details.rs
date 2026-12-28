@@ -16,13 +16,15 @@ pub(in crate::ui) fn render_details(ctx: &egui::Context, state: &mut RewarpUiSta
     let mut reveal = false;
     let mut copied = false;
     let size = crate::ui::format_file_size(clip.bytes);
-    let mbps = if clip.secs > 0.5 { clip.bytes as f64 * 8.0 / clip.secs as f64 / 1_000_000.0 } else { 0.0 };
+    let bitrate = if clip.secs > 0.5 { clip.bytes as f64 * 8.0 / f64::from(clip.secs) } else { 0.0 };
+    // To the nearest hundred, as nobody needs the rest.
+    let bitrate = crate::ui::format_kbps((bitrate / 100_000.0).round() as u32 * 100);
     let when = rewarp::win_ffi::format_local_datetime(clip.made_at);
     let rows: Vec<(&str, String)> = vec![
         ("Length", clip.duration_str()),
         ("Resolution", format!("{} \u{d7} {}", clip.width, clip.height)),
         ("Frame rate", format!("{} fps", clip.fps)),
-        ("Format", format!("{} \u{b7} {mbps:.0} Mbps", clip.codec.to_uppercase())),
+        ("Format", format!("{} \u{b7} {bitrate}", clip.codec.to_uppercase())),
         ("File size", size),
         ("Folder", clip.collection.as_deref().map(folders::display).unwrap_or_else(|| tr_ui("None").to_owned())),
     ];

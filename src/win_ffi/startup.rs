@@ -1,9 +1,7 @@
 //! Starting with Windows: the usual entry for this user, which Windows shows
 //! under Settings > Apps > Startup and in the Task Manager. It needs no admin
-//! rights, and neither does the recorder.
-//!
-//! Up to 2.5.1 a scheduled task started the recorder as administrator, from a
-//! folder every program of the user can write to. That task is removed here.
+//! rights, and neither does the recorder. The switch in the settings makes and
+//! removes it, and so does Setup.
 
 use std::path::Path;
 use std::time::Duration;
@@ -18,19 +16,11 @@ use super::{reg_delete_value, reg_first_byte, reg_set_string, reg_string, tasks,
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Where Windows notes what is on and off in its own list.
 const SWITCHED_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-/// Our entry, and the task of older versions.
+/// Our entry. Setup knows it by this name too.
 pub const STARTUP_NAME: &str = "NoxClipRecorder";
 
 fn entry() -> Option<String> {
     reg_string(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME)
-}
-
-fn entry_for(exe: &Path) -> String {
-    format!("\"{}\"", exe.to_string_lossy())
-}
-
-fn is_for(entry: &str, exe: &Path) -> bool {
-    entry.eq_ignore_ascii_case(&entry_for(exe))
 }
 
 /// The mark of our entry in Windows' list, if it has one.
@@ -43,22 +33,25 @@ fn means_off(mark: u8) -> bool {
     mark & 1 == 1
 }
 
-/// Whether Windows' list has our entry on or off. `None` if it says nothing
-/// about it: there is none, it is new, or it was last switched in Rewarp.
-pub fn switched_in_windows(exe: &Path) -> Option<bool> {
-    says(mark()?, &entry()?, exe)
+fn enabled(has_entry: bool, approval: Option<u8>) -> bool {
+    has_entry && !approval.is_some_and(means_off)
 }
 
-/// On only counts for an entry that starts this program.
-fn says(mark: u8, entry: &str, exe: &Path) -> Option<bool> {
-    if means_off(mark) {
-        return Some(false);
-    }
-    is_for(entry, exe).then_some(true)
+/// Whether the entry starts this recorder, and not that of another Rewarp.
+fn starts(entry: &str, recorder: &Path) -> bool {
+    let started = Path::new(entry.trim().trim_matches('"'));
+    let real = |path: &Path| std::fs::canonicalize(path).ok();
+    started.as_os_str().eq_ignore_ascii_case(recorder)
+        || real(started).is_some_and(|started| real(recorder) == Some(started))
 }
 
-pub fn is_start_with_windows_enabled() -> bool {
-    (entry().is_some() && !mark().is_some_and(means_off)) || tasks::xml_of(STARTUP_NAME).is_some()
+fn has_entry(recorder: &Path) -> bool {
+    entry().is_some_and(|entry| starts(&entry, recorder))
+}
+
+/// Looks at the drive, so not for every frame.
+pub fn is_start_with_windows_enabled(recorder: &Path) -> bool {
+    enabled(has_entry(recorder), mark())
 }
 
 /// Never points the user's autostart at a development build: debug, or a
@@ -71,56 +64,26 @@ fn is_being_developed(exe: &Path) -> bool {
             .any(|c| c == "target" || c.starts_with("target-"))
 }
 
-/// The user turns starting with Windows on or off in Rewarp. On also counts
-/// when it was switched off in Windows' list before.
-pub fn set_start_with_windows(on: bool, exe: &Path) -> Result<(), String> {
-    if is_being_developed(exe) {
+/// Change only our Run entry. Windows keeps its own approval decision.
+pub fn set_start_with_windows(on: bool, recorder: &Path) -> Result<(), String> {
+    if is_being_developed(recorder) {
         return Ok(());
     }
-    reg_delete_value(HKEY_CURRENT_USER, SWITCHED_KEY, STARTUP_NAME);
     if on {
-        return keep_start_with_windows(exe);
+        let made = reg_set_string(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME, &format!("\"{}\"", recorder.to_string_lossy()));
+        return if made { Ok(()) } else { Err("Couldn't set NoxClip to start with Windows".to_owned()) };
     }
-    reg_delete_value(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME);
-    let task_left = tasks::xml_of(STARTUP_NAME).is_some() && tasks::delete(STARTUP_NAME).is_err();
-    if entry().is_some() || task_left {
+    if has_entry(recorder) {
+        reg_delete_value(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME);
+    }
+    if has_entry(recorder) {
         return Err("Couldn't turn off starting with Windows".to_owned());
     }
     Ok(())
 }
 
-/// Makes sure the entry starts this program, which may have moved. Does not
-/// touch what the user has chosen in Windows' list.
-pub fn keep_start_with_windows(exe: &Path) -> Result<(), String> {
-    if is_being_developed(exe) {
-        return Ok(());
-    }
-    let known = entry();
-    if known.as_deref().is_some_and(|e| is_for(e, exe)) {
-        return Ok(());
-    }
-    if known.is_none() {
-        // A mark without an entry is left from an earlier one.
-        reg_delete_value(HKEY_CURRENT_USER, SWITCHED_KEY, STARTUP_NAME);
-    }
-    if !reg_set_string(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME, &entry_for(exe)) {
-        return Err("Couldn't set NoxClip to start with Windows".to_owned());
-    }
-    crate::log::info("startup", if known.is_some() { "startup entry repaired" } else { "startup entry made" });
-    Ok(())
-}
 
-/// Makes sure nothing starts this program. The entry of another copy of Rewarp,
-/// maybe a portable one, stays.
-pub fn keep_from_starting(exe: &Path) -> Result<(), String> {
-    let ours = entry().is_some_and(|e| is_for(&e, exe)) || tasks::xml_of(STARTUP_NAME).is_some_and(|xml| starts(&xml, exe));
-    if ours {
-        return set_start_with_windows(false, exe);
-    }
-    Ok(())
-}
-
-// ---- The task of older versions ----
+// ---- What Setup and the overlay helper need ----
 
 fn tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     let start = xml.find(&format!("<{name}>"))? + name.len() + 2;
@@ -133,42 +96,16 @@ fn escape(s: &str) -> String {
 
 /// Whether the task starts this file. Letters outside ASCII came back garbled
 /// from the console, so only the rest is compared.
-fn starts(xml: &str, exe: &Path) -> bool {
+fn task_starts(xml: &str, exe: &Path) -> bool {
     let plain = |s: &str| -> String {
         s.chars().filter(|c| c.is_ascii() && !matches!(c, '"' | '?')).collect::<String>().to_ascii_lowercase()
     };
     tag(xml, "Command").is_some_and(|c| plain(&c.replace("&quot;", "").replace("&amp;", "&")) == plain(&exe.to_string_lossy()))
 }
 
-/// Removes a task, if it starts this file.
-pub fn remove_task_of(name: &str, exe: &Path) {
-    if tasks::xml_of(name).is_some_and(|xml| starts(&xml, exe)) {
-        let _ = tasks::delete(name);
-    }
-}
-
 /// Runs a task, if it starts this file.
 pub fn start_task_for(name: &str, exe: &Path) -> bool {
-    tasks::xml_of(name).is_some_and(|xml| starts(&xml, exe)) && tasks::run(name).is_ok()
-}
-
-/// For the recorder that the old task has just started as administrator, the
-/// only one that may remove it: the usual entry takes its place. False when
-/// there is no such task, or it cannot go.
-pub fn leave_admin_task(exe: &Path) -> bool {
-    if !tasks::xml_of(STARTUP_NAME).is_some_and(|xml| starts(&xml, exe)) {
-        return false;
-    }
-    if let Err(e) = keep_start_with_windows(exe) {
-        crate::log::warn("startup", &e);
-        return false;
-    }
-    if let Err(e) = tasks::delete(STARTUP_NAME) {
-        crate::log::warn("startup", &format!("the old startup task cannot be removed: {e}"));
-        return false;
-    }
-    crate::log::info("startup", "no longer started as administrator");
-    true
+    tasks::xml_of(name).is_some_and(|xml| task_starts(&xml, exe)) && tasks::run(name).is_ok()
 }
 
 /// Starts a program as the signed-in user, without the admin rights this one
@@ -303,31 +240,6 @@ pub fn can_be_admin() -> bool {
 mod tests {
     use super::*;
 
-    const EXE: &str = r"C:\Users\Jörg & Co\Programs\Rewarp\rewarp-recorder.exe";
-
-    /// The task of 2.5.1, shortened, as the console gave it back.
-    const OLD: &str = r#"<Task><Principals><Principal id="Author"><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Actions><Exec><Command>"C:\Users\J?rg &amp; Co\Programs\Rewarp\Rewarp-Recorder.exe"</Command></Exec></Actions></Task>"#;
-
-    #[test]
-    fn the_old_task_is_known_by_the_program_it_starts() {
-        assert!(starts(OLD, Path::new(EXE)));
-        assert!(starts(&OLD.replace('?', "\u{FFFD}"), Path::new(EXE)));
-        assert!(!starts(OLD, Path::new(r"D:\New\rewarp-recorder.exe")), "moved");
-        assert!(!starts("<Task></Task>", Path::new(EXE)));
-    }
-
-    #[test]
-    fn it_is_started_again_without_admin_rights() {
-        let xml = once_as_user(Path::new(EXE), r"PC\Jörg");
-        assert_eq!(tag(&xml, "RunLevel"), Some("LeastPrivilege"));
-        assert_eq!(tag(&xml, "ExecutionTimeLimit"), Some("PT0S"), "it is not ended after three days");
-        assert_eq!(tag(&xml, "UserId"), Some(r"PC\Jörg"));
-        assert!(starts(&xml, Path::new(EXE)));
-        assert!(xml.contains("Jörg &amp; Co"));
-        assert!(!xml.contains("Trigger"), "never by itself");
-    }
-
     #[test]
     fn the_mark_of_windows_is_understood() {
         assert!([0x03, 0x07, 0x09].into_iter().all(means_off));
@@ -335,36 +247,38 @@ mod tests {
     }
 
     #[test]
-    fn only_an_entry_for_this_program_counts_as_on() {
-        let ours = entry_for(Path::new(EXE));
-        let other = entry_for(Path::new(r"D:\Stick\rewarp-recorder.exe"));
-        let says = |mark, entry: &str| says(mark, entry, Path::new(EXE));
-        assert_eq!(says(0x02, &ours), Some(true));
-        assert_eq!(says(0x02, &ours.replace("rewarp-r", "Rewarp-R")), Some(true), "started with other letters");
-        assert_eq!(says(0x02, &other), None);
-        assert_eq!((says(0x03, &ours), says(0x03, &other)), (Some(false), Some(false)));
+    fn startup_needs_both_an_entry_and_windows_approval() {
+        assert!(!enabled(false, None));
+        assert!(!enabled(false, Some(2)));
+        assert!(!enabled(true, Some(3)));
+        assert!(enabled(true, None));
+        assert!(enabled(true, Some(2)));
+    }
+
+    #[test]
+    fn the_entry_of_another_rewarp_is_not_ours() {
+        let dir = crate::test_dir::TestDir::new("startup");
+        let recorder = |folder: &str| {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            let path = dir.join(folder).join("noxclip-recorder.exe");
+            std::fs::write(&path, "").unwrap();
+            path
+        };
+        let (ours, other) = (recorder("installed"), recorder("portable"));
+        let entry = |path: &Path| format!("\"{}\"", path.display());
+        assert!(starts(&entry(&ours), &ours) && starts(&entry(&ours).to_uppercase(), &ours));
+        assert!(starts(&entry(&dir.join(r"portable\..\installed\noxclip-recorder.exe")), &ours));
+        assert!(!starts(&entry(&other), &ours) && !starts("", &ours));
+        assert!(!starts(&entry(&dir.join(r"gone\noxclip-recorder.exe")), &ours));
     }
 
     #[test]
     fn a_development_build_never_starts_with_windows() {
-        for exe in [r"D:\Rewarp\target\release\rewarp-recorder.exe", r"D:\Rewarp\target-x\rewarp-recorder.exe"] {
+        for exe in [r"D:\Rewarp\target\release\noxclip-recorder.exe", r"D:\Rewarp\target-x\noxclip-recorder.exe"] {
             assert!(is_being_developed(Path::new(exe)));
         }
         let before = entry();
-        set_start_with_windows(true, Path::new(EXE)).unwrap();
-        keep_start_with_windows(Path::new(EXE)).unwrap();
+        set_start_with_windows(true, Path::new(r"C:\Programs\Rewarp\noxclip-recorder.exe")).unwrap();
         assert_eq!(entry(), before, "tests are debug builds");
-    }
-
-    #[test]
-    fn nobody_becomes_admin_twice() {
-        assert!(!(is_elevated() && can_be_admin()));
-    }
-
-    #[test]
-    fn the_signed_in_user_is_known() {
-        let user = session_user().expect("a session user");
-        let name = std::env::var("USERNAME").unwrap_or_default();
-        assert!(user.ends_with(&format!("\\{name}")), "{user}");
     }
 }

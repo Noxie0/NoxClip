@@ -12,7 +12,6 @@ use rewarp::ui_kit::Button;
 use super::kit::{self, divider, row};
 use super::{app, audio, commit, recording, screenshots};
 use crate::state::{RewarpUiState};
-use crate::ui::pages::screens::recorded_size;
 use crate::ui::pages::widgets;
 use crate::ui::tr_ui;
 
@@ -37,18 +36,6 @@ pub(in crate::ui::pages) fn quality(ui: &mut Ui, state: &mut RewarpUiState, now:
         divider(ui);
         recording::fps_row(ui, state, now);
     });
-    ui.add_space(space::MD);
-    let cfg = &state.snapshot.config;
-    note(
-        ui,
-        &format!(
-            "{} {} {} {} MB",
-            tr_ui("A clip of"),
-            tr_ui(cfg.replay.length.settings_label()),
-            tr_ui("is about"),
-            cfg.estimated_clip_mb(recorded_size(ui, state, now))
-        ),
-    );
 }
 
 pub(in crate::ui::pages) fn clips(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {

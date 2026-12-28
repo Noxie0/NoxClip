@@ -52,14 +52,9 @@ pub(in crate::ui) fn render_shell(
     if !shows_them {
         state.pages.screenshots.rest();
     }
-    // Old tabs map onto the library with a view.
-    match state.browsing.page {
-        NavTab::Favorites => {
-            state.pages.view = LibraryView::Favorites;
-            state.browsing.page = NavTab::AllClips;
-        }
-        NavTab::Folders => state.browsing.page = NavTab::AllClips,
-        _ => {}
+    if state.browsing.page == NavTab::Favorites {
+        state.pages.view = LibraryView::Favorites;
+        state.browsing.page = NavTab::AllClips;
     }
 
     egui::TopBottomPanel::top("page_top_nav")

@@ -156,7 +156,10 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("Maximize", "Maximieren", "Μεγιστοποίηση"),
     ("Too much for this graphics card. Clips may stutter.", "Zu viel für diese Grafikkarte. Clips könnten ruckeln.", "Πάρα πολύ για αυτή την κάρτα γραφικών. Τα κλιπ μπορεί να κολλάνε."),
     ("Could not save: the recorder is not running. Try again in a moment", "Konnte nicht speichern: Der Recorder läuft nicht. Versuch es gleich noch einmal", "Δεν αποθηκεύτηκε: η εγγραφή δεν εκτελείται. Δοκίμασε ξανά σε λίγο"),
-    ("Windows does not let NoxClip change this clip. Start NoxClip once as administrator, then try again", "Windows lässt NoxClip diesen Clip nicht ändern. Starte NoxClip einmal als Administrator und versuch es noch einmal", "Τα Windows δεν αφήνουν το NoxClip να αλλάξει αυτό το κλιπ. Ξεκίνησε το NoxClip μία φορά ως διαχειριστής και δοκίμασε ξανά"),
+    ("Windows does not let NoxClip change this clip", "Windows lässt NoxClip diesen Clip nicht ändern", "Τα Windows δεν αφήνουν το NoxClip να αλλάξει αυτό το κλιπ"),
+    ("Sounds cleaner now. Turn it on in Audio settings.", "Klingt jetzt sauberer. Schalte es in den Audio-Einstellungen ein.", "Ακούγεται πιο καθαρά. Ενεργοποίησέ το στις ρυθμίσεις ήχου."),
+    ("App window", "App-Fenster", "Παράθυρο εφαρμογής"),
+    ("Opens the way you left it, also maximized or in full screen.", "Öffnet sich so, wie du es verlassen hast, auch maximiert oder im Vollbild.", "Ανοίγει όπως το άφησες, και μεγιστοποιημένο ή σε πλήρη οθόνη."),
     ("Hotkeys in games", "Tastenkürzel in Spielen", "Συντομεύσεις στα παιχνίδια"),
     ("Keys like F8 also work while you hold Shift or Ctrl.", "Tasten wie F8 gehen auch, während du Umschalt oder Strg hältst.", "Πλήκτρα όπως το F8 δουλεύουν και όταν κρατάς Shift ή Ctrl."),
     ("Win + Shift + S", "Win + Umschalt + S", "Win + Shift + S"),
@@ -318,7 +321,6 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("5 seconds before", "5 Sekunden davor", "5 δευτερόλεπτα πριν"),
     ("10 seconds before", "10 Sekunden davor", "10 δευτερόλεπτα πριν"),
     ("Starting in", "Start in", "Έναρξη σε"),
-    ("per clip", "pro Clip", "ανά κλιπ"),
     ("Microphone on", "Mikrofon an", "Μικρόφωνο ενεργό"),
     ("Microphone off", "Mikrofon aus", "Μικρόφωνο ανενεργό"),
     ("Your library is back", "Deine Bibliothek ist zurück", "Η βιβλιοθήκη σας επέστρεψε"),
@@ -333,8 +335,6 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("Install \"AV1 Video Extension\" from the Microsoft Store to play this clip", "Installiere „AV1 Video Extension“ aus dem Microsoft Store, um diesen Clip abzuspielen", "Εγκατάστησε το «AV1 Video Extension» από το Microsoft Store για να δεις αυτό το κλιπ"),
     ("Undo all changes", "Alle Änderungen rückgängig machen", "Αναίρεση όλων των αλλαγών"),
     ("Edited clip copied", "Bearbeiteter Clip kopiert", "Το επεξεργασμένο κλιπ αντιγράφηκε"),
-    ("A clip of", "Ein Clip von", "Ένα κλιπ"),
-    ("is about", "ist etwa", "είναι περίπου"),
     ("The replay buffer uses", "Der Replay-Puffer nutzt", "Η προσωρινή μνήμη επανάληψης χρησιμοποιεί"),
     ("Press this in a game to save the last", "Drücke das im Spiel und sichere die letzten", "Πατήστε το στο παιχνίδι για να αποθηκεύσετε τα τελευταία"),
     ("Copy", "Kopieren", "Αντιγραφή"),
@@ -632,7 +632,10 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("More quality settings", "Weitere Qualitätseinstellungen", "Περισσότερες ρυθμίσεις ποιότητας"),
     ("Press Esc to cancel", "Esc zum Abbrechen", "Πάτα Esc για ακύρωση"),
     ("Windows uses this shortcut. Choose another one.", "Windows nutzt diese Tastenkombination. Wähle eine andere.", "Τα Windows χρησιμοποιούν αυτή τη συντόμευση. Διάλεξε άλλη."),
-    ("Another app uses this key too.", "Ein anderes Programm nutzt diese Taste auch.", "Και άλλη εφαρμογή χρησιμοποιεί αυτό το πλήκτρο."),
+    ("Another app uses this key. Choose another one.", "Ein anderes Programm nutzt diese Taste. Wähle eine andere.", "Άλλη εφαρμογή χρησιμοποιεί αυτό το πλήκτρο. Διάλεξε άλλο."),
+    ("Hotkey already in use", "Tastenkürzel schon belegt", "Η συντόμευση χρησιμοποιείται ήδη"),
+    ("Can't use this folder. Choose another one.", "Dieser Ordner geht nicht. Wähle einen anderen.", "Αυτός ο φάκελος δεν μπορεί να χρησιμοποιηθεί. Διάλεξε άλλον."),
+    ("Another app uses it. Choose another one in the Hotkeys settings.", "Ein anderes Programm nutzt es. Wähle ein anderes in den Einstellungen unter Tastenkürzel.", "Τη χρησιμοποιεί άλλη εφαρμογή. Διάλεξε άλλη στις ρυθμίσεις, στις Συντομεύσεις."),
     ("Change hotkey", "Tastenkürzel ändern", "Αλλαγή συντόμευσης"),
     ("AV1", "AV1", "AV1"),
     ("Clip 15s", "Clip 15 s", "Κλιπ 15″"),
@@ -664,6 +667,8 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("Closing the window keeps NoxClip in the tray, so your hotkeys still work. Open it again from the tray icon.", "Nach dem Schließen bleibt NoxClip im Infobereich, damit deine Tastenkürzel weiter funktionieren. Öffne es wieder über das Tray-Symbol.", "Αν κλείσεις το παράθυρο, το NoxClip μένει στο tray και οι συντομεύσεις σου δουλεύουν. Άνοιξέ το ξανά από το εικονίδιο στο tray."),
     ("Close window", "Fenster schließen", "Κλείσιμο παραθύρου"),
     ("When the limit is reached. Favorites stay.", "Wenn das Limit erreicht ist. Favoriten bleiben.", "Όταν φτάσεις το όριο. Τα αγαπημένα μένουν."),
+    ("Turn on NoxClip in Windows startup apps.", "Schalte NoxClip in den Windows-Autostart-Apps ein.", "Ενεργοποίησε το NoxClip στις εφαρμογές εκκίνησης των Windows."),
+    ("Couldn’t change startup settings.", "Die Autostarteinstellungen konnten nicht geändert werden.", "Δεν ήταν δυνατή η αλλαγή των ρυθμίσεων εκκίνησης."),
     ("Ready to clip as soon as you sign in.", "Bereit, sobald du dich anmeldest.", "Έτοιμο μόλις συνδεθείς."),
     ("Shows the game you're playing.", "Zeigt das Spiel, das du spielst.", "Δείχνει το παιχνίδι που παίζεις."),
     ("Added games", "Hinzugefügte Spiele", "Προστιθέμενα παιχνίδια"),
@@ -901,35 +906,58 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("Starting NoxClip", "NoxClip startet", "Εκκίνηση του NoxClip"),
     ("Starting…", "Startet…", "Εκκίνηση…"),
     ("Loading", "Wird geladen", "Φόρτωση"),
+    #[cfg(feature = "auto-clips")]
     ("Other games", "Andere Spiele", "Άλλα παιχνίδια"),
+    #[cfg(feature = "auto-clips")]
     ("Looks for words like Eliminated or Victory on the screen. English games only.", "Achtet auf Wörter wie Eliminated oder Victory im Bild. Nur bei Spielen auf Englisch.", "Ψάχνει λέξεις όπως Eliminated ή Victory στην οθόνη. Μόνο για παιχνίδια στα αγγλικά."),
+    #[cfg(feature = "auto-clips")]
     ("Wins and goals", "Siege und Tore", "Νίκες και γκολ"),
+    #[cfg(feature = "auto-clips")]
     ("Won matches, and goals in sports games.", "Gewonnene Matches und Tore in Sportspielen.", "Κερδισμένοι αγώνες, και γκολ στα αθλητικά."),
     ("Goal", "Tor", "Γκολ"),
     ("Victory", "Sieg", "Νίκη"),
     ("Your report code:", "Dein Code für diesen Bericht:", "Ο κωδικός της αναφοράς σου:"),
     ("A random code, so we know which report is yours if you ask about it.", "Ein zufälliger Code, damit wir deinen Bericht finden, wenn du danach fragst.", "Ένας τυχαίος κωδικός, για να βρούμε την αναφορά σου αν ρωτήσεις."),
+    #[cfg(feature = "auto-clips")]
     ("What to save", "Was gespeichert wird", "Τι αποθηκεύεται"),
+    #[cfg(feature = "auto-clips")]
     ("Whole matches", "Ganze Matches", "Ολόκληροι αγώνες"),
+    #[cfg(feature = "auto-clips")]
     ("Both", "Beides", "Και τα δύο"),
+    #[cfg(feature = "auto-clips")]
     ("A clip of every moment.", "Ein Clip von jedem Moment.", "Ένα κλιπ από κάθε στιγμή."),
+    #[cfg(feature = "auto-clips")]
     ("Records from start to end and marks the moments. Takes a lot of space.", "Nimmt von Anfang bis Ende auf und markiert die Momente. Braucht viel Platz.", "Γράφει από την αρχή ως το τέλος και σημειώνει τις στιγμές. Θέλει πολύ χώρο."),
+    #[cfg(feature = "auto-clips")]
     ("A clip of every moment, and the whole match with marks. Takes a lot of space.", "Ein Clip von jedem Moment und das ganze Match mit Markierungen. Braucht viel Platz.", "Ένα κλιπ από κάθε στιγμή και όλος ο αγώνας με σημάδια. Θέλει πολύ χώρο."),
+    #[cfg(feature = "auto-clips")]
     ("Moments", "Momente", "Στιγμές"),
+    #[cfg(feature = "auto-clips")]
     ("Kills", "Kills", "Εξοντώσεις"),
+    #[cfg(feature = "auto-clips")]
     ("Every single one.", "Jeder einzelne.", "Κάθε μία."),
+    #[cfg(feature = "auto-clips")]
     ("Two to four in a row.", "Zwei bis vier hintereinander.", "Δύο έως τέσσερις στη σειρά."),
+    #[cfg(feature = "auto-clips")]
     ("The whole enemy team, or five in a row.", "Das ganze gegnerische Team oder fünf hintereinander.", "Όλη η αντίπαλη ομάδα ή πέντε στη σειρά."),
+    #[cfg(feature = "auto-clips")]
     ("Rounds won", "Gewonnene Runden", "Κερδισμένοι γύροι"),
+    #[cfg(feature = "auto-clips")]
     ("Only in games with rounds.", "Nur in Spielen mit Runden.", "Μόνο σε παιχνίδια με γύρους."),
+    #[cfg(feature = "auto-clips")]
     ("Deaths", "Tode", "Θάνατοι"),
+    #[cfg(feature = "auto-clips")]
     ("The moment you die.", "Der Moment, in dem du stirbst.", "Η στιγμή που πεθαίνεις."),
     ("Make a montage", "Montage erstellen", "Φτιάξε μοντάζ"),
     ("Montage", "Montage", "Μοντάζ"),
     ("The files of these clips could not be found", "Die Dateien dieser Clips wurden nicht gefunden", "Τα αρχεία αυτών των κλιπ δεν βρέθηκαν"),
+    #[cfg(feature = "auto-clips")]
     ("Uses the match data the game shares on your PC.", "Nutzt die Matchdaten, die das Spiel auf deinem PC teilt.", "Χρησιμοποιεί τα στοιχεία αγώνα που δίνει το παιχνίδι στον υπολογιστή σου."),
+    #[cfg(feature = "auto-clips")]
     ("Adds a small file to the game; restart it once.", "Legt eine kleine Datei ins Spiel; starte es einmal neu.", "Προσθέτει ένα μικρό αρχείο στο παιχνίδι· κάνε του μία επανεκκίνηση."),
+    #[cfg(feature = "auto-clips")]
     ("Multikills", "Multikills", "Πολλαπλές εξοντώσεις"),
+    #[cfg(feature = "auto-clips")]
     ("Aces and pentas", "Aces und Pentakills", "Ace και πενταπλές"),
     ("Kill", "Kill", "Εξόντωση"),
     ("Death", "Tod", "Θάνατος"),
@@ -1005,6 +1033,7 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("No text found", "Kein Text gefunden", "Δεν βρέθηκε κείμενο"),
     ("The clipboard is in use", "Die Zwischenablage wird gerade benutzt", "Το πρόχειρο χρησιμοποιείται"),
     ("Copy text from picture", "Text aus Bild kopieren", "Αντιγραφή κειμένου εικόνας"),
+    #[cfg(feature = "auto-clips")]
     ("Automatic clipping", "Automatisches Clippen", "Αυτόματα κλιπ"),
     ("Capture, saving and preview.", "Aufnahme, Speichern und Vorschau.", "Λήψη, αποθήκευση και προεπισκόπηση."),
     ("Capture an area, a window or a screen.", "Einen Bereich, ein Fenster oder einen Bildschirm aufnehmen.", "Λήψη περιοχής, παραθύρου ή οθόνης."),
@@ -1058,6 +1087,7 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("Records your screen when no game is running.", "Nimmt deinen Bildschirm auf, wenn kein Spiel läuft.", "Εγγράφει την οθόνη σου όταν δεν τρέχει παιχνίδι."),
     ("Always records your screen.", "Nimmt immer deinen Bildschirm auf.", "Εγγράφει πάντα την οθόνη σου."),
     ("File format", "Dateiformat", "Μορφή αρχείου"),
+    #[cfg(feature = "auto-clips")]
     ("Saves kills, goals and wins for you, without a key press.", "Speichert Kills, Tore und Siege für dich, ganz ohne Taste.", "Αποθηκεύει kills, γκολ και νίκες για σένα, χωρίς πλήκτρο."),
     ("Game list", "Spieleliste", "Λίστα παιχνιδιών"),
     ("Per-game settings", "Einstellungen pro Spiel", "Ρυθμίσεις ανά παιχνίδι"),

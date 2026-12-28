@@ -7,7 +7,7 @@ use std::io::{BufReader, ErrorKind, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::aac::AacEncoder;
+use super::aac::{AacEncoder, BEST_BYTES_PER_SEC};
 use super::edit_sound::{shown_name, Silence, SoundCopy, SoundPlan, NO_SILENCE};
 use super::mp4_boxes::{build_aac_stsd, build_pcm_sowt_stsd, with_pasp, SOUND_RATE};
 use super::mp4_mux::{ClipFile, ClipTrack};
@@ -26,7 +26,6 @@ const SHORTEST_CLIP: f64 = 0.25;
 const SLIP: f64 = 0.05;
 const MB: u64 = 1024 * 1024;
 const DISK_RESERVE: u64 = 500 * MB;
-const AAC_BYTES_PER_SEC: u32 = 24_000;
 const AAC_PACKET_FRAMES: u32 = 1024;
 const PCM_PACKET_BYTES: usize = 4096;
 
@@ -337,7 +336,7 @@ impl EditWriter<'_> {
         let _mf = MediaFoundation::start().ok();
         // The encoder needs a whole packet to begin with.
         let long_enough = sound.len() >= AAC_PACKET_FRAMES as usize;
-        let mut encoder = if long_enough { AacEncoder::new(AAC_BYTES_PER_SEC) } else { None };
+        let mut encoder = if long_enough { AacEncoder::new(BEST_BYTES_PER_SEC) } else { None };
         let name = std::mem::take(&mut sound.name);
         let (mut samples, mut packets) = (Vec::new(), Vec::new());
         sound.stretches(|pcm| {

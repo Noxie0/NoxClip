@@ -14,6 +14,7 @@ use std::time::Instant;
 use egui::ColorImage;
 
 use super::frame_pool::FrameBufferPool;
+use super::room::{call_off, wait_for_room, Guest};
 use super::video_reader::VideoReader;
 use crate::editor::memory::{self, Held};
 
@@ -47,6 +48,7 @@ struct Shared {
     wake: Condvar,
     out: Mutex<Option<ScrubFrame>>,
     stop: AtomicBool,
+    guest: Guest,
 }
 
 /// Dropping it ends the thread.
@@ -61,14 +63,9 @@ impl Scrubber {
         let frame = 1.0 / fps.clamp(10, 240) as f32;
         let (s1, path) = (s.clone(), path.to_path_buf());
         thread::spawn(move || {
-            unsafe {
-                let _ = windows::Win32::System::Threading::SetThreadPriority(
-                    windows::Win32::System::Threading::GetCurrentThread(),
-                    windows::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL,
-                );
-            }
+            crate::win_ffi::lower_thread_priority();
             // Clips go by quickly when someone looks through them.
-            if !super::decoder::wait_for_room(&s1.stop) {
+            if !wait_for_room(&s1.stop) {
                 return;
             }
             if let Ok(r) = VideoReader::open(&path) {
@@ -118,7 +115,8 @@ impl Drop for Scrubber {
     fn drop(&mut self) {
         // Under the lock, so the thread cannot miss the wake-up.
         let _g = self.s.wish.lock().unwrap_or_else(|e| e.into_inner());
-        self.s.stop.store(true, Ordering::Release);
+        self.s.guest.leave();
+        call_off(&self.s.stop);
         self.s.wake.notify_all();
     }
 }
@@ -223,7 +221,7 @@ impl<'a> Worker<'a> {
         let mut w = Self {
             s,
             r,
-            pool: FrameBufferPool::new(),
+            pool: FrameBufferPool::shared(),
             ctx,
             frame,
             cache: Cache::default(),
@@ -244,7 +242,6 @@ impl<'a> Worker<'a> {
         let (ow, oh) = self.r.effective_out_dims();
         let pixels = (ow as usize * oh as usize).max(1);
         self.cache = Cache { max: (KEEP_BYTES / (pixels * 4)).clamp(6, 240), each: pixels * 4, ..Cache::default() };
-        self.pool.preallocate(pixels, 4);
         self.pos = None;
         self.goal = None;
     }
@@ -260,7 +257,7 @@ impl<'a> Worker<'a> {
         if let Ok(mut g) = self.s.out.lock() {
             *g = Some(f);
         }
-        self.ctx.request_repaint();
+        crate::redraw::once(&self.ctx);
     }
 
     fn run(&mut self) {

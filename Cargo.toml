@@ -1,6 +1,6 @@
 [package]
 name = "rewarp"
-version = "2.5.5"
+version = "2.5.6"
 edition = "2021"
 autobins = false
 license = "GPL-3.0-only"
@@ -26,6 +26,10 @@ path = "src/bin/noxclip_sensors/main.rs"
 name = "noxclip-setup"
 path = "src/bin/noxclip_setup/main.rs"
 
+[features]
+auto-clips = []
+dev = []
+
 [dependencies]
 ab_glyph = "0.2"
 eframe = "0.29"
@@ -38,6 +42,8 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toml = "1.2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif"] }
+# The version already used by eframe, for its Windows message hook.
+winit = { version = "0.30", default-features = false }
 windows-core = "0.58"
 windows = { version = "0.58", features = [
     "Foundation_Numerics",
@@ -84,7 +90,6 @@ windows = { version = "0.58", features = [
     "Win32_UI_Accessibility",
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",
-    "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",

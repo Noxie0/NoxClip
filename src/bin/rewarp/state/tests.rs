@@ -138,7 +138,7 @@ fn history_works_like_a_browser() {
 #[test]
 fn a_page_set_from_outside_does_not_confuse_the_history() {
     let (mut state, _recorder) = test_state();
-    state.browsing.page = NavTab::Folders;
+    state.browsing.page = NavTab::Projects;
     state.navigate(NavTab::Home);
     assert_eq!(state.browsing.page, NavTab::Home);
     assert!(!state.can_go_back());
@@ -318,6 +318,17 @@ fn waiting_settings_survive_a_snapshot() {
 }
 
 #[test]
+fn waiting_settings_do_not_undo_the_place_of_the_window() {
+    let (mut state, recorder) = test_state();
+    state.link.unsent = Some(state.snapshot.config.clone());
+    let window = rewarp::config::WindowSettings { maximized: Some(true), ..Default::default() };
+    state.dispatch_ipc(Request::Window(window.clone()), 0.0);
+    assert!(matches!(recorder.next().request, Request::Window(sent) if sent == window));
+    assert_eq!(state.snapshot.config.window, window);
+    assert_eq!(state.link.unsent.unwrap().window, window);
+}
+
+#[test]
 fn settings_are_sent_once_they_settle() {
     let (mut state, recorder) = test_state();
     let ctx = egui::Context::default();
@@ -369,6 +380,20 @@ fn settings_changed_during_a_move_keep_the_new_folder() {
     state.snapshot.config.app.welcomed = true;
     state.push_config_update(0.0);
     assert!(matches!(recorder.next().request, Request::Settings(c) if c.library.folder == "D:/clips" && c.app.welcomed));
+}
+
+#[test]
+fn clips_are_never_put_where_rewarp_removes_old_files() {
+    let (mut state, recorder) = test_state();
+    let own = AppConfig::app_data_dir();
+    let before = state.snapshot.config.library.folder.clone();
+    for folder in [own.clone(), own.join("exports")] {
+        state.use_clips_folder(folder.to_string_lossy().into_owned(), 0.0);
+        assert!(state.banner.take().is_some() && recorder.requests.try_recv().is_err());
+        assert_eq!(state.snapshot.config.library.folder, before);
+    }
+    state.use_clips_folder("D:/clips".into(), 0.0);
+    assert!(matches!(recorder.next().request, Request::MoveLibrary { to } if to == "D:/clips"));
 }
 
 #[test]
@@ -558,15 +583,15 @@ fn the_pace_follows_the_table() {
 #[test]
 fn rebinding_stores_and_sends_the_hotkey() {
     let (mut state, recorder) = test_state();
-    state.apply_rebind("F9".into(), 0.0);
+    state.apply_rebind("F6".into(), 0.0);
     assert!(recorder.requests.try_recv().is_err());
     state.settings.rebind = Some(Hotkey::Screenshot);
-    state.apply_rebind("F9".into(), 0.0);
+    state.apply_rebind("F6".into(), 0.0);
     assert_eq!(state.settings.rebind, None);
     let sent = recorder.next().request;
-    assert!(matches!(sent, Request::Settings(c) if c.keys.screenshot == "F9"));
-    state.snapshot.recorder.taken_keys = vec!["F9".into()];
-    assert!(state.hotkey_taken("F9") && !state.hotkey_taken("f9"));
+    assert!(matches!(sent, Request::Settings(c) if c.keys.screenshot == "F6"));
+    state.snapshot.recorder.taken_keys = vec!["F6".into()];
+    assert!(state.hotkey_taken("F6") && !state.hotkey_taken("f6"));
 }
 
 #[test]
@@ -763,9 +788,32 @@ fn a_shortcut_of_windows_is_no_hotkey() {
     let before = state.snapshot.config.keys.save_clip.clone();
     state.settings.rebind = Some(Hotkey::SaveClip);
     state.apply_rebind("Win+Shift+S".into(), 0.0);
-    assert_eq!((state.settings.rebind, state.settings.rebind_after_release), (Some(Hotkey::SaveClip), true));
+    assert_eq!(state.settings.rebind, Some(Hotkey::SaveClip));
     assert!(state.snapshot.config.keys.save_clip == before && recorder.requests.try_recv().is_err());
     assert!(state.banner.as_ref().is_some_and(|(text, _)| text == TAKEN_BY_WINDOWS));
+}
+
+#[test]
+fn two_hotkeys_never_get_the_same_key() {
+    let (mut state, recorder) = test_state();
+    let other = state.snapshot.config.keys.record.clone();
+    let before = state.snapshot.config.keys.save_clip.clone();
+    state.settings.rebind = Some(Hotkey::SaveClip);
+    state.apply_rebind(other, 0.0);
+    assert_eq!((state.settings.rebind, &state.snapshot.config.keys.save_clip), (Some(Hotkey::SaveClip), &before));
+    assert!(state.banner.is_some() && recorder.requests.try_recv().is_err());
+    // Nor one that is only written in another way.
+    state.snapshot.config.keys.record = "Control+f8".into();
+    state.apply_rebind("Ctrl+F8".into(), 0.0);
+    assert_eq!((state.settings.rebind, &state.snapshot.config.keys.save_clip), (Some(Hotkey::SaveClip), &before));
+    // Its own again, and any number of them can be off.
+    state.apply_rebind(before, 0.0);
+    assert_eq!(state.settings.rebind, None);
+    for key in [Hotkey::SaveClip, Hotkey::Record] {
+        state.settings.rebind = Some(key);
+        state.apply_rebind("None".into(), 0.0);
+        assert_eq!((state.settings.rebind, state.snapshot.config.keys[key].as_str()), (None, "None"));
+    }
 }
 
 #[test]

@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::decoder::{Link, PlayerCmd};
+use super::decoder::{How, Link, PlayerCmd};
 use egui::ColorImage;
 use super::frame_pool::buffer_capacity_for_dims;
 use super::video_reader::{missing_decoder, VideoReader};
@@ -22,6 +22,9 @@ use sound::Sound;
 
 /// After this many broken frames in a row, the clip counts as over.
 const MAX_DECODE_ERRORS: u32 = 8;
+/// How often sound is passed on while no pictures are needed. Less than what
+/// is queued ahead.
+const UNSEEN_STEP: Duration = Duration::from_millis(40);
 
 struct Frame {
     pts: f32,
@@ -45,6 +48,9 @@ impl Clock {
 }
 
 struct Worker {
+    path: PathBuf,
+    dur_hint: f32,
+    most_fps: u32,
     link: Link,
     ctx: Option<egui::Context>,
     cmds: Receiver<PlayerCmd>,
@@ -65,6 +71,8 @@ struct Worker {
     decode_errors: u32,
     /// A picture came since the clip last began.
     gave_picture: bool,
+    /// The window was minimized, so there are pictures nobody decoded.
+    missed: bool,
     /// Time of the newest decoded frame, and of the clip when one was last shown.
     decoded: f32,
     shown: f32,
@@ -96,14 +104,19 @@ fn cannot_open(path: &Path, why: &str, link: &Link) {
 pub(super) fn run(
     path: PathBuf,
     dur_hint: f32,
+    how: How,
     cmds: Receiver<PlayerCmd>,
     link: Link,
     ctx: Option<egui::Context>,
 ) {
-    if !super::decoder::wait_for_room(&link.cancel) {
+    if !super::room::wait_for_room(&link.cancel) {
         return;
     }
-    let sound = Sound::load(path.clone(), dur_hint, link.gain_bits.clone(), link.cancel.clone());
+    let sound = if how.sound {
+        Sound::load(path.clone(), dur_hint, 0.0, link.gain_bits.clone(), link.cancel.clone())
+    } else {
+        Sound::none()
+    };
     let video = match VideoReader::open(&path) {
         Ok(video) => video,
         Err(why) => {
@@ -130,6 +143,7 @@ pub(super) fn run(
         eof: false,
         decode_errors: 0,
         gave_picture: false,
+        missed: false,
         decoded: 0.0,
         shown: 0.0,
         keyframes: crate::remuxer::probe_mp4_keyframe_times(&path),
@@ -140,6 +154,9 @@ pub(super) fn run(
         last_hz_check: now,
         timer: HighResTimer::new(),
         fine_timer: None,
+        most_fps: how.most_fps,
+        path,
+        dur_hint,
         video,
         link,
     };
@@ -153,7 +170,8 @@ impl Worker {
     /// Decodes the first frames, so playing starts without a hitch.
     fn preload(&mut self) -> ControlFlow<()> {
         self.take_commands()?;
-        self.size_queue();
+        let (w, h) = self.video.effective_out_dims();
+        self.queue_max = buffer_capacity_for_dims(w, h);
         let frames = self.queue_max.min(4);
         for i in 1..=frames {
             self.take_commands()?;
@@ -244,6 +262,12 @@ impl Worker {
                 self.sound.wishes.muted = tracks;
                 self.sound.requeue(self.position());
             }
+            PlayerCmd::LoadSound => {
+                let (gain, cancel) = (self.link.gain_bits.clone(), self.link.cancel.clone());
+                let (at, wishes) = (self.position(), std::mem::take(&mut self.sound.wishes));
+                self.sound = Sound::load(self.path.clone(), self.dur_hint, at, gain, cancel);
+                self.sound.wishes = wishes;
+            }
         }
         Continue(())
     }
@@ -327,6 +351,13 @@ impl Worker {
         }
         self.sound.feed(now, self.clock.rate);
 
+        if self.link.unseen.load(Ordering::Acquire) {
+            self.missed = true;
+            return thread::sleep(UNSEEN_STEP);
+        }
+        if std::mem::take(&mut self.missed) {
+            self.go_on_with_pictures(now);
+        }
         if !self.eof && self.queue.len() < self.queue_max {
             self.catch_up();
             self.decode_ahead();
@@ -335,6 +366,15 @@ impl Worker {
         if !self.show_due(now) && (self.eof || self.queue.len() >= self.queue_max) {
             self.wait_for_next(now);
         }
+    }
+
+    /// After a while with the sound only, which goes on undisturbed.
+    fn go_on_with_pictures(&mut self, now: f32) {
+        self.clear_queue();
+        self.video.seek(now);
+        self.decoded = (now - self.frame_gap()).max(0.0);
+        self.eof = false;
+        self.caught_up = None;
     }
 
     fn give_up(&mut self) {
@@ -381,6 +421,7 @@ impl Worker {
         self.sound.restart(t);
         self.clear_queue();
         self.eof = false;
+        self.missed = false;
         self.decode_errors = 0;
         self.caught_up = None;
         let link = self.link.clone();
@@ -411,8 +452,8 @@ impl Worker {
 
     /// The shortest time between two frames worth decoding for this screen.
     fn frame_gap(&self) -> f32 {
-        let hz = if self.link.unfocused.load(Ordering::Acquire) { self.display_hz.min(60) } else { self.display_hz };
-        1.0 / (hz.max(30) as f32 * 1.15)
+        let most = if self.link.unfocused.load(Ordering::Acquire) { 60 } else { self.most_fps };
+        1.0 / (self.display_hz.min(most).max(30) as f32 * 1.15)
     }
 
     fn decode(&mut self, after: f32, at_most: Duration) -> bool {
@@ -506,12 +547,6 @@ impl Worker {
         }
     }
 
-    fn size_queue(&mut self) {
-        let (w, h) = self.video.effective_out_dims();
-        self.queue_max = buffer_capacity_for_dims(w, h);
-        self.link.pool.preallocate(w as usize * h as usize, self.queue_max);
-    }
-
     fn clear_queue(&mut self) {
         while let Some(f) = self.queue.pop_front() {
             self.recycle(Some(f));
@@ -526,7 +561,7 @@ impl Worker {
 
     fn repaint(&self) {
         if let Some(c) = &self.ctx {
-            c.request_repaint();
+            crate::redraw::once(c);
         }
     }
 }

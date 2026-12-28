@@ -10,8 +10,9 @@ look.
 powershell -ExecutionPolicy Bypass -File tools/check.ps1
 ```
 
-It runs `cargo check --all-targets` with warnings as errors, `cargo clippy` for
-likely bugs, then `cargo test --workspace`. All must pass.
+It runs `cargo check` with warnings as errors, for all targets and once more as
+it is released, `cargo clippy` for likely bugs, then `cargo test --workspace`.
+All must pass.
 
 Do not run `cargo fmt` on whole files: the existing code is not rustfmt-clean
 and a whole-file format buries the real change. Format only what you touch.
@@ -76,8 +77,8 @@ and a whole-file format buries the real change. Format only what you touch.
 - Look at "Shared helpers" in `docs/ARCHITECTURE.md` before writing a helper.
   The second place that needs the same code moves it there.
 - Every file starts with a `//!` line that says what it is for.
-- Shared logic goes in the lib crate (`src/lib.rs` modules) so the app, the
-  daemon and the installer can all use it.
+- Shared logic goes in the lib crate (`src/lib.rs` modules) so the app and the
+  daemon can both use it.
 - The UI process never blocks on disk, network or the daemon. Slow work runs
   in the daemon or a background thread and reports back.
 
@@ -95,8 +96,8 @@ Rewarp runs next to games, so the UI must be cheap.
   lists out when unchanged.
 - Audio: everything audible goes through `audio::out` (one steady stream).
   Volume and mute are a live gain there, skips use `flush`; never open a
-  second output or reset the device. Track mixing ramps its gains and goes
-  through `soft_limit`, never a hard clamp.
+  second output or reset the device. Sounds that are added up go through
+  `audio::limiter`: never clamp or bend them, that crackles.
 - The daemon runs next to games: work under its core lock must be short
   (no long file I/O or loops there); background work goes on its own
   low-priority thread.

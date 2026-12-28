@@ -3,12 +3,12 @@
 //! The text is stored in the user's settings, so every name that was ever
 //! written there has to stay readable.
 
-use super::{find_own_main_hwnd, from_wide_slice};
+use super::from_wide_slice;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyNameTextW, MapVirtualKeyW, VkKeyScanW, MAPVK_VK_TO_VSC, MOD_ALT,
+    GetAsyncKeyState, GetKeyNameTextW, GetKeyState, MapVirtualKeyW, VkKeyScanW, MAPVK_VK_TO_VSC, MOD_ALT,
     MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
-use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+use windows::Win32::UI::WindowsAndMessaging::{WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP};
 
 /// How "no hotkey" is written.
 const NO_HOTKEY: &str = "None";
@@ -269,7 +269,7 @@ fn is_recordable(vk: u32) -> bool {
         )
 }
 
-/// What [`poll_pressed_hotkey_combo`] calls the Escape key.
+/// Escape ends shortcut selection.
 pub const ESC_HOTKEY: &str = "Esc";
 
 /// Whether any button of the mouse is down now, wherever the pointer is.
@@ -281,47 +281,38 @@ pub fn mouse_is_down() -> bool {
     })
 }
 
-/// The hotkey held down right now, while the user sets one.
-///
-/// `Some(ESC_HOTKEY)` means Escape alone, which cannot be a hotkey. `None` means nothing
-/// usable is held, or the keys are meant for another program.
-pub fn poll_pressed_hotkey_combo() -> Option<String> {
-    let ours = find_own_main_hwnd()?;
-    // SAFETY: takes nothing and returns a handle that is only compared.
-    if unsafe { GetForegroundWindow() } != ours {
+/// Only called for keyboard messages in the window choosing a shortcut.
+/// GetKeyState reflects the modifiers at the time of this queued message.
+pub fn shortcut_message(message: u32, key: u32, flags: isize) -> Option<String> {
+    from_message(message, key, flags, |vk| unsafe { GetKeyState(i32::from(vk)) < 0 })
+}
+
+fn from_message(message: u32, key: u32, flags: isize, held: impl Fn(u16) -> bool) -> Option<String> {
+    const WAS_DOWN: isize = 1 << 30;
+    const PRINT_SCREEN: u32 = 0x2C;
+    match message {
+        WM_KEYDOWN | WM_SYSKEYDOWN if flags & WAS_DOWN == 0 && key != PRINT_SCREEN => {}
+        // Print Screen normally has only a release.
+        WM_KEYUP | WM_SYSKEYUP if key == PRINT_SCREEN => {}
+        _ => return None,
+    }
+    if key == u32::from(VK_ESCAPE.0) {
+        return Some(ESC_HOTKEY.to_owned());
+    }
+    if !is_recordable(key) {
         return None;
     }
-    combo_of_held_keys(is_key_down)
-}
-
-/// Whether a key that can be part of a hotkey is still held.
-pub fn hotkey_keys_are_down() -> bool {
-    [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].iter().any(|vk| is_key_down(u32::from(vk.0)))
-        || (0x08..=0xFE).any(|vk| is_recordable(vk) && is_key_down(vk))
-}
-
-pub fn windows_key_is_down() -> bool {
-    [VK_LWIN, VK_RWIN].iter().any(|vk| is_key_down(u32::from(vk.0)))
-}
-
-fn is_key_down(vk: u32) -> bool {
-    // SAFETY: takes and returns plain numbers.
-    let state = unsafe { GetAsyncKeyState(vk as i32) };
-    // The top bit is "down now", which makes the number negative.
-    state < 0
-}
-
-fn combo_of_held_keys(is_down: impl Fn(u32) -> bool) -> Option<String> {
-    let modifiers = [(VK_CONTROL, "Ctrl"), (VK_MENU, "Alt"), (VK_SHIFT, "Shift")];
-    let win = [VK_LWIN, VK_RWIN].iter().any(|vk| is_down(u32::from(vk.0)));
-    let mut parts: Vec<String> = win.then(|| WIN.to_owned()).into_iter().collect();
-    parts.extend(modifiers.iter().filter(|(vk, _)| is_down(u32::from(vk.0))).map(|(_, name)| name.to_string()));
-    if parts.is_empty() && is_down(u32::from(VK_ESCAPE.0)) {
-        return Some(ESC_HOTKEY.to_string());
+    let mut combo = String::new();
+    if held(VK_LWIN.0) || held(VK_RWIN.0) {
+        combo.push_str("Win+");
     }
-    let key = (0x08..=0xFE).find(|&vk| is_recordable(vk) && is_down(vk))?;
-    parts.push(name_of_key(key));
-    Some(parts.join("+"))
+    for (vk, name) in [(VK_CONTROL, "Ctrl+"), (VK_MENU, "Alt+"), (VK_SHIFT, "Shift+")] {
+        if held(vk.0) {
+            combo.push_str(name);
+        }
+    }
+    combo.push_str(&name_of_key(key));
+    Some(combo)
 }
 
 /// The hotkey as shown on screen, with key names from the user's keyboard.
@@ -466,17 +457,20 @@ mod tests {
     }
 
     #[test]
-    fn held_keys_become_a_combo() {
-        let held = |keys: &'static [u32]| combo_of_held_keys(|vk| keys.contains(&vk));
-        assert_eq!(held(&[0x77, 0x12, 0x11]).as_deref(), Some("Ctrl+Alt+F8"));
-        assert_eq!(held(&[0x10, 0xB3]).as_deref(), Some("Shift+VK_0xB3"));
-        assert_eq!(held(&[0x42, 0x41]).as_deref(), Some("A"));
-        assert_eq!(held(&[0x1B, 0x41]).as_deref(), Some(ESC_HOTKEY));
-        assert_eq!(held(&[0x11, 0x1B]), None);
-        assert_eq!(held(&[0x11, 0xA2]), None);
-        assert_eq!(held(&[0x01, 0x5B]), None);
-        assert_eq!(held(&[0x5B, 0x10, 0x53]).as_deref(), Some("Win+Shift+S"), "not Shift+S");
-        assert_eq!(held(&[]), None);
+    fn shortcuts_come_from_the_first_press_in_our_window() {
+        let press = |vk| from_message(WM_KEYDOWN, vk, 0, |_| false);
+        for (vk, name) in [(0x13, "Pause"), (0xB3, "VK_0xB3"), (0x6B, "NumpadAdd"),
+                           (0x65, "Numpad5"), (0xE2, "OEM_102"), (0x77, "F8"), (0x1B, "Esc")] {
+            assert_eq!(press(vk).as_deref(), Some(name));
+        }
+        assert_eq!(press(0x11), None);
+        assert_eq!(from_message(WM_KEYDOWN, 0x41, 1 << 30, |_| false), None, "held before");
+        assert_eq!(from_message(WM_KEYUP, 0x41, 0, |_| false), None);
+        assert_eq!(from_message(WM_KEYUP, 0x2C, 1 << 30, |_| false).as_deref(), Some("PrintScreen"));
+        let held = |vk| [0x10, 0x11, 0x12].contains(&vk);
+        assert_eq!(from_message(WM_SYSKEYDOWN, 0x77, 0, held).as_deref(), Some("Ctrl+Alt+Shift+F8"));
+        let win = |vk| [0x5C, 0x10].contains(&vk);
+        assert_eq!(from_message(WM_KEYDOWN, 0x53, 0, win).as_deref(), Some("Win+Shift+S"));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Switches for scripted UI checks (see `tools/shot.ps1`). Active in debug
-//! builds, or in release builds when `REWARP_DEV=1` is set.
+//! builds, or in release builds with the `dev` feature.
 //!
 //! | Variable              | Example            | Effect                              |
 //! |-----------------------|--------------------|-------------------------------------|
@@ -21,6 +21,8 @@
 //! | `REWARP_DEV_UPDATE`   | `9.0.0`            | Act as if this version was out. |
 //! | `REWARP_DEV_BOOT`    | `C:/x/boot.txt`    | Write how long each step of opening the window took. |
 //! | `REWARP_DEV_FRAMES`   | `C:/x/frames.txt`  | Write when each frame began and how long the one before took. |
+//! | `REWARP_DEV_STEADY`   | `1`                | Draw all the time, as on a screen that follows the window. |
+//! | `REWARP_DEV_NO_VSYNC` | `1`                | As with V-Sync switched off in the graphics driver. |
 //! | `REWARP_DEV_INPUT`    | `w 500;m 90 40;d;u;k S` | Pointer and keys for this window only, see [`Script`]. |
 //! | `REWARP_DEV_POPOUT`   | `recorder`         | Open a top-bar pop-out: `recorder`, `clips`, `record`, `news` or `compress` (with a clip). |
 
@@ -41,6 +43,10 @@ pub struct DevOverrides {
     applied: bool,
     applied_at: f64,
     full_at: Option<f64>,
+}
+
+pub fn logging() -> bool {
+    var("REWARP_DEV_LOG").is_some()
 }
 
 /// Notes the time since Windows started the program (`REWARP_DEV_BOOT`).
@@ -64,6 +70,17 @@ pub fn frame_mark(ctx: &eframe::egui::Context, frame: &eframe::Frame) {
         let _ = writeln!(f, "{:.2} {took:.2}", ctx.input(|i| i.time) * 1000.0);
         let _ = f.flush();
     }
+}
+
+/// `REWARP_DEV_STEADY=1`: as if the screen followed the window.
+pub fn steady() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| var("REWARP_DEV_STEADY").is_some())
+}
+
+/// `REWARP_DEV_NO_VSYNC=1`: as with V-Sync switched off in the graphics driver.
+pub fn v_sync() -> bool {
+    var("REWARP_DEV_NO_VSYNC").is_none()
 }
 
 /// `REWARP_DEV_MAX=1`: start maximized.
@@ -108,12 +125,11 @@ impl DevOverrides {
         use crate::ui::pages::LibraryView;
         let tab = var("REWARP_DEV_TAB").and_then(|s| match s.to_ascii_lowercase().as_str() {
             "home" => Some(NavTab::Home),
-            "clips" | "library" => Some(NavTab::AllClips),
+            "clips" | "library" | "folders" => Some(NavTab::AllClips),
             "screenshots" => Some(NavTab::Screenshots),
             "projects" => Some(NavTab::Projects),
             "fps" => Some(NavTab::Fps),
             "favorites" => Some(NavTab::Favorites),
-            "folders" => Some(NavTab::Folders),
             "settings" => Some(NavTab::Settings),
             _ => None,
         });

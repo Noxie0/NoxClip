@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK
 
 use crate::game_detector::{end_ids, program_path, running_ids};
 use crate::ipc::{send_request, Reply, Request, RECORDER_EXE};
-use crate::{log, old_name, win_ffi};
+use crate::{log, win_ffi};
 
 /// Followed by the folder NoxClip is in.
 pub const ARG: &str = "--install";
@@ -75,7 +75,7 @@ fn update(dir: &Path) -> Result<(), String> {
 /// Closes the NoxClip in `dir`, if it runs, and puts these programs there.
 pub fn replace(dir: &Path, new_app: &[u8], new_recorder: &[u8]) -> Result<(), String> {
     close(dir)?;
-    old_name::remove_replaced(dir);
+    remove_replaced(dir);
     put_in_place(&[(&dir.join(APP_EXE), new_app), (&dir.join(RECORDER_EXE), new_recorder)])
 }
 
@@ -239,12 +239,29 @@ fn take_back(exe: &Path, away: Option<&Path>) {
     }
 }
 
+const REPLACED: &str = ".replaced";
+
+/// Where an update puts a program file that still runs.
+fn replaced_name(exe: &Path) -> PathBuf {
+    let name = exe.file_name().unwrap_or_default().to_string_lossy();
+    (0..).map(|n| exe.with_file_name(format!("{name}.{n}{REPLACED}"))).find(|p| !p.exists()).unwrap_or_default()
+}
+
+/// Removes those that no longer run.
+pub fn remove_replaced(dir: &Path) {
+    for file in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if file.file_name().to_string_lossy().ends_with(REPLACED) {
+            let _ = fs::remove_file(file.path());
+        }
+    }
+}
+
 /// Gives the new file its name. Returns where the old one is now, if there was
 /// one. Windows lets a program that runs change its name, but not its content.
 /// That helps with a window that runs as administrator and so cannot be closed
 /// from here: it goes on until it is closed.
 fn swap_in(exe: &Path) -> io::Result<Option<PathBuf>> {
-    let away = exe.exists().then(|| old_name::replaced_name(exe));
+    let away = exe.exists().then(|| replaced_name(exe));
     if let Some(away) = &away {
         move_patiently(exe, away)?;
     }
@@ -413,12 +430,12 @@ mod tests {
         put_in_place(&[(&exe, b"new")]).unwrap();
         put_in_place(&[(&exe, b"newer")]).unwrap();
         assert_eq!(fs::read(&exe).unwrap(), b"newer");
-        old_name::remove_replaced(&dir);
+        remove_replaced(&dir);
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "the one that runs is still there");
         runs.kill().unwrap();
         runs.wait().unwrap();
         for _ in 0..20 {
-            old_name::remove_replaced(&dir);
+            remove_replaced(&dir);
             if fs::read_dir(&dir).unwrap().count() == 1 {
                 break;
             }

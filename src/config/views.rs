@@ -54,7 +54,6 @@ impl AppConfig {
         fresh.library.by_game = kept.library.by_game;
         fresh.app.welcomed = kept.app.welcomed;
         fresh.app.language = kept.app.language;
-        fresh.app.start_with_windows = kept.app.start_with_windows;
         fresh.replay.on = kept.replay.on;
         fresh
     }
@@ -103,7 +102,6 @@ mod tests {
             app: crate::config::AppSettings {
                 welcomed: true,
                 language: AppLanguage::Greek,
-                start_with_windows: true,
                 ..Default::default()
             },
             window: crate::config::WindowSettings {
@@ -111,6 +109,8 @@ mod tests {
                 height: Some(600),
                 x: Some(-5),
                 y: Some(7),
+                maximized: Some(true),
+                fullscreen: true,
                 page: Some("Library".into()),
             },
             speed: crate::config::EncoderSpeed { pixels_per_sec: 5, measured_on: "GPU".into(), h264_at_120: true },

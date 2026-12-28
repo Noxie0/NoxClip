@@ -33,7 +33,7 @@ pub(super) fn is_trusted_program(program: &Path, own_folder: Option<&Path>) -> b
     if is_installer_name(name) {
         return true;
     }
-    let ours = ["noxclip.exe", RECORDER_EXE, "noxclip-uninstall.exe"];
+    let ours = ["noxclip.exe", RECORDER_EXE];
     if !ours.iter().any(|own| name.eq_ignore_ascii_case(own)) {
         return false;
     }

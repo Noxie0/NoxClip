@@ -270,7 +270,6 @@ group! {
 group! {
     AppSettings {
         language: AppLanguage = AppLanguage::Windows,
-        start_with_windows: bool = false,
         close_for_games: bool = false,
         /// The first run is over.
         welcomed: bool = false,
@@ -433,12 +432,16 @@ impl OverlaySettings {
 }
 
 group! {
-    /// Where the window was and what it showed.
+    /// How the window was left. Size and corner are those of the normal
+    /// window, which a maximized one goes back to.
     WindowSettings {
         width: Option<i32> = None,
         height: Option<i32> = None,
         x: Option<i32> = None,
         y: Option<i32> = None,
+        /// Not in files from before 2.5.6.
+        maximized: Option<bool> = None,
+        fullscreen: bool = false,
         page: Option<String> = None,
     }
 }

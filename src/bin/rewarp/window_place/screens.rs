@@ -2,6 +2,7 @@
 
 use super::{Monitor, PxRect};
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT, TRUE};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
 };
@@ -11,8 +12,8 @@ use windows::Win32::UI::HiDpi::{
     MDT_EFFECTIVE_DPI,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumThreadWindows, GetClientRect, GetWindowRect, GetWindowTextW, SetWindowPos,
-    MONITORINFOF_PRIMARY, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
+    EnumThreadWindows, GetClientRect, GetWindowRect, GetWindowTextW, SetWindowPos, ShowWindow,
+    MONITORINFOF_PRIMARY, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, SW_MAXIMIZE, SW_SHOW,
 };
 
 impl From<RECT> for PxRect {
@@ -95,6 +96,31 @@ pub fn move_window_to(place: PxRect) {
             );
         }
     }
+}
+
+/// Shows the hidden window in the size it opens with, but nobody sees it until
+/// `let_see`. Shown any later it would open small and jump. Must run on the
+/// thread of the window.
+pub fn show_unseen(maximized: bool) -> bool {
+    let Some(window) = own_window() else { return false };
+    cloak(window, true);
+    // SAFETY: a window of this thread. The result is only the former state.
+    let _ = unsafe { ShowWindow(window, if maximized { SW_MAXIMIZE } else { SW_SHOW }) };
+    true
+}
+
+pub fn let_see() {
+    if let Some(window) = own_window() {
+        cloak(window, false);
+    }
+}
+
+fn cloak(window: HWND, on: bool) {
+    let on = BOOL::from(on);
+    // SAFETY: the attribute is a BOOL, and `on` outlives the call.
+    let _ = unsafe {
+        DwmSetWindowAttribute(window, DWMWA_CLOAK, (&on as *const BOOL).cast(), std::mem::size_of::<BOOL>() as u32)
+    };
 }
 
 /// The window by its title. It may still be hidden, so it is looked for among

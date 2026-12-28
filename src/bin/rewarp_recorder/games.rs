@@ -2,19 +2,18 @@
 //! starting or closing changes.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use rewarp::game_detector::{
     choose_capture_game, detect_foreground_game, enumerate_running_games, is_surely_a_game, is_window_alive,
-    resolve_pid_exe_name, shown_pid, take_foreground_changed, DetectedGame,
+    resolve_pid_exe_name, shown_pid, DetectedGame,
 };
 use rewarp::local_game_icons::queue_exe_icon;
 use rewarp::log;
 use rewarp::win_ffi::is_rewarp_ui_open;
 
 use super::core::{hold, Core, DaemonCore, DESKTOP};
-use super::lifecycle::stopped;
+use super::lifecycle::{stopped, GAME_CHANGE};
 use super::recording::{end_recording_in_trouble, stop_recording_locked};
 use super::requests::finish_recording;
 use super::window;
@@ -22,7 +21,6 @@ use super::window;
 /// The user pinned another game or none.
 pub(super) static PREFERRED_GAME_CHANGED: AtomicBool = AtomicBool::new(false);
 
-const WAKE_EVERY: Duration = Duration::from_millis(100);
 const LOOK_EVERY: Duration = Duration::from_millis(350);
 const LIST_EVERY: Duration = Duration::from_secs(2);
 /// Some games close and open their window while starting.
@@ -34,16 +32,11 @@ const MISSES_TO_UNPIN: u32 = 2;
 
 pub(super) fn run_foreground_poll_loop(core: &Core, stop: &AtomicBool) {
     let mut watch = GameWatch::default();
-    let mut last_look: Option<Instant> = None;
     while !stopped(stop) {
         let pin_changed = PREFERRED_GAME_CHANGED.swap(false, Ordering::AcqRel);
-        let front_changed = take_foreground_changed();
-        if pin_changed || front_changed || last_look.is_none_or(|t| t.elapsed() >= LOOK_EVERY) {
-            end_recording_in_trouble(core);
-            watch.look(core, pin_changed);
-            last_look = Some(Instant::now());
-        }
-        thread::sleep(WAKE_EVERY);
+        end_recording_in_trouble(core);
+        watch.look(core, pin_changed);
+        GAME_CHANGE.wait(Some(LOOK_EVERY));
     }
 }
 
@@ -132,6 +125,7 @@ impl GameWatch {
         }
 
         let front = detect_foreground_game(&known.custom, &known.ignored);
+        super::hotkeys::game_in_front(front.is_some());
         let chosen = choose_capture_game(known.pinned.as_deref(), front, &self.running);
         // Without a game in front the tracked one stays: its window is alive.
         if let Some(game) = chosen.filter(|game| known.hwnd != Some(game.hwnd)) {

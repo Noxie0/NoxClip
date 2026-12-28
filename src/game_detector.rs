@@ -11,7 +11,7 @@ pub use processes::*;
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 
 use windows::core::PWSTR;
 use windows::Win32::Foundation::{CloseHandle, BOOL, HMODULE, HWND, LPARAM, RECT};
@@ -43,8 +43,7 @@ pub struct DetectedGame {
     pub display_name: String,
 }
 
-/// Starts as true so that the first look happens at once.
-static FOREGROUND_CHANGED: AtomicBool = AtomicBool::new(true);
+static FOREGROUND_CHANGED: OnceLock<fn()> = OnceLock::new();
 
 /// Keeps the notifications about the window in front coming.
 pub struct ForegroundHookGuard(HWINEVENTHOOK);
@@ -58,8 +57,9 @@ impl Drop for ForegroundHookGuard {
 
 /// Asks Windows to tell us when another window comes to the front. The calling
 /// thread must run a message loop, or nothing arrives.
-pub fn install_foreground_hook() -> Option<ForegroundHookGuard> {
-    // SAFETY: the callback is a plain function that only sets a flag.
+pub fn install_foreground_hook(wake: fn()) -> Option<ForegroundHookGuard> {
+    let _ = FOREGROUND_CHANGED.set(wake);
+    // SAFETY: the callback is a plain function that only wakes the game watch.
     let hook = unsafe {
         SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
@@ -83,12 +83,9 @@ unsafe extern "system" fn on_foreground_change(
     _: u32,
     _: u32,
 ) {
-    FOREGROUND_CHANGED.store(true, Ordering::Release);
-}
-
-/// Whether another window came to the front since the last call.
-pub fn take_foreground_changed() -> bool {
-    FOREGROUND_CHANGED.swap(false, Ordering::AcqRel)
+    if let Some(wake) = FOREGROUND_CHANGED.get() {
+        wake();
+    }
 }
 
 /// What the rules need to know about a window.

@@ -1,10 +1,10 @@
+# Builds with --features dev for scripted input. -ExePath must point to a dev build.
 # Measures how much CPU and memory Rewarp uses, without disturbing whoever is
 # using the PC: the app opens off-screen and never takes focus (so it runs
 # in its "in the background" mode), settles, is measured, then closes.
 #
 #   powershell -ExecutionPolicy Bypass -File tools/perf.ps1
 #   powershell -ExecutionPolicy Bypass -File tools/perf.ps1 -Tab clips -Secs 30
-#   powershell -ExecutionPolicy Bypass -File tools/perf.ps1 -ExePath "$env:LOCALAPPDATA\Programs\NoxClip\noxclip.exe"
 #
 # Prints CPU as a percentage of one core, working set and thread counts for
 # the UI (noxclip.exe) and the recorder (noxclip-recorder.exe).
@@ -15,11 +15,19 @@ param(
     [int]$Secs = 20
 )
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
-$exe = if ($ExePath) { $ExePath } else { Join-Path $root "target\release\noxclip.exe" }
+$exe = $ExePath
+if (-not $exe) {
+    $target = Join-Path $root "target\dev-tools"
+    $build = @("build", "--locked", "--features", "dev", "--bin", "noxclip", "--bin", "noxclip-recorder",
+               "--manifest-path", (Join-Path $root "Cargo.toml"), "--target-dir", $target)
+    $build += "--release"
+    cargo @build
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    $exe = Join-Path $target "release\noxclip.exe"
+}
 
 Get-Process noxclip -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force
 Start-Sleep -Milliseconds 300
-$env:REWARP_DEV = "1"
 $env:REWARP_DEV_POS = "-6000,40"
 $env:REWARP_DEV_TAB = $Tab
 Start-Process $exe -WindowStyle Normal

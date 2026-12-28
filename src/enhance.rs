@@ -1,5 +1,7 @@
 //! Picture effects that run as compute shaders on the graphics card.
 
+use std::sync::{Arc, Mutex};
+
 use crate::gpu::texture_desc;
 use windows::core::{s, Interface, PCSTR};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCompile, D3DCOMPILE_OPTIMIZATION_LEVEL3};
@@ -8,10 +10,9 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11ComputeShader, ID3D11Device, ID3D11DeviceContext, ID3D11ShaderResourceView,
     ID3D11Texture2D, ID3D11UnorderedAccessView, D3D11_BIND_RENDER_TARGET,
     D3D11_BIND_SHADER_RESOURCE, D3D11_BIND_UNORDERED_ACCESS, D3D11_TEXTURE2D_DESC,
-    
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, 
+    DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
 };
 
 /// Edge length of a thread group; the shaders use the same number.
@@ -104,6 +105,13 @@ void main(uint3 id : SV_DispatchThreadID) {
 }
 ";
 
+/// Compiled code kept, for as many effects and sizes.
+const PROGRAMS_KEPT: usize = 16;
+
+/// A picture an effect can read. Keeps the texture alive, so only one of our
+/// own should be held on to: Windows wants the pictures of a screen back.
+pub struct Input(ID3D11ShaderResourceView);
+
 /// One effect for one output size.
 pub struct GpuEffect {
     device: ID3D11Device,
@@ -146,14 +154,19 @@ impl GpuEffect {
         context: &ID3D11DeviceContext,
         src: &'a ID3D11Texture2D,
     ) -> &'a ID3D11Texture2D {
-        let Some(input) = self.input_view(src) else {
-            return src;
-        };
+        match self.input(src) {
+            Some(input) => self.run(context, &input),
+            None => src,
+        }
+    }
+
+    /// The same with a picture that was made readable before.
+    pub fn run(&self, context: &ID3D11DeviceContext, input: &Input) -> &ID3D11Texture2D {
         // SAFETY: all objects belong to `self.device`, and the arrays outlive
         // the calls that read them.
         unsafe {
             context.CSSetShader(&self.shader, None);
-            context.CSSetShaderResources(0, Some(&[Some(input)]));
+            context.CSSetShaderResources(0, Some(&[Some(input.0.clone())]));
             let output = Some(self.output_view.clone());
             context.CSSetUnorderedAccessViews(0, 1, Some(&output), None);
             context.Dispatch(self.size.0.div_ceil(GROUP), self.size.1.div_ceil(GROUP), 1);
@@ -188,7 +201,7 @@ impl GpuEffect {
         format: DXGI_FORMAT,
         code: &str,
     ) -> Result<Self, String> {
-        let program = compile(code)?;
+        let program = compiled(code)?;
         let bind = D3D11_BIND_SHADER_RESOURCE.0
             | D3D11_BIND_UNORDERED_ACCESS.0
             | D3D11_BIND_RENDER_TARGET.0;
@@ -199,7 +212,7 @@ impl GpuEffect {
         // SAFETY: descriptions and out-pointers are valid during the calls.
         unsafe {
             device
-                .CreateComputeShader(blob_bytes(&program), None, Some(&mut shader))
+                .CreateComputeShader(&program, None, Some(&mut shader))
                 .map_err(|e| e.to_string())?;
             device
                 .CreateTexture2D(&desc, None, Some(&mut output))
@@ -219,7 +232,7 @@ impl GpuEffect {
     }
 
     /// None if a shader cannot read `src` as one plain 2D picture.
-    fn input_view(&self, src: &ID3D11Texture2D) -> Option<ID3D11ShaderResourceView> {
+    pub fn input(&self, src: &ID3D11Texture2D) -> Option<Input> {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: `desc` is a valid place for the answer.
         unsafe { src.GetDesc(&mut desc) };
@@ -238,7 +251,7 @@ impl GpuEffect {
                 .CreateShaderResourceView(src, None, Some(&mut view))
         }
         .ok()?;
-        view
+        view.map(Input)
     }
 }
 
@@ -255,6 +268,25 @@ fn sharpen_code(output: (u32, u32), strength: f32) -> String {
         "#define STRENGTH {strength:.4}\n{}",
         shader_code(output, SHARPEN)
     )
+}
+
+/// The program for this code. Compiling takes the processor a while, and every
+/// clip and every window size asks for the same few again.
+fn compiled(code: &str) -> Result<Arc<[u8]>, String> {
+    static KEPT: Mutex<Vec<(String, Arc<[u8]>)>> = Mutex::new(Vec::new());
+    let find = |kept: &Vec<(String, Arc<[u8]>)>| kept.iter().find(|(of, _)| of == code).map(|(_, program)| program.clone());
+    if let Some(program) = KEPT.lock().ok().and_then(|kept| find(&kept)) {
+        return Ok(program);
+    }
+    // Without the lock, as others may only want to look something up.
+    let program: Arc<[u8]> = blob_bytes(&compile(code)?).into();
+    if let Ok(mut kept) = KEPT.lock() {
+        if kept.len() >= PROGRAMS_KEPT {
+            kept.remove(0);
+        }
+        kept.push((code.to_owned(), program.clone()));
+    }
+    Ok(program)
 }
 
 fn compile(code: &str) -> Result<ID3DBlob, String> {
@@ -318,6 +350,27 @@ mod tests {
             }
         }
         assert!(compile("nonsense").is_err());
+    }
+
+    #[test]
+    fn code_is_compiled_once() {
+        let code = shader_code((123, 45), SHRINK);
+        let first = compiled(&code).unwrap();
+        assert!(Arc::ptr_eq(&first, &compiled(&code).unwrap()));
+        assert!(!Arc::ptr_eq(&first, &compiled(&shader_code((123, 46), SHRINK)).unwrap()));
+        assert!(compiled("nonsense").is_err());
+    }
+
+    /// `cargo test --release --lib how_long_compiling_takes -- --ignored --nocapture`
+    #[test]
+    #[ignore = "only measures"]
+    fn how_long_compiling_takes() {
+        for (name, body) in [("sharpen", SHARPEN), ("tone map", TONE_MAP), ("shrink", SHRINK)] {
+            let code = if name == "sharpen" { sharpen_code((1280, 720), 0.5) } else { shader_code((1280, 720), body) };
+            let start = std::time::Instant::now();
+            (0..10).for_each(|_| drop(compile(&code).unwrap()));
+            println!("{name}: {:?}", start.elapsed() / 10);
+        }
     }
 
     /// Windows' software renderer, so the results do not need a card.

@@ -2,19 +2,24 @@
 
 mod app;
 mod art;
+#[cfg(any(debug_assertions, feature = "dev"))]
+mod dev;
+#[cfg(not(any(debug_assertions, feature = "dev")))]
+#[path = "no_dev.rs"]
 mod dev;
 mod game_icon;
+mod newest_first;
 mod state;
 mod ui;
 mod window_place;
 
-use rewarp::{self_update, standby, win_ffi};
+use rewarp::{self_update, win_ffi};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if has(&args, standby::SCAN_ARG) {
+    if rewarp::read_text::by_app::answer(&args) {
         return;
     }
     if let Some(dir) = value_of(&args, self_update::ARG) {
@@ -32,24 +37,13 @@ fn main() {
     if scripted {
         rewarp::audio::out::SILENT.store(true, Ordering::Relaxed);
     }
-    let photo = photo_to_edit(&args);
-    let role = match photo {
-        Some(path) => Some(Role::Photo(path)),
-        None => claim_role(has(&args, standby::ARG), scripted),
-    };
-    let Some(role) = role else {
-        return;
+    let role = match photo_to_edit(&args) {
+        Some(path) => Role::Photo(path),
+        None if scripted || win_ffi::become_the_window() => Role::Window,
+        None => return,
     };
     rewarp::log::install_panic_hook("ui");
     rewarp::log::starting();
-    if !scripted && win_ffi::is_elevated() {
-        // A recorder that runs already has fewer rights and could not do it.
-        std::thread::spawn(|| {
-            use rewarp::config::AppConfig;
-            let folder = AppConfig::load_from_dir(&AppConfig::app_data_dir()).library.folder;
-            rewarp::library::rights::let_user_change(std::path::Path::new(&folder));
-        });
-    }
     std::thread::spawn(|| {
         let mut health = rewarp::health::Health::default();
         loop {
@@ -58,10 +52,6 @@ fn main() {
         }
     });
     app::run(role, scripted, setup_step(&args));
-}
-
-fn has(args: &[String], wanted: &str) -> bool {
-    args.iter().any(|a| a == wanted)
 }
 
 /// What follows this argument.
@@ -73,30 +63,13 @@ fn value_of<'a>(args: &'a [String], wanted: &str) -> Option<&'a String> {
 pub(crate) enum Role {
     /// Shows its window right away.
     Window,
-    /// Loads everything, then stays hidden until somebody asks for a window.
-    Standby(standby::Waiting),
     /// Only the photo editor, beside whatever else is open.
     Photo(PathBuf),
 }
 
 /// `--photo <file>`, from the card after a screenshot.
 fn photo_to_edit(args: &[String]) -> Option<PathBuf> {
-    value_of(args, standby::PHOTO_ARG).map(PathBuf::from).filter(|path| path.is_file())
-}
-
-/// `None` means another process already does the job and this one ends.
-fn claim_role(ready: bool, scripted: bool) -> Option<Role> {
-    if ready {
-        let waiting = standby::Waiting::new()?;
-        if !scripted && win_ffi::is_rewarp_ui_open() {
-            return None;
-        }
-        return Some(Role::Standby(waiting));
-    }
-    if !scripted && (standby::wake() || !win_ffi::become_the_window()) {
-        return None;
-    }
-    Some(Role::Window)
+    value_of(args, rewarp::photo::PHOTO_ARG).map(PathBuf::from).filter(|path| path.is_file())
 }
 
 /// The step asked for with `--onboarding` or `--onboarding=N`.

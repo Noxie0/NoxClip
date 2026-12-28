@@ -117,6 +117,7 @@ fn move_backups(from: &Path, to: &Path) {
     let _ = from.parent().map(fs::remove_dir);
 }
 
+
 /// For an uninstall that forgets everything. Whatever else is in the folder stays.
 pub fn delete_all(clips_root: &Path) {
     let dir = backup_dir(clips_root);

@@ -194,7 +194,7 @@ fn draw(ctx: &egui::Context, e: &mut PhotoEditor, like: Mark, scale: f32, below:
     };
     match &mut e.over {
         Some(over) => {
-            over.texture.set(picture, TextureOptions::LINEAR);
+            rewarp::ui_kit::replace_picture(&mut over.texture, picture, TextureOptions::LINEAR);
             (over.like, over.scale, over.below, over.area, over.shape) = (like, scale, below, area, shape);
         }
         None => {
