@@ -33,6 +33,9 @@ SetupLogging=yes
 
 ; Only for this user, so Windows never asks for an administrator.
 PrivilegesRequired=lowest
+; It guards an administrator's Setup. Rewarp would have it too when Setup starts
+; it, and not get into a clips folder behind a link.
+RedirectionGuard=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.19041
@@ -355,7 +358,7 @@ begin
   else begin
     SuppressibleMsgBox('Your version of Rewarp starts through a Windows task. The new one does not need it.' + #13#10#13#10 +
       'Windows will now ask for permission to remove the task.', mbInformation, MB_OK, IDOK);
-    if not ShellExec('runas', ExpandConstant('{srcexe}'), RemovesTask + ' "' + Folder + '"', '', SW_SHOW, ewWaitUntilTerminated, Code) then
+    if not ShellExec('runas', ExpandConstant('{srcexe}'), RemovesTask + ' "' + Folder + '" /REDIRECTIONGUARD', '', SW_SHOW, ewWaitUntilTerminated, Code) then
       Log('No permission to remove the task: ' + SysErrorMessage(Code));
   end;
 end;

@@ -65,6 +65,15 @@ function Get-Recorder([string]$in = $folder) {
 
 function Get-StartEntry { (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).RewarpCaptureDaemon }
 
+# Whether it gets into folders behind a link that somebody without administrator
+# rights made. Programs that Setup starts have the same rules as Setup.
+Add-Type -Namespace Windows -Name Rules -MemberDefinition ('[DllImport("kernel32.dll")] public static extern bool ' +
+    'GetProcessMitigationPolicy(IntPtr process, int policy, out uint rule, IntPtr size);')
+function Test-FollowsLinks($process) {
+    $rule = [uint32]1
+    [Windows.Rules]::GetProcessMitigationPolicy($process.Handle, 16, [ref]$rule, [IntPtr]4) -and $rule -eq 0
+}
+
 Write-Host "Installing $version"
 Confirm-That 'Setup ends well' ((Invoke-Program $setup '/SILENT /SUPPRESSMSGBOXES') -eq 0)
 foreach ($name in 'Rewarp.exe', 'Rewarp-Recorder.exe') {
@@ -76,6 +85,7 @@ Confirm-That 'starts with Windows' ((Get-StartEntry) -eq "`"$folder\Rewarp-Recor
 Confirm-That 'is in the list of apps' ((Get-ItemProperty $appKey).InstallLocation -eq "$folder\")
 Confirm-That 'the recorder runs' (Wait-Until { Get-Recorder })
 Confirm-That 'the recorder has its folder' (Wait-Until { Test-Path $settings })
+Confirm-That 'the recorder follows links to folders' (Test-FollowsLinks (Get-Recorder))
 
 Write-Host 'Updating while it runs, without the shortcut and the start with Windows'
 Remove-Item $desktop
