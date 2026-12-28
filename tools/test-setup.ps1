@@ -91,8 +91,11 @@ Confirm-That 'still does not start with Windows' (-not (Get-StartEntry))
 # The other program is in place of the hidden window those have for a while.
 Write-Host 'Updating as versions up to 2.5.5 do'
 $before = (Get-Recorder).Id
-$hidden = Start-Process powershell '-Command $null = [Threading.EventWaitHandle]::new($false, 0, ''Local\RewarpUiShow''); Start-Sleep 8' -WindowStyle Hidden -PassThru
+$ready = [Threading.EventWaitHandle]::new($false, 'ManualReset', 'Local\TestSetupReady')
+$hidden = Start-Process powershell ('-Command $null = [Threading.EventWaitHandle]::new($false, 0, ''Local\RewarpUiShow'');' +
+    '$null = [Threading.EventWaitHandle]::OpenExisting(''Local\TestSetupReady'').Set(); Start-Sleep 8') -WindowStyle Hidden -PassThru
 $null = $hidden.Handle
+Confirm-That 'a hidden window is there' $ready.WaitOne(30000)
 Confirm-That 'Setup goes on by itself' ((Invoke-Program $setup "--dir `"$folder`"") -eq 0)
 Confirm-That 'it waited for the hidden window' $hidden.HasExited
 Confirm-That 'a new recorder runs' (Wait-Until { $now = Get-Recorder; $now -and $now.Id -ne $before })
