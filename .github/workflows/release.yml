@@ -9,9 +9,13 @@ on:
         description: "Release tag (e.g. v2.0.0)"
         required: true
         default: "v2.0.0"
+      programs_from:
+        description: "Number of an earlier run with the same tag, to make only Setup again from its programs"
+        required: false
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   release-windows-x64:
@@ -20,6 +24,28 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # To compare it with the source of an earlier run.
+          fetch-depth: 0
+
+      # Virus scanners know these files by now. New ones, even from the same
+      # source, are unknown to them again.
+      - name: Take the programs of an earlier run
+        if: github.event.inputs.programs_from != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.inputs.programs_from }}
+          TAG: ${{ github.event.inputs.tag }}
+        run: |
+          $source = gh run view $env:RUN --json headSha --jq .headSha
+          if ($LASTEXITCODE) { exit 1 }
+          git diff --stat --exit-code $source HEAD -- . ':!installer' ':!tools' ':!docs' ':!.github' ':!*.md'
+          if ($LASTEXITCODE) { Write-Host '::error::The programs changed since that run, so they have to be built again.'; exit 1 }
+          gh run download $env:RUN --name "programs-$env:TAG" --dir dist
+          if ($LASTEXITCODE) { exit 1 }
+          Remove-Item dist/unins000.exe
+          Get-FileHash dist/*.exe | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" }
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -34,17 +60,20 @@ jobs:
       - name: Build the programs and Setup
         shell: pwsh
         env:
+          BUILT: ${{ github.event.inputs.programs_from }}
           CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
           function Confirm-Ok { if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          cargo build --release --locked --bin rewarp --bin rewarp-recorder
-          Confirm-Ok
-          Copy-Item target/release/rewarp.exe dist/rewarp.exe -Force
-          Copy-Item target/release/rewarp-recorder.exe dist/rewarp-recorder.exe -Force
-          ./tools/sign.ps1 dist/rewarp.exe dist/rewarp-recorder.exe
-          Confirm-Ok
+          if (-not $env:BUILT) {
+            New-Item -ItemType Directory -Force -Path dist | Out-Null
+            cargo build --release --locked --bin rewarp --bin rewarp-recorder
+            Confirm-Ok
+            Copy-Item target/release/rewarp.exe dist/rewarp.exe -Force
+            Copy-Item target/release/rewarp-recorder.exe dist/rewarp-recorder.exe -Force
+            ./tools/sign.ps1 dist/rewarp.exe dist/rewarp-recorder.exe
+            Confirm-Ok
+          }
           ./tools/setup.ps1
           Confirm-Ok
           ./tools/sign.ps1 dist/Rewarp-Setup-x64.exe

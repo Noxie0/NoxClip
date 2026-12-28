@@ -11,20 +11,25 @@
 5. Look at the summary of that workflow run: it has a result for Setup,
    `rewarp.exe`, `rewarp-recorder.exe` and `unins000.exe`, which removes Rewarp.
    If VirusTotal found something, scan it again with the workflow "Scan a
-   release with VirusTotal". If it is still found, delete the draft, fix it, and
-   go on with the next version number: a release tag cannot be moved or deleted.
+   release with VirusTotal". If only Microsoft flags a file, report it as below
+   and scan the same file again after its answer. To change only Setup, run the
+   build again with the number of the earlier run: it takes the programs of that
+   one, so the scanners still know them. A build that was never published can be
+   replaced under the same version number, a published one cannot.
 6. Publish the draft on GitHub, but only once a scan is done and you have seen
    its result. A run that failed has not scanned it. The published file is the
    one that was scanned.
 7. Check that `releases/latest/download/Rewarp-Setup-x64.exe` can be
    downloaded. The app looks there for updates, which needs a public repo.
 
-## False positives after a release
+## False positives
 
 Defender on a PC can flag an installed program although VirusTotal finds nothing.
 Report that very file, not only Setup, as a software developer on
 https://www.microsoft.com/en-us/wdsi/filesubmission. The programs are kept for
-90 days as `programs-<tag>` in the workflow run that built the release.
+90 days as `programs-<tag>` in the workflow run that built the release. Do not
+build it again meanwhile: the answer is only about that one file. The addresses
+of the other scanners: https://docs.virustotal.com/docs/false-positive-contacts
 
 ## Release notes
 
