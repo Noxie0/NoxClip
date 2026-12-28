@@ -1,7 +1,7 @@
 //! Where nothing moves, nothing is drawn: each page, menu and dialog has to come
 //! to rest. One that goes on drawing by itself takes from the game beside it.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::state::{NavTab, SettingsCategory};
@@ -89,6 +89,13 @@ fn restless(name: &str, open: impl Fn(&egui::Context, &mut RewarpUiState)) -> Ve
         let (ctx, mut state) = (context(), with_clips());
         frame(&ctx, &mut state, vec![]);
         open(&ctx, &mut state);
+        // There is no such clip. Another thread finds that out, and "Loading"
+        // moves until then.
+        let opens = |s: &RewarpUiState| s.player.decoder.as_ref().is_some_and(|d| !d.open_failed());
+        let start = Instant::now();
+        while opens(&state) && start.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         frame(&ctx, &mut state, at.map(Event::PointerMoved).into_iter().collect());
         if !comes_to_rest(&ctx, &mut state) {
             found.push(format!("{name}, pointer at {at:?}"));

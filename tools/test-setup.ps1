@@ -88,11 +88,12 @@ Confirm-That 'the Start menu shortcut stays' (Test-Path $startMenu)
 Confirm-That 'still does not start with Windows' (-not (Get-StartEntry))
 
 # The window of Rewarp is only just opening here and can't be asked to close yet.
-# The other program is in place of the hidden window those have for a while.
+# The other program is in place of the hidden window those have for a while. Its
+# event has a name in there, or PowerShell would close it when it tidies up.
 Write-Host 'Updating as versions up to 2.5.5 do'
 $before = (Get-Recorder).Id
 $ready = [Threading.EventWaitHandle]::new($false, 'ManualReset', 'Local\TestSetupReady')
-$hidden = Start-Process powershell ('-Command $null = [Threading.EventWaitHandle]::new($false, 0, ''Local\RewarpUiShow'');' +
+$hidden = Start-Process powershell ('-Command $held = [Threading.EventWaitHandle]::new($false, 0, ''Local\RewarpUiShow'');' +
     '$null = [Threading.EventWaitHandle]::OpenExisting(''Local\TestSetupReady'').Set(); Start-Sleep 8') -WindowStyle Hidden -PassThru
 $null = $hidden.Handle
 Confirm-That 'a hidden window is there' $ready.WaitOne(30000)
