@@ -2,7 +2,7 @@
 
 use std::sync::atomic::Ordering;
 
-use rewarp::ipc::{AboutRecorder, CaptureState, LibraryState, News, RecorderState, RecordingState, SoundState};
+use rewarp::ipc::{AboutRecorder, BenchmarkState, CaptureState, LibraryState, News, RecorderState, RecordingState, SoundState};
 use rewarp::log;
 use rewarp::win_ffi::{current_process_ram_mb, unix_now_secs};
 
@@ -41,6 +41,11 @@ impl DaemonCore {
                 held_bytes: self.ring_buffer_bytes.load(Ordering::Relaxed) as usize,
             },
             recording: self.recording_state(),
+            benchmark: BenchmarkState {
+                game: self.benchmark.as_ref().map(|asked| asked.game.clone()),
+                secs: self.benchmark.as_ref().and_then(|asked| asked.secs),
+                saved: self.benchmarks_saved,
+            },
             library: LibraryState {
                 rev: self.clips_rev,
                 omitted: omit,

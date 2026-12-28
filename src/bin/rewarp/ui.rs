@@ -100,6 +100,9 @@ pub fn render_photo_window(ctx: &egui::Context, state: &mut RewarpUiState) {
 
 /// The full-size parts. What something opaque covers is not drawn at all.
 fn draw_pages(ctx: &egui::Context, state: &mut RewarpUiState, now: f64, setup: bool) {
+    if !setup && pages::settings::render_overlay_move(ctx, state, now) {
+        return;
+    }
     let editor_covers = !setup && (photo::render(ctx, state, now) || editor::render(ctx, state, now));
     if !editor_covers && !setup && !layers::viewer_is_opaque(state, now) {
         let blocked = Layers::of(state).block_shell(state);

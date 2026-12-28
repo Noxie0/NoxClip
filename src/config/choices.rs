@@ -95,6 +95,37 @@ choices! {
         Advanced = "Advanced",
         /// Everything there is.
         Expanded = "Expanded",
+        /// What the user ticked.
+        Custom = "Custom",
+    }
+}
+
+choices! {
+    /// What the overlay can show in its custom mode, one line each. In this
+    /// order until the user moves them.
+    OverlayItem {
+        Fps = "FPS",
+        Average = "Average",
+        Low1 = "1% low",
+        Low01 = "0.1% low",
+        FrameTime = "Frame time",
+        Graph = "Frame time graph",
+        Gpu = "GPU",
+        GpuTemperature = "GPU temp",
+        GpuClock = "GPU clock",
+        GpuPower = "GPU power",
+        GpuFan = "GPU fan",
+        Vram = "VRAM",
+        Cpu = "CPU",
+        CpuTemperature = "CPU temp",
+        CpuClock = "CPU clock",
+        CpuPower = "CPU power",
+        TopCore = "Top core",
+        Ram = "RAM",
+        GameRam = "Game RAM",
+        Network = "Network",
+        Resolution = "Resolution",
+        Time = "Time",
     }
 }
 
@@ -146,5 +177,6 @@ choices! {
         PushToTalk = "Push to talk key",
         Overlay = "Show or hide the overlay",
         OverlayMode = "Next overlay mode",
+        Benchmark = "Start or stop benchmark",
     }
 }

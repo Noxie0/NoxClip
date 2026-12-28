@@ -136,7 +136,7 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
 }
 
 /// Everything the registered hotkeys depend on.
-fn hotkeys(c: &AppConfig) -> (bool, [&str; 10]) {
+fn hotkeys(c: &AppConfig) -> (bool, [&str; 11]) {
     let keys = [
         &c.keys.save_clip,
         &c.keys.mic,
@@ -148,6 +148,7 @@ fn hotkeys(c: &AppConfig) -> (bool, [&str; 10]) {
         &c.keys.talk,
         &c.keys.overlay,
         &c.keys.overlay_mode,
+        &c.keys.benchmark,
     ];
     (c.sound.mic.push_to_talk, keys.map(String::as_str))
 }

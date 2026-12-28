@@ -10,12 +10,15 @@ mod app;
 mod audio;
 mod auto_clips;
 mod backups;
+mod benchmark;
 mod kit;
 mod game_lists;
 mod game_profiles;
 mod open_apps;
 mod overlay;
+mod overlay_custom;
 mod overlay_look;
+mod overlay_move;
 mod performance;
 mod recording;
 mod screenshots;
@@ -23,9 +26,12 @@ mod sources;
 pub(super) mod setup_pages;
 
 pub(crate) use backups::Backups;
+pub(super) use benchmark::card as benchmark_card;
 pub(crate) use game_lists::TypedGame;
 pub(crate) use open_apps::OpenApps;
 pub(crate) use overlay::Helper;
+pub(crate) use overlay_move::Mover;
+pub(in crate::ui) use overlay_move::render as render_overlay_move;
 pub(in crate::ui) use kit::slider as settings_slider;
 
 use rewarp::auto_clip::IS_OUT;
@@ -104,7 +110,7 @@ fn meta(cat: SettingsCategory) -> PageMeta {
             "Hotkeys",
             "Click a key to change it.",
             &[],
-            "hotkeys keybind shortcut save clip mic toggle bookmark recording replay screenshot",
+            "hotkeys keybind shortcut save clip mic toggle bookmark recording replay screenshot fps benchmark",
         ),
         C::Games => (
             icons::GAMES,
@@ -117,8 +123,8 @@ fn meta(cat: SettingsCategory) -> PageMeta {
             icons::SPEED,
             "Overlay",
             "Frame rate, usage and temperatures over your game.",
-            &["General", "Appearance"],
-            "overlay fps counter frame rate performance monitor cpu gpu usage load temperature temp vram ram memory stats hud 1% low frametime clock power network exclude excluded exclusion hide borderless position corner custom size color opacity background text shadow appearance look",
+            &["General", "Appearance", "Custom"],
+            "overlay fps counter frame rate performance monitor cpu gpu usage load temperature temp vram ram memory stats hud 1% low frametime clock power network exclude excluded exclusion hide borderless position corner custom size color opacity background text shadow appearance look items order frame time graph",
         ),
         C::Storage => (
             icons::STORAGE,
@@ -367,7 +373,8 @@ fn page_body(ui: &mut Ui, state: &mut RewarpUiState, cat: SettingsCategory, tab:
         (C::Games, 0) => game_lists::page(ui, state, now),
         (C::Games, _) => game_profiles::profiles(ui, state, now),
         (C::Overlay, 0) => overlay::page(ui, state, now),
-        (C::Overlay, _) => overlay_look::page(ui, state, now),
+        (C::Overlay, 1) => overlay_look::page(ui, state, now),
+        (C::Overlay, _) => overlay_custom::page(ui, state, now),
         (C::Storage, 0) => {
             app::space(ui, state, now);
             app::folder(ui, state, now);

@@ -32,6 +32,7 @@ keeps running if the daemon restarts.
 | `hotkeys`, `tray`, `menu`, `window` | Keys, the tray icon and its menu, and opening the Rewarp window. |
 | `hardware`, `discord` | Encoder checks, Discord status. |
 | `stats_overlay` | The panel over a game with frame rate and usage, from `stats`. |
+| `benchmark` | Collects every frame time of a game between two presses of the key and saves them with `stats::benchmark`, for the FPS page. `sensors` reads the helper for it and the overlay. |
 | `auto_clips` | Automatic clips, switched off until `auto_clip::IS_OUT` is true: asks League for its events, takes the game state CS2 and Dota 2 post to `127.0.0.1:3721`, and saves a clip after a kill. |
 | `crash` | Starts the recorder again when all of it crashes; single threads are restarted by `supervised` in `main`. |
 

@@ -9,7 +9,7 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use super::link::Frames;
 use super::{Card, Details, Fan, Memory, Reading};
 use crate::canvas::{Canvas, Font, Rgb};
-use crate::config::{AppLanguage, OverlayLook, OverlayMode, OverlayPlace, OverlaySettings};
+use crate::config::{AppLanguage, OverlayItem, OverlayLook, OverlayMode, OverlayPlace, OverlaySettings, OverlaySpots};
 
 /// In points.
 const LINE: f32 = 20.0;
@@ -18,6 +18,10 @@ const LETTERS: f32 = 13.0;
 /// How wide the second of two values can be, with the room before it.
 const SECOND: f32 = 48.0;
 const GRAPH: f32 = 34.0;
+/// How wide the graph is at least, in the custom mode.
+const GRAPH_WIDE: f32 = 120.0;
+/// Between a name and the longest value.
+const BETWEEN: f32 = 12.0;
 /// The longest frame time the graph shows is at least this.
 const GRAPH_MS: f32 = 33.3;
 /// How dark the shadow of a letter is.
@@ -32,7 +36,8 @@ const CURVE: Rgb = [0, 0, 255];
 fn width_of(mode: OverlayMode) -> f32 {
     match mode {
         OverlayMode::Simple => 78.0,
-        OverlayMode::Advanced => 158.0,
+        // The other one goes by what is ticked, see `room_for`.
+        OverlayMode::Advanced | OverlayMode::Custom => 158.0,
         OverlayMode::Expanded => 204.0,
     }
 }
@@ -71,7 +76,7 @@ impl Values {
                 ram: memory(22 * GB + GB / 2, 32 * GB - GB / 12),
                 details: Details { cpu_mhz: Some(4449.6), busiest_core: Some(91.7), download: Some(1.24e6), upload: Some(8e4) },
             },
-            frames: Some(Frames { pid: 1, fps: 143.6, average: 139.2, low_1: 97.8, low_01: 61.3, graph }),
+            frames: Some(Frames { pid: 1, fps: 143.6, average: 139.2, low_1: 97.8, low_01: 61.3, graph, times: Vec::new() }),
             cpu_temperature: Some(61.2),
             cpu_watts: Some(88.3),
             game_memory: Some(6 * GB + GB / 5),
@@ -125,7 +130,147 @@ fn with_unit(value: Option<f32>, unit: &str) -> String {
     value.map_or_else(String::new, |value| format!("{value:.0}{unit}"))
 }
 
-pub fn lines_of(mode: OverlayMode, now: &Values, language: AppLanguage) -> Vec<Line> {
+/// A line, and how it differs from the others.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub line: Line,
+    /// 1 = as large as the others.
+    pub size: f32,
+    /// In place of the common one.
+    pub ink: Option<Rgb>,
+    /// How much room its longest value needs, in points. It does not go by the
+    /// value of the moment, or the panel would change its width all the time.
+    wide: f32,
+}
+
+impl Row {
+    fn height(&self) -> f32 {
+        self.line.height() * self.size
+    }
+}
+
+/// What has to be measured. Each costs a little.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Needs {
+    pub pc: bool,
+    pub details: bool,
+    pub game_memory: bool,
+}
+
+pub fn needs_of(settings: &OverlaySettings) -> Needs {
+    use OverlayItem as I;
+    let any = |test: fn(I) -> bool| settings.rows.iter().any(|row| row.on && test(row.item));
+    match settings.mode {
+        OverlayMode::Simple => Needs::default(),
+        OverlayMode::Advanced => Needs { pc: true, ..Default::default() },
+        OverlayMode::Expanded => Needs { pc: true, details: true, game_memory: true },
+        OverlayMode::Custom => Needs {
+            pc: any(|item| {
+                !matches!(
+                    item,
+                    I::Fps | I::Average | I::Low1 | I::Low01 | I::FrameTime | I::Graph | I::CpuTemperature | I::CpuPower | I::GameRam | I::Resolution | I::Time
+                )
+            }),
+            details: any(|item| matches!(item, I::CpuClock | I::TopCore | I::Network)),
+            game_memory: any(|item| item == I::GameRam),
+        },
+    }
+}
+
+/// Everything the panel shows, from top to bottom.
+pub fn rows_of(settings: &OverlaySettings, now: &Values, language: AppLanguage) -> Vec<Row> {
+    if settings.mode != OverlayMode::Custom {
+        return lines_of(settings.mode, now, language).into_iter().map(|line| Row { line, size: 1.0, ink: None, wide: 0.0 }).collect();
+    }
+    let ticked = settings.rows.iter().filter(|row| row.on);
+    ticked
+        .map(|row| {
+            let name = if row.name { crate::i18n::tr_dyn(language, row.item.label()) } else { "" };
+            let size = row.size as f32 / 100.0;
+            let (line, wide) = match value_of(row.item, now) {
+                Some((value, longest)) => {
+                    let between = if name.is_empty() { 0.0 } else { BETWEEN };
+                    (Line::Words { name: name.to_owned(), first: value, second: None }, width_of_words(name) + between + width_of_words(longest))
+                }
+                None => (Line::Graph(now.frames.as_ref().map(|f| f.graph.clone()).unwrap_or_default()), GRAPH_WIDE),
+            };
+            Row { line, size, ink: row.color, wide: wide * size }
+        })
+        .collect()
+}
+
+/// What an item says now, and the longest it can say. `None` for the graph.
+fn value_of(item: OverlayItem, now: &Values) -> Option<(String, &'static str)> {
+    use OverlayItem as I;
+    let unit = |value: Option<f32>, unit: &str| value.map_or_else(|| UNKNOWN.to_owned(), |value| format!("{value:.0}{unit}"));
+    let frames = now.frames.as_ref();
+    let (pc, card) = (&now.pc, &now.pc.card);
+    Some(match item {
+        I::Fps => (rate(frames.map(|f| f.fps)), "1999"),
+        I::Average => (rate(frames.map(|f| f.average)), "1999"),
+        I::Low1 => (rate(frames.map(|f| f.low_1)), "1999"),
+        I::Low01 => (rate(frames.map(|f| f.low_01)), "1999"),
+        I::FrameTime => (frame_time(frames), "999.9 ms"),
+        I::Graph => return None,
+        I::Gpu => (percent(card.load), "100%"),
+        I::GpuTemperature => (unit(card.temperature, "°C"), "105°C"),
+        I::GpuClock => (unit(card.mhz, " MHz"), "3500 MHz"),
+        I::GpuPower => (unit(card.watts, " W"), "600 W"),
+        I::GpuFan => (card.fan.map_or_else(|| UNKNOWN.to_owned(), fan), "4000 RPM"),
+        I::Vram => (memory(card.memory), "23.5 / 24 GB"),
+        I::Cpu => (percent(pc.cpu_load), "100%"),
+        I::CpuTemperature => (unit(now.cpu_temperature, "°C"), "105°C"),
+        I::CpuClock => (unit(pc.details.cpu_mhz, " MHz"), "5850 MHz"),
+        I::CpuPower => (unit(now.cpu_watts, " W"), "300 W"),
+        I::TopCore => (percent(pc.details.busiest_core), "100%"),
+        I::Ram => (memory(pc.ram), "121.5 / 128 GB"),
+        I::GameRam => (now.game_memory.map_or_else(|| UNKNOWN.to_owned(), |bytes| format!("{:.1} GB", gigabytes(bytes))), "99.9 GB"),
+        I::Network => (pc.details.download.zip(pc.details.upload).map_or_else(|| UNKNOWN.to_owned(), network), "↓ 125.4  ↑ 125.4 MB/s"),
+        I::Resolution => (now.size.map_or_else(|| UNKNOWN.to_owned(), |(width, height)| format!("{width} × {height}")), "3840 × 2160"),
+        I::Time => (format!("{}:{:02}", now.time.0, now.time.1), "23:59"),
+    })
+}
+
+/// In points, at the common size. Only names and the longest values get here,
+/// which are few, so they are remembered.
+fn width_of_words(words: &str) -> f32 {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static KNOWN: RefCell<HashMap<String, f32>> = RefCell::default();
+    }
+    if words.is_empty() {
+        return 0.0;
+    }
+    KNOWN.with_borrow_mut(|known| {
+        if let Some(wide) = known.get(words) {
+            return *wide;
+        }
+        // Measured large, as small letters are rounded to pixels.
+        const TIMES: f32 = 8.0;
+        let Ok(canvas) = Canvas::new(1, 1) else { return words.chars().count() as f32 * LETTERS };
+        let wide = canvas.measure(words, &Font::new((LETTERS * TIMES) as i32)).0 as f32 / TIMES + 2.0;
+        known.insert(words.to_owned(), wide);
+        wide
+    })
+}
+
+fn fan(fan: Fan) -> String {
+    match fan {
+        Fan::Percent(percent) => format!("{percent}%"),
+        Fan::Rpm(rpm) => format!("{rpm} RPM"),
+    }
+}
+
+fn network((down, up): (f64, f64)) -> String {
+    format!("↓ {:.1}  ↑ {:.1} MB/s", down / 1e6, up / 1e6)
+}
+
+fn frame_time(frames: Option<&Frames>) -> String {
+    frames.filter(|f| f.fps > 0.0).map_or_else(|| UNKNOWN.to_owned(), |f| format!("{:.1} ms", 1_000.0 / f.fps))
+}
+
+fn lines_of(mode: OverlayMode, now: &Values, language: AppLanguage) -> Vec<Line> {
     let one = |name: &str, value: String| {
         Line::Words { name: crate::i18n::tr_dyn(language, name).to_owned(), first: value, second: None }
     };
@@ -142,8 +287,7 @@ pub fn lines_of(mode: OverlayMode, now: &Values, language: AppLanguage) -> Vec<L
         lines.push(one("Average", rate(frames.map(|f| f.average))));
         lines.push(one("1% low", rate(frames.map(|f| f.low_1))));
         lines.push(one("0.1% low", rate(frames.map(|f| f.low_01))));
-        let took = frames.filter(|f| f.fps > 0.0).map(|f| format!("{:.1} ms", 1_000.0 / f.fps));
-        lines.push(one("Frame time", took.unwrap_or_else(|| UNKNOWN.to_owned())));
+        lines.push(one("Frame time", frame_time(frames)));
         lines.push(Line::Graph(frames.map(|f| f.graph.clone()).unwrap_or_default()));
     }
     lines.push(two("GPU", percent(card.load), with_unit(card.temperature, "°C")));
@@ -151,11 +295,8 @@ pub fn lines_of(mode: OverlayMode, now: &Values, language: AppLanguage) -> Vec<L
         if card.mhz.is_some() || card.watts.is_some() {
             lines.push(two("", with_unit(card.mhz, " MHz"), with_unit(card.watts, " W")));
         }
-        if let Some(fan) = card.fan {
-            lines.push(one("Fan", match fan {
-                Fan::Percent(percent) => format!("{percent}%"),
-                Fan::Rpm(rpm) => format!("{rpm} RPM"),
-            }));
+        if let Some(now) = card.fan {
+            lines.push(one("Fan", fan(now)));
         }
         lines.push(one("VRAM", memory(card.memory)));
     }
@@ -172,8 +313,8 @@ pub fn lines_of(mode: OverlayMode, now: &Values, language: AppLanguage) -> Vec<L
     if let Some(bytes) = now.game_memory {
         lines.push(one("Game RAM", format!("{:.1} GB", gigabytes(bytes))));
     }
-    if let Some((down, up)) = details.download.zip(details.upload) {
-        lines.push(one("Network", format!("↓ {:.1}  ↑ {:.1} MB/s", down / 1e6, up / 1e6)));
+    if let Some(speeds) = details.download.zip(details.upload) {
+        lines.push(one("Network", network(speeds)));
     }
     if let Some((width, height)) = now.size {
         lines.push(one("Resolution", format!("{width} × {height}")));
@@ -185,22 +326,24 @@ pub fn lines_of(mode: OverlayMode, now: &Values, language: AppLanguage) -> Vec<L
 /// Words on a see-through panel, ready for Windows.
 pub struct Picture {
     canvas: Canvas,
-    font: Font,
+    /// One for each size there is, by its pixels.
+    fonts: Vec<(i32, Font)>,
     scale: f32,
     /// In points.
     room: (f32, f32),
 }
 
-/// How large the panel is for these lines, in points.
-pub fn room_for(mode: OverlayMode, lines: &[Line]) -> (f32, f32) {
-    (width_of(mode), lines.iter().map(Line::height).sum::<f32>() + PAD * 1.4)
+/// How large the panel is for these rows, in points.
+pub fn room_for(mode: OverlayMode, rows: &[Row]) -> (f32, f32) {
+    let width = if mode == OverlayMode::Custom { rows.iter().map(|row| row.wide).fold(0.0, f32::max) + PAD * 2.0 } else { width_of(mode) };
+    (width, rows.iter().map(Row::height).sum::<f32>() + PAD * 1.4)
 }
 
 impl Picture {
     /// `scale`: pixels for each point.
     pub fn new(room: (f32, f32), scale: f32) -> Result<Self, String> {
         let px = |points: f32| (points * scale).round() as i32;
-        Ok(Self { canvas: Canvas::new(px(room.0), px(room.1))?, font: Font::new(px(LETTERS)), scale, room })
+        Ok(Self { canvas: Canvas::new(px(room.0), px(room.1))?, fonts: Vec::new(), scale, room })
     }
 
     pub fn fits(&self, room: (f32, f32), scale: f32) -> bool {
@@ -222,32 +365,42 @@ impl Picture {
         (whole.right, whole.bottom)
     }
 
-    pub fn draw(&mut self, lines: &[Line], look: &OverlayLook) {
+    pub fn draw(&mut self, rows: &[Row], look: &OverlayLook) {
         let scale = self.scale;
         let px = |points: f32| (points * scale).round() as i32;
         let (left, right) = (px(PAD), self.canvas.whole().right - px(PAD));
         self.canvas.pixels().fill(0);
         let mut top = PAD * 0.7;
-        for line in lines {
-            let row = RECT { left, top: px(top), right, bottom: px(top + line.height()) };
-            top += line.height();
+        // Which rows of pixels have a colour of their own.
+        let mut own = Vec::new();
+        for Row { line, size, ink, .. } in rows {
+            let (size, high) = (*size, line.height() * size);
+            let row = RECT { left, top: px(top), right, bottom: px(top + high) };
+            top += high;
+            own.extend(ink.map(|ink| (row.top..row.bottom, ink)));
             match line {
                 Line::Words { name, first, second } => {
-                    self.put(name, row, DT_LEFT, NAMES);
-                    let first_ends = if second.is_some() { right - px(SECOND) } else { right };
-                    self.put(first, RECT { right: first_ends, ..row }, DT_RIGHT, TEXT);
-                    self.put(second.as_deref().unwrap_or_default(), row, DT_RIGHT, TEXT);
+                    let letters = px(LETTERS * size);
+                    self.put(name, letters, row, DT_LEFT, NAMES);
+                    let first_ends = if second.is_some() { right - px(SECOND * size) } else { right };
+                    self.put(first, letters, RECT { right: first_ends, ..row }, DT_RIGHT, TEXT);
+                    self.put(second.as_deref().unwrap_or_default(), letters, row, DT_RIGHT, TEXT);
                 }
-                Line::Graph(times) => self.curve(times, RECT { top: row.top + px(3.0), bottom: row.bottom - px(5.0), ..row }),
+                Line::Graph(times) => self.curve(times, RECT { top: row.top + px(3.0 * size), bottom: row.bottom - px(5.0 * size), ..row }),
             }
         }
-        self.colour(look);
+        self.colour(look, &own);
     }
 
-    fn put(&mut self, words: &str, area: RECT, side: DRAW_TEXT_FORMAT, ink: Rgb) {
-        if !words.is_empty() {
-            self.canvas.write(words, &self.font, area, side | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, ink);
+    fn put(&mut self, words: &str, letters: i32, area: RECT, side: DRAW_TEXT_FORMAT, ink: Rgb) {
+        if words.is_empty() {
+            return;
         }
+        let at = self.fonts.iter().position(|(pixels, _)| *pixels == letters).unwrap_or_else(|| {
+            self.fonts.push((letters, Font::new(letters)));
+            self.fonts.len() - 1
+        });
+        self.canvas.write(words, &self.fonts[at].1, area, side | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, ink);
     }
 
     /// One column for each pixel, as high as the picture took.
@@ -269,14 +422,18 @@ impl Picture {
     }
 
     /// Puts the real colours in place of the kinds of ink.
-    fn colour(&mut self, look: &OverlayLook) {
+    fn colour(&mut self, look: &OverlayLook, own: &[(std::ops::Range<i32>, Rgb)]) {
         let (width, height) = self.size();
         let half = (width as f32 / 2.0, height as f32 / 2.0);
         let round = (look.round as f32 * self.scale).min(half.0).min(half.1);
         let part = |percent: u32| percent.min(100) as f32 / 100.0;
         let (ink, behind) = (part(look.ink_opacity), part(look.back_opacity));
         // In the order the picture has them: blue, green, red.
-        let inks = [look.graph, look.text, look.names];
+        let inks_at = |y: i32| match own.iter().find(|(rows, _)| rows.contains(&y)) {
+            Some((_, ink)) => [*ink, *ink, look.names],
+            None => [look.graph, look.text, look.names],
+        };
+        let mut inks = inks_at(0);
         let away = self.scale.round().max(1.0) as i32;
         let shades = look.shadow.then(|| self.canvas.pixels().to_vec());
         let shade_at = |x: i32, y: i32| {
@@ -286,6 +443,9 @@ impl Picture {
         };
         for (i, pixel) in self.canvas.pixels().chunks_exact_mut(4).enumerate() {
             let (x, y) = (i as i32 % width, i as i32 / width);
+            if x == 0 {
+                inks = inks_at(y);
+            }
             let dx = ((x as f32 + 0.5 - half.0).abs() - half.0 + round).max(0.0);
             let dy = ((y as f32 + 0.5 - half.1).abs() - half.1 + round).max(0.0);
             let inside = if round > 0.0 { (round + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0) } else { 1.0 };
@@ -316,14 +476,15 @@ pub fn place_of(game: RECT, settings: &OverlaySettings, size: (i32, i32), scale:
     let gap = (settings.margin as f32 * scale).round() as i32;
     // The room that is left; none if the panel is larger than the game.
     let room = ((game.right - game.left - size.0).max(0), (game.bottom - game.top - size.1).max(0));
-    let part = |room: i32, thousandths: u32| (room as f32 * thousandths.min(1000) as f32 / 1000.0).round() as i32;
+    let part = |room: i32, share: u32, whole: u32| (room as f32 * share.min(whole) as f32 / whole as f32).round() as i32;
     let (near, far) = ((gap.min(room.0), gap.min(room.1)), ((room.0 - gap).max(0), (room.1 - gap).max(0)));
-    let (x, y) = match settings.place {
-        OverlayPlace::TopLeft => near,
-        OverlayPlace::TopRight => (far.0, near.1),
-        OverlayPlace::BottomLeft => (near.0, far.1),
-        OverlayPlace::BottomRight => far,
-        OverlayPlace::Custom => (part(room.0, settings.across), part(room.1, settings.down)),
+    let (x, y) = match (settings.spots.of(settings.mode), settings.place) {
+        (Some([across, down]), _) => (part(room.0, across, OverlaySpots::WHOLE), part(room.1, down, OverlaySpots::WHOLE)),
+        (None, OverlayPlace::TopLeft) => near,
+        (None, OverlayPlace::TopRight) => (far.0, near.1),
+        (None, OverlayPlace::BottomLeft) => (near.0, far.1),
+        (None, OverlayPlace::BottomRight) => far,
+        (None, OverlayPlace::Custom) => (part(room.0, settings.across, 1000), part(room.1, settings.down, 1000)),
     };
     POINT { x: game.left + x, y: game.top + y }
 }
@@ -331,6 +492,8 @@ pub fn place_of(game: RECT, settings: &OverlaySettings, size: (i32, i32), scale:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::config::OverlayRow;
 
     const GB: u64 = 1 << 30;
     const LANGUAGES: [AppLanguage; 3] = [AppLanguage::English, AppLanguage::Deutsch, AppLanguage::Greek];
@@ -359,6 +522,53 @@ mod tests {
                 "Network ↓ 1.2  ↑ 0.1 MB/s", "Resolution 2560 × 1440", "Time 9:05",
             ]
         );
+    }
+
+    /// The custom mode with these items.
+    fn custom(items: &[OverlayItem]) -> OverlaySettings {
+        let rows = items.iter().map(|item| OverlayRow { on: true, ..OverlayRow::new(*item) }).collect();
+        OverlaySettings { mode: OverlayMode::Custom, rows, ..Default::default() }
+    }
+
+    #[test]
+    fn the_custom_mode_shows_what_is_ticked_in_its_order() {
+        let mut settings = custom(&[OverlayItem::Time, OverlayItem::Cpu, OverlayItem::Fps, OverlayItem::Graph, OverlayItem::GpuClock]);
+        settings.rows[1].name = false;
+        settings.rows[2].size = 200;
+        settings.rows[4].on = false;
+        let rows = rows_of(&settings, &values(), AppLanguage::English);
+        let words = |name: &str, first: &str| Line::Words { name: name.into(), first: first.into(), second: None };
+        assert_eq!(rows.iter().map(|row| row.line.clone()).take(3).collect::<Vec<_>>(), [words("Time", "9:05"), words("", "34%"), words("FPS", "144")]);
+        assert!(rows.len() == 4 && matches!(rows[3].line, Line::Graph(_)));
+        assert_eq!(rows[2].height(), rows[0].height() * 2.0);
+        // It keeps its size whatever the values are.
+        let empty = rows_of(&settings, &Values::default(), AppLanguage::English);
+        assert_eq!(room_for(settings.mode, &rows), room_for(settings.mode, &empty));
+        assert_eq!(empty[1].line, words("", UNKNOWN));
+        assert!(rows_of(&custom(&[]), &values(), AppLanguage::English).is_empty());
+    }
+
+    #[test]
+    fn a_line_can_have_its_own_colour() {
+        let mut settings = custom(&[OverlayItem::Fps, OverlayItem::Cpu]);
+        settings.look.text = [255, 255, 255];
+        settings.rows[1].color = Some([255, 0, 0]);
+        settings.rows.iter_mut().for_each(|row| row.name = false);
+        let (width, pixels) = drawn_with(&settings);
+        let (above, below) = pixels.split_at(pixels.len() / width / 2 * width);
+        let is_red = |p: &[u8; 4]| p[2] > 200 && p[0] < 60;
+        assert!(below.iter().any(is_red) && !above.iter().any(is_red));
+        assert!(above.iter().any(|p| p[..3].iter().all(|c| *c > 200)) && !below.iter().any(|p| p[..3].iter().all(|c| *c > 200)));
+    }
+
+    #[test]
+    fn only_what_is_shown_is_measured() {
+        assert_eq!(needs_of(&custom(&[OverlayItem::Fps, OverlayItem::Graph, OverlayItem::CpuTemperature])), Needs::default());
+        assert_eq!(needs_of(&custom(&[OverlayItem::Vram])), Needs { pc: true, ..Default::default() });
+        assert_eq!(needs_of(&custom(&[OverlayItem::Network, OverlayItem::GameRam])), Needs { pc: true, details: true, game_memory: true });
+        let mut off = custom(&[OverlayItem::Network]);
+        off.rows[0].on = false;
+        assert_eq!(needs_of(&off), Needs::default());
     }
 
     #[test]
@@ -390,11 +600,31 @@ mod tests {
         assert_eq!(place_of(game, &settings, (120, 80), 2.0), POINT { x: -1020, y: 1000 });
     }
 
+    #[test]
+    fn each_mode_has_its_own_spot() {
+        let game = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let mut settings = OverlaySettings { place: OverlayPlace::TopRight, margin: 10, ..Default::default() };
+        settings.spots.set(OverlayMode::Simple, [5_000, 10_000]);
+        settings.spots.set(OverlayMode::Expanded, [0, 0]);
+        let mut at = |mode| {
+            settings.mode = mode;
+            let p = place_of(game, &settings, (120, 80), 1.0);
+            (p.x, p.y)
+        };
+        assert_eq!(at(OverlayMode::Simple), (900, 1000));
+        assert_eq!(at(OverlayMode::Advanced), (1790, 10), "never moved");
+        assert_eq!(at(OverlayMode::Expanded), (0, 0));
+    }
+
     /// Of a panel with these lines: blue, green, red, how solid.
     fn drawn(mode: OverlayMode, look: &OverlayLook) -> (usize, Vec<[u8; 4]>) {
-        let lines = lines_of(mode, &values(), AppLanguage::English);
-        let mut picture = Picture::new(room_for(mode, &lines), 1.0).unwrap();
-        picture.draw(&lines, look);
+        drawn_with(&OverlaySettings { mode, look: look.clone(), ..Default::default() })
+    }
+
+    fn drawn_with(settings: &OverlaySettings) -> (usize, Vec<[u8; 4]>) {
+        let rows = rows_of(settings, &values(), AppLanguage::English);
+        let mut picture = Picture::new(room_for(settings.mode, &rows), 1.0).unwrap();
+        picture.draw(&rows, &settings.look);
         (picture.size().0 as usize, picture.pixels().chunks_exact(4).map(|p| p.try_into().unwrap()).collect())
     }
 
@@ -456,8 +686,18 @@ mod tests {
         most.size = Some((3840, 2160));
         most.frames.as_mut().unwrap().fps = 1_999.0;
         let picture = Picture::new((10.0, 10.0), 1.0).unwrap();
-        let wide = |words: &str| if words.is_empty() { 0.0 } else { picture.canvas.measure(words, &picture.font).0 as f32 + 5.0 };
-        for (mode, language) in OverlayMode::ALL.into_iter().flat_map(|mode| LANGUAGES.map(|language| (mode, language))) {
+        let font = Font::new(LETTERS as i32);
+        let wide = |words: &str| if words.is_empty() { 0.0 } else { picture.canvas.measure(words, &font).0 as f32 + 5.0 };
+        for language in LANGUAGES {
+            let mut settings = custom(&OverlayItem::ALL);
+            for row in rows_of(&settings, &most, language) {
+                let Line::Words { name, first, .. } = &row.line else { continue };
+                assert!(wide(name) + wide(first) <= row.wide + 5.0, "{language:?}: {name} {first}");
+            }
+            settings.rows.iter_mut().for_each(|row| (row.size, row.name) = (200, false));
+            assert!(rows_of(&settings, &most, language).iter().all(|row| row.wide > 0.0));
+        }
+        for (mode, language) in [OverlayMode::Simple, OverlayMode::Advanced, OverlayMode::Expanded].into_iter().flat_map(|mode| LANGUAGES.map(|language| (mode, language))) {
             let room = width_of(mode) - PAD * 2.0;
             for line in lines_of(mode, &most, language) {
                 let Line::Words { name, first, second } = line else { continue };
@@ -476,9 +716,13 @@ mod tests {
     fn overlay_looks() {
         for (name, behind) in [("dark", 40u32), ("light", 225)] {
             for mode in OverlayMode::ALL {
-                let lines = lines_of(mode, &values(), AppLanguage::English);
-                let mut picture = Picture::new(room_for(mode, &lines), 1.5).unwrap();
-                picture.draw(&lines, &OverlayLook::default());
+                let mut settings = custom(&[OverlayItem::Time, OverlayItem::Fps, OverlayItem::Graph, OverlayItem::Cpu, OverlayItem::GpuTemperature]);
+                settings.mode = mode;
+                (settings.rows[1].size, settings.rows[1].name) = (220, false);
+                (settings.rows[2].color, settings.rows[3].color) = (Some([250, 179, 135]), Some([166, 227, 161]));
+                let rows = rows_of(&settings, &values(), AppLanguage::English);
+                let mut picture = Picture::new(room_for(mode, &rows), 1.5).unwrap();
+                picture.draw(&rows, &settings.look);
                 let (width, height) = picture.size();
                 let mut bgra = picture.pixels().to_vec();
                 for pixel in bgra.chunks_exact_mut(4) {

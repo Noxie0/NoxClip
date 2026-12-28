@@ -320,6 +320,10 @@ impl RewarpUiState {
                     waiting.sound.mic.on = *on;
                 }
             }
+            Request::Benchmark(game) => {
+                self.snapshot.benchmark.game.clone_from(game);
+                self.snapshot.benchmark.secs = None;
+            }
             Request::Source(source) => {
                 self.snapshot.capture.source.clone_from(source);
             }
@@ -615,7 +619,7 @@ impl RewarpUiState {
             (1.5, 1500)
         } else if snapshot.recording.on {
             (0.25, 150)
-        } else if snapshot.recording.countdown > 0 || self.waiting.compress.is_some() {
+        } else if snapshot.recording.countdown > 0 || snapshot.benchmark.game.is_some() || self.waiting.compress.is_some() {
             (0.25, 1000)
         } else {
             (1.0, 1000)

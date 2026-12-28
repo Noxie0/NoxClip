@@ -12,6 +12,8 @@ pub struct RecorderState {
     pub recorder: AboutRecorder,
     pub capture: CaptureState,
     pub recording: RecordingState,
+    #[serde(default)]
+    pub benchmark: BenchmarkState,
     pub library: LibraryState,
     pub sound: SoundState,
     pub news: News,
@@ -63,6 +65,17 @@ pub struct RecordingState {
     /// Seconds left until it starts.
     pub countdown: u32,
     pub target: Option<String>,
+}
+
+/// A benchmark of the frame rate.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BenchmarkState {
+    /// While one runs or waits.
+    pub game: Option<String>,
+    /// Measured so far. `None` until the game is in front.
+    pub secs: Option<u32>,
+    /// Goes up with every one that was saved.
+    pub saved: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

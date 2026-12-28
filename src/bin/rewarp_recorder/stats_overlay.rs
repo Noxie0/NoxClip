@@ -9,9 +9,8 @@ use std::time::{Duration, Instant};
 use rewarp::borderless;
 use rewarp::config::{AppLanguage, OverlayLook, OverlayMode, OverlaySettings};
 use rewarp::game_detector::{is_listed, resolve_pid_exe_name, shown_pid};
-use rewarp::stats::link::{Board, Sensors, Wanted};
-use rewarp::stats::panel::{lines_of, place_of, room_for, time_now, Line, Picture, Values};
-use rewarp::stats::{helper, memory_of, Meter};
+use rewarp::stats::panel::{needs_of, place_of, room_for, rows_of, time_now, Needs, Picture, Row, Values};
+use rewarp::stats::{memory_of, Meter};
 use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -28,11 +27,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::core::{hold, Core};
 use super::lifecycle::stopped;
+use super::sensors::{Helper, HELPER_EVERY};
 
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 const READ_EVERY: Duration = Duration::from_millis(500);
-/// Between two tries to start the helper.
-const HELPER_EVERY: Duration = Duration::from_secs(15);
 /// Full screen has to last this long before a game is made borderless.
 const FULL_SCREEN_FOR: Duration = Duration::from_secs(2);
 
@@ -125,7 +123,7 @@ pub(super) fn run(core: &Core, stop: &AtomicBool) {
     }
 }
 
-fn is_in_front(hwnd: isize) -> bool {
+pub(super) fn is_in_front(hwnd: isize) -> bool {
     let game = HWND(hwnd as *mut _);
     // SAFETY: only asks; a stale handle is harmless.
     unsafe { GetForegroundWindow() == game && !IsIconic(game).as_bool() }
@@ -134,15 +132,13 @@ fn is_in_front(hwnd: isize) -> bool {
 /// The window and all that measures for it.
 struct Shown {
     window: Window,
-    /// Measures for this mode. The simple one needs nothing of it.
+    /// Measures what is needed. For the frame rate alone that is nothing.
     meter: Option<Meter>,
+    needs: Needs,
     mode: Option<OverlayMode>,
-    board: Option<Board>,
-    /// The helper goes on as long as this is there.
-    _wanted: Option<Wanted>,
-    asked_helper: Option<Instant>,
+    helper: Helper,
     read_at: Option<Instant>,
-    lines: Vec<Line>,
+    rows: Vec<Row>,
     hidden_since: Option<Instant>,
 }
 
@@ -151,12 +147,11 @@ impl Shown {
         Ok(Self {
             window: Window::open()?,
             meter: None,
+            needs: Needs::default(),
             mode: None,
-            board: None,
-            _wanted: Wanted::new(),
-            asked_helper: None,
+            helper: Helper::wanted(),
             read_at: None,
-            lines: Vec::new(),
+            rows: Vec::new(),
             hidden_since: None,
         })
     }
@@ -165,42 +160,34 @@ impl Shown {
         self.hidden_since = None;
         if self.mode != Some(settings.mode) {
             (self.mode, self.read_at) = (Some(settings.mode), None);
-            self.meter = (settings.mode != OverlayMode::Simple).then(|| Meter::new(settings.mode == OverlayMode::Expanded));
+        }
+        let needs = needs_of(settings);
+        if self.needs != needs {
+            self.meter = needs.pc.then(|| Meter::new(needs.details));
+            self.needs = needs;
         }
         let due = self.read_at.is_none_or(|at| at.elapsed() >= READ_EVERY);
         if due {
             self.read_at = Some(Instant::now());
             let pid = shown_pid(game);
-            let sensors = self.sensors().unwrap_or_default();
+            let sensors = self.helper.sensors().unwrap_or_default();
             let values = Values {
                 pc: self.meter.as_mut().map(Meter::read).unwrap_or_default(),
                 frames: pid.and_then(|pid| sensors.frames_of(pid)).cloned(),
                 cpu_temperature: sensors.cpu_temperature,
                 cpu_watts: sensors.cpu_watts,
-                game_memory: pid.filter(|_| settings.mode == OverlayMode::Expanded).and_then(memory_of),
-                size: area_of(HWND(game as *mut _)).map(|(area, _)| (area.right - area.left, area.bottom - area.top)),
+                game_memory: pid.filter(|_| needs.game_memory).and_then(memory_of),
+                size: size_of(game).map(|(w, h)| (w as i32, h as i32)),
                 time: time_now(),
             };
-            self.lines = lines_of(settings.mode, &values, language);
+            self.rows = rows_of(settings, &values, language);
         }
-        self.window.show(game, settings, &self.lines, due);
-    }
-
-    fn sensors(&mut self) -> Option<Sensors> {
-        if self.board.is_none() {
-            self.board = Board::open();
+        // The user may have ticked nothing at all.
+        if self.rows.is_empty() {
+            self.window.hide();
+        } else {
+            self.window.show(game, settings, &self.rows, due);
         }
-        if let Some(sensors) = self.board.as_ref().and_then(Board::read) {
-            return Some(sensors);
-        }
-        self.board = None;
-        if self.asked_helper.is_none_or(|at| at.elapsed() >= HELPER_EVERY) {
-            self.asked_helper = Some(Instant::now());
-            if helper::stand() == helper::Stand::Ready && !helper::start() {
-                rewarp::log::warn("overlay", "the helper for the frame rate does not start");
-            }
-        }
-        None
     }
 
     fn is_long_hidden(&mut self) -> bool {
@@ -236,11 +223,11 @@ impl Window {
     }
 
     /// `changed`: there are new values.
-    fn show(&mut self, game: isize, settings: &OverlaySettings, lines: &[Line], changed: bool) {
+    fn show(&mut self, game: isize, settings: &OverlaySettings, rows: &[Row], changed: bool) {
         self.answer_messages();
         let game = HWND(game as *mut _);
         let Some((area, scale)) = area_of(game) else { return };
-        let room = room_for(settings.mode, lines);
+        let room = room_for(settings.mode, rows);
         let large = scale * settings.look.size as f32 / 100.0;
         let changed = changed || self.look != settings.look;
         let fits = self.picture.as_ref().is_some_and(|p| p.fits(room, large));
@@ -254,7 +241,7 @@ impl Window {
             return;
         }
         if changed || !fits {
-            picture.draw(lines, &settings.look);
+            picture.draw(rows, &settings.look);
             self.look.clone_from(&settings.look);
         }
         self.at = Some(at);
@@ -296,6 +283,11 @@ impl Drop for Window {
         // SAFETY: made by this thread.
         let _ = unsafe { DestroyWindow(self.hwnd) };
     }
+}
+
+/// Of the picture of a game, in pixels.
+pub(super) fn size_of(game: isize) -> Option<(u32, u32)> {
+    area_of(HWND(game as *mut _)).map(|(area, _)| ((area.right - area.left) as u32, (area.bottom - area.top) as u32))
 }
 
 /// Where the picture of a game is among all screens, and how large its screen
@@ -365,7 +357,7 @@ mod tests {
                 shown.look(game.0 as isize, &settings, AppLanguage::English);
                 slowest = slowest.max(began.elapsed());
             }
-            println!("slowest look {slowest:?}\n{:#?}", shown.lines.iter().filter(|l| matches!(l, Line::Words { .. })).collect::<Vec<_>>());
+            println!("slowest look {slowest:?}\n{:#?}", shown.rows);
             shown.window.hide();
             assert!(!IsWindowVisible(shown.window.hwnd).as_bool());
             let _ = DestroyWindow(game);

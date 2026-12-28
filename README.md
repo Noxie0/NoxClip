@@ -25,7 +25,8 @@ is being recorded, and has its own look.
 | **Clip saved** | A card in the corner shows the new clip. If saving failed, it says why. |
 | **Not recording** | When no new picture arrives for ten seconds, you get a card, a tray notice, a red light on the tray icon and a sound. |
 | **Restarts** | The recorder starts again after a crash, however often that happens. |
-| **Overlay** | FPS, usage and temperatures over your game, in three sizes. Off by default. See [Overlay](#overlay). |
+| **Overlay** | FPS, usage and temperatures over your game, in three sizes or as you like it. Off by default. See [Overlay](#overlay). |
+| **FPS** | Benchmarks a game from one press of a key to the next, then shows average, 1% and 0.1% lows, stutters, frame times and what the PC was doing. |
 | **Setup** | One program that installs, updates, repairs and uninstalls NoxClip. |
 | **Discord** | A status with the game you clip, shown only while a game runs. On by default, with a switch in the settings. |
 | **Look** | [Catppuccin](https://catppuccin.com) Mocha with mauve. |
@@ -74,12 +75,14 @@ Turn it on in **Settings → Overlay**. It is over your game but not in your cli
 | Simple | FPS |
 | Advanced | FPS, GPU and CPU usage and temperature, VRAM, RAM |
 | Expanded | Also average FPS, 1% and 0.1% lows, frame times with a graph, clocks, power, fan, busiest core, memory of the game, network, resolution and time |
+| Custom | What you tick under **Settings → Overlay → Custom**: any of these, in your order, each with its own size and color, with or without its name |
 
 In **Settings → Hotkeys** you can set a key that shows or hides it, and one that goes to the next mode.
 Games under **Excluded games** on the overlay page never get the overlay.
 
-Under **Appearance** you choose the corner or any other place, the size, the colors and opacity of text and
-background, a shadow and round corners. The picture there shows what it looks like; drag the panel to move it.
+Under **Appearance** you choose the size, the colors and opacity of text and background, a shadow and round
+corners. **Move overlay** opens a full screen view where you drag the overlay to its place, separately for
+each mode.
 
 - FPS, CPU temperature and CPU power need a small helper program, because Windows only gives them to
   administrators. Windows asks once when you turn the overlay on. The helper is in Program Files, runs

@@ -7,7 +7,7 @@
 use super::paths::default_clips_folder;
 use super::{
     ScreenshotCard, SnipBar, AppLanguage, AutoKeep, ClipLength, ContainerFormat, EcoMode,
-    FrameRate, Hotkey, OverlayMode, OverlayPlace, RateControl, Resolution, SharpenLevel, UiSound, VideoCodec,
+    FrameRate, Hotkey, OverlayItem, OverlayMode, OverlayPlace, RateControl, Resolution, SharpenLevel, UiSound, VideoCodec,
 };
 use serde::{Deserialize, Serialize};
 
@@ -156,6 +156,7 @@ group! {
         talk: String = NO_HOTKEY.to_owned(),
         overlay: String = NO_HOTKEY.to_owned(),
         overlay_mode: String = NO_HOTKEY.to_owned(),
+        benchmark: String = "Ctrl+F10".to_owned(),
     }
 }
 
@@ -174,6 +175,7 @@ impl std::ops::Index<Hotkey> for Hotkeys {
             Hotkey::PushToTalk => &self.talk,
             Hotkey::Overlay => &self.overlay,
             Hotkey::OverlayMode => &self.overlay_mode,
+            Hotkey::Benchmark => &self.benchmark,
         }
     }
 }
@@ -191,6 +193,7 @@ impl Hotkeys {
             Hotkey::PushToTalk => &mut self.talk,
             Hotkey::Overlay => &mut self.overlay,
             Hotkey::OverlayMode => &mut self.overlay_mode,
+            Hotkey::Benchmark => &mut self.benchmark,
         };
         *place = keys;
     }
@@ -330,6 +333,67 @@ group! {
         across: u32 = 500,
         down: u32 = 20,
         look: OverlayLook = OverlayLook::default(),
+        spots: OverlaySpots = OverlaySpots::default(),
+        /// For [`OverlayMode::Custom`]: every item once, from top to bottom.
+        rows: Vec<OverlayRow> = OverlayItem::ALL.map(OverlayRow::new).to_vec(),
+    }
+}
+
+group! {
+    /// A line of the custom overlay.
+    OverlayRow {
+        item: OverlayItem = OverlayItem::Fps,
+        on: bool = false,
+        /// Its name is in front of the value.
+        name: bool = true,
+        /// Percent of the size of the whole overlay.
+        size: u32 = 100,
+        /// `None` = like the others.
+        color: Option<[u8; 3]> = None,
+    }
+}
+
+impl OverlayRow {
+    /// As it is until the user changes it.
+    pub fn new(item: OverlayItem) -> Self {
+        let on = matches!(item, OverlayItem::Fps | OverlayItem::FrameTime | OverlayItem::Graph | OverlayItem::Gpu | OverlayItem::Cpu);
+        Self { item, on, ..Default::default() }
+    }
+}
+
+group! {
+    /// Where the user put the overlay by hand, for each mode: parts of the room
+    /// that is left beside it and above it, see [`OverlaySpots::WHOLE`]. A mode
+    /// that was never moved goes by `place`.
+    OverlaySpots {
+        simple: Option<[u32; 2]> = None,
+        advanced: Option<[u32; 2]> = None,
+        expanded: Option<[u32; 2]> = None,
+        custom: Option<[u32; 2]> = None,
+    }
+}
+
+impl OverlaySpots {
+    /// All of the room. Finer than a pixel of a large screen.
+    pub const WHOLE: u32 = 10_000;
+
+    pub fn of(&self, mode: OverlayMode) -> Option<[u32; 2]> {
+        match mode {
+            OverlayMode::Simple => self.simple,
+            OverlayMode::Advanced => self.advanced,
+            OverlayMode::Expanded => self.expanded,
+            OverlayMode::Custom => self.custom,
+        }
+    }
+
+    pub fn set(&mut self, mode: OverlayMode, spot: [u32; 2]) {
+        let place = match mode {
+            OverlayMode::Simple => &mut self.simple,
+            OverlayMode::Advanced => &mut self.advanced,
+            OverlayMode::Expanded => &mut self.expanded,
+            OverlayMode::Custom => &mut self.custom,
+        };
+        *place = Some(spot);
     }
 }
 
@@ -362,7 +426,8 @@ impl OverlaySettings {
         self.mode = match self.mode {
             OverlayMode::Simple => OverlayMode::Advanced,
             OverlayMode::Advanced => OverlayMode::Expanded,
-            OverlayMode::Expanded => OverlayMode::Simple,
+            OverlayMode::Expanded => OverlayMode::Custom,
+            OverlayMode::Custom => OverlayMode::Simple,
         };
     }
 }
@@ -444,6 +509,7 @@ mod tests {
             (overlay.on, overlay.mode)
         };
         assert_eq!(press(), (true, OverlayMode::Expanded), "shown again as it was");
+        assert_eq!(press(), (true, OverlayMode::Custom));
         assert_eq!(press(), (true, OverlayMode::Simple));
         assert_eq!(press(), (true, OverlayMode::Advanced));
         assert_eq!(press(), (true, OverlayMode::Expanded));

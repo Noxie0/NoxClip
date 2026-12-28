@@ -164,6 +164,15 @@ pub mod track {
     }
 }
 
+/// Curves and bars. Checked against `color::SURFACE`: they can be told apart by
+/// colour-blind people too.
+pub mod chart {
+    use egui::Color32;
+
+    pub const FIRST: Color32 = Color32::from_rgb(114, 135, 253);
+    pub const SECOND: Color32 = Color32::from_rgb(208, 128, 26);
+}
+
 /// Spacing scale in points. Use these instead of literal numbers.
 pub mod space {
     pub const XS: f32 = 4.0;
@@ -216,6 +225,10 @@ pub mod text {
     }
     pub fn heading() -> FontId {
         FontId::new(20.0, semibold())
+    }
+    /// A number that is the point of its card.
+    pub fn figure() -> FontId {
+        FontId::new(30.0, semibold())
     }
     /// Top navigation bar labels (a touch larger, like Medal's).
     pub fn nav() -> FontId {

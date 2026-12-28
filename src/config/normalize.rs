@@ -2,7 +2,7 @@
 
 use super::paths::default_clips_folder;
 use super::settings::{DEFAULT_MUSIC_APP, DEFAULT_VOICE_APP};
-use super::{AppConfig, DEFAULT_DISCORD_APP_ID};
+use super::{AppConfig, OverlayItem, OverlayRow, OverlaySpots, DEFAULT_DISCORD_APP_ID};
 use std::ops::RangeInclusive;
 
 /// Qualities that can be chosen; lower numbers look better.
@@ -46,6 +46,11 @@ pub fn normalize_loaded_config(mut cfg: AppConfig) -> AppConfig {
     let overlay = &mut cfg.overlay;
     overlay.margin = limit(overlay.margin, &OVERLAY_MARGIN_RANGE);
     (overlay.across, overlay.down) = (overlay.across.min(1000), overlay.down.min(1000));
+    let spots = &mut overlay.spots;
+    for part in [&mut spots.simple, &mut spots.advanced, &mut spots.expanded, &mut spots.custom].into_iter().flatten().flatten() {
+        *part = (*part).min(OverlaySpots::WHOLE);
+    }
+    every_row_once(&mut overlay.rows);
     let look = &mut overlay.look;
     look.size = limit(look.size, &OVERLAY_SIZE_RANGE);
     look.ink_opacity = limit(look.ink_opacity, &OVERLAY_INK_RANGE);
@@ -53,6 +58,20 @@ pub fn normalize_loaded_config(mut cfg: AppConfig) -> AppConfig {
     look.round = limit(look.round, &OVERLAY_ROUND_RANGE);
     cfg.app.sounds_off = cfg.app.sounds_off.iter().flat_map(|s| s.split()).collect();
     cfg
+}
+
+/// What a file from before it was there does not have goes to the end, unticked.
+fn every_row_once(rows: &mut Vec<OverlayRow>) {
+    let mut seen = Vec::new();
+    rows.retain(|row| {
+        let new = !seen.contains(&row.item);
+        seen.push(row.item);
+        new
+    });
+    rows.extend(OverlayItem::ALL.into_iter().filter(|item| !seen.contains(item)).map(|item| OverlayRow { on: false, ..OverlayRow::new(item) }));
+    for row in rows {
+        row.size = limit(row.size, &OVERLAY_SIZE_RANGE);
+    }
 }
 
 /// Seconds after the key press that are really kept: 5, 10, 15 or none.
@@ -106,11 +125,22 @@ mod tests {
         let mut wrong = AppConfig::default();
         let overlay = &mut wrong.overlay;
         (overlay.margin, overlay.across, overlay.down) = (9_999, 9_999, 1_001);
+        overlay.spots.simple = Some([7, 99_999]);
         (overlay.look.size, overlay.look.ink_opacity, overlay.look.back_opacity, overlay.look.round) = (0, 0, 300, 99);
         let right = normalize_loaded_config(wrong).overlay;
         assert_eq!((right.margin, right.across, right.down), (200, 1000, 1000));
+        assert_eq!((right.spots.simple, right.spots.advanced), (Some([7, 10_000]), None));
         assert_eq!((right.look.size, right.look.ink_opacity, right.look.back_opacity, right.look.round), (50, 10, 100, 24));
         assert_eq!(normalize_loaded_config(AppConfig::default()).overlay, AppConfig::default().overlay);
+    }
+
+    #[test]
+    fn the_custom_overlay_has_every_item_once() {
+        let row = |item, size| OverlayRow { size, on: true, ..OverlayRow::new(item) };
+        let cfg = normalized(|c| c.overlay.rows = vec![row(OverlayItem::Time, 9_999), row(OverlayItem::Cpu, 100), row(OverlayItem::Time, 100)]);
+        let rows = cfg.overlay.rows;
+        assert_eq!((rows.len(), rows[0].item, rows[0].size, rows[1].item), (OverlayItem::ALL.len(), OverlayItem::Time, 250, OverlayItem::Cpu));
+        assert!(rows[2..].iter().all(|row| !row.on), "nothing new is ticked");
     }
 
     #[test]

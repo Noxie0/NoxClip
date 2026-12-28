@@ -2,6 +2,7 @@
 //! and memory. What needs admin rights, the frame rate and the temperature of
 //! the processor, comes from a small helper program (`link`, `helper`).
 
+pub mod benchmark;
 mod counters;
 mod details;
 pub mod helper;

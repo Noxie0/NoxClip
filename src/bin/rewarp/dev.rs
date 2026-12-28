@@ -111,6 +111,7 @@ impl DevOverrides {
             "clips" | "library" => Some(NavTab::AllClips),
             "screenshots" => Some(NavTab::Screenshots),
             "projects" => Some(NavTab::Projects),
+            "fps" => Some(NavTab::Fps),
             "favorites" => Some(NavTab::Favorites),
             "folders" => Some(NavTab::Folders),
             "settings" => Some(NavTab::Settings),

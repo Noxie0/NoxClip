@@ -6,7 +6,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use rewarp::stats::link::{Frames, POINTS, POINT_MS};
+use rewarp::stats::link::{Frames, POINTS, POINT_MS, TIMES};
 use windows::core::{w, GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Diagnostics::Etw::{
@@ -105,6 +105,8 @@ fn frames_of(pid: u32, fps: f32, times: &VecDeque<i64>) -> Frames {
         low_1: low(&took, 100),
         low_01: low(&took, 1_000),
         graph: graph(times),
+        // In 0.01 ms, and only the lower half: it starts over twice a day.
+        times: times.iter().skip(times.len().saturating_sub(TIMES)).map(|time| (time / 100) as u32).collect(),
     }
 }
 
@@ -363,7 +365,9 @@ mod tests {
         for at in [1, 3, 2, 4] {
             pictures.shown(1, Source::Dxgi, 5, at * SECOND / 10);
         }
-        assert_eq!(pictures.programs(SECOND)[0].fps, 10.0);
+        let program = &pictures.programs(SECOND)[0];
+        assert_eq!(program.fps, 10.0);
+        assert_eq!(program.times, [10_000, 20_000, 30_000, 40_000], "in 0.01 ms");
     }
 
     #[test]

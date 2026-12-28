@@ -28,12 +28,16 @@ pub(crate) struct Helper {
     stand: Option<Stand>,
     asked_at: f64,
     /// It is being installed or removed.
-    work: Option<Receiver<Result<(), String>>>,
+    pub(super) work: Option<Receiver<Result<(), String>>>,
     failed: bool,
 }
 
 impl Helper {
-    fn look(&mut self, ui: &Ui, now: f64) {
+    pub(crate) fn is_ready(&self) -> bool {
+        self.stand == Some(Stand::Ready)
+    }
+
+    pub(super) fn look(&mut self, ui: &Ui, now: f64) {
         if let Some(done) = self.work.as_ref().and_then(|work| work.try_recv().ok()) {
             self.work = None;
             if let Err(why) = &done {
@@ -101,6 +105,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
             OverlayMode::Simple => "Only the frame rate.",
             OverlayMode::Advanced => "Frame rate, usage, temperatures and memory.",
             OverlayMode::Expanded => "Also 1% lows, frame times, clocks, power and network.",
+            OverlayMode::Custom => "Shows what you choose under Custom.",
         };
         row(ui, "Mode", tr_ui(about), |ui| {
             if let Some(mode) = kit::segmented(ui, "overlay_mode", &OverlayMode::ALL.map(|m| (m, m.label())), mode) {
@@ -119,12 +124,12 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     card(ui, "Frame rate and CPU temperature", |ui| helper_row(ui, state));
 }
 
-fn helper_row(ui: &mut Ui, state: &mut RewarpUiState) {
+pub(super) fn helper_row(ui: &mut Ui, state: &mut RewarpUiState) {
     let helper = &mut state.settings.helper;
     let busy = helper.work.is_some() || helper.stand.is_none();
     let about = match helper.stand {
         _ if helper.failed => "That did not work. Try again and choose Yes when Windows asks.",
-        Some(Stand::Ready) => "Installed. Only runs while you see the overlay.",
+        Some(Stand::Ready) => "Installed. Only runs for the overlay and benchmarks.",
         Some(Stand::Old) => "Needs an update. Windows asks once for permission.",
         _ => "These need a small helper. Windows asks once for permission.",
     };

@@ -1,6 +1,6 @@
 //! The parts of the window's state, one for each thing on screen.
 
-use crate::ui::pages::settings::{Helper, OpenApps, TypedGame};
+use crate::ui::pages::settings::{Helper, Mover, OpenApps, TypedGame};
 use rewarp::config::Hotkey;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32};
@@ -191,6 +191,8 @@ pub struct SettingsPage {
     pub own_sound: Option<Receiver<Result<rewarp::config::OwnSound, String>>>,
     pub update: UpdateStatus,
     pub helper: Helper,
+    /// The overlay is being moved, which takes the whole screen.
+    pub mover: Option<Mover>,
 }
 
 impl Default for SettingsPage {
@@ -209,6 +211,7 @@ impl Default for SettingsPage {
             own_sound: None,
             update: UpdateStatus::Idle,
             helper: Helper::default(),
+            mover: None,
         }
     }
 }

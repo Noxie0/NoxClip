@@ -97,6 +97,14 @@ fn answer(request: Request, core: &Core, stop: &AtomicBool) -> Answer {
             snip::screenshot_key(core);
             plain(&mut hold(core))
         }
+        Request::Benchmark(game) => {
+            let mut c = hold(core);
+            match game {
+                Some(game) => c.ask_benchmark(game),
+                None => c.end_benchmark(),
+            }
+            plain(&mut c)
+        }
         Request::Settings(config) => settings::update(core, config),
         Request::MeasureEncoder => {
             if hold(core).recording_wanted() {

@@ -28,6 +28,9 @@ pub const PROGRAMS: usize = 32;
 /// Points of the graph, and the time each stands for.
 pub const POINTS: usize = 100;
 pub const POINT_MS: u32 = 50;
+/// The last pictures of each program, enough for more than a second at 1500 a
+/// second.
+pub const TIMES: usize = 2_048;
 /// Numbers for each program before its graph.
 const NUMBERS: usize = 5;
 
@@ -45,6 +48,8 @@ struct Shared {
     count: AtomicU32,
     /// Process id, tenths of the four frame rates, and the graph in 0.01 ms.
     programs: [[AtomicU32; NUMBERS + POINTS]; PROGRAMS],
+    /// Of each program how many, and then when its last pictures came.
+    times: [[AtomicU32; 1 + TIMES]; PROGRAMS],
 }
 
 /// The pictures one program shows.
@@ -61,6 +66,9 @@ pub struct Frames {
     /// The longest time between two pictures in each [`POINT_MS`], in
     /// milliseconds. The newest comes last.
     pub graph: Vec<f32>,
+    /// When the last pictures came, in 0.01 ms on a clock that starts over.
+    /// Oldest first. Empty unless read with [`Board::times_of`].
+    pub times: Vec<u32>,
 }
 
 impl Frames {
@@ -76,7 +84,15 @@ impl Frames {
         let number = |i: usize| from[i].load(Ordering::Relaxed);
         let tenths = |i| number(i) as f32 / 10.0;
         let graph = (NUMBERS..NUMBERS + POINTS).map(|i| number(i) as f32 / 100.0).collect();
-        Self { pid: number(0), fps: tenths(1), average: tenths(2), low_1: tenths(3), low_01: tenths(4), graph }
+        Self { pid: number(0), fps: tenths(1), average: tenths(2), low_1: tenths(3), low_01: tenths(4), graph, times: Vec::new() }
+    }
+
+    fn write_times(&self, to: &[AtomicU32; 1 + TIMES]) {
+        let last = &self.times[self.times.len().saturating_sub(TIMES)..];
+        to[0].store(last.len() as u32, Ordering::Relaxed);
+        for (place, time) in to[1..].iter().zip(last) {
+            place.store(*time, Ordering::Relaxed);
+        }
     }
 }
 
@@ -177,6 +193,9 @@ impl Board {
         for (place, frames) in to.programs.iter().zip(&sensors.programs) {
             frames.write(place);
         }
+        for (place, frames) in to.times.iter().zip(&sensors.programs) {
+            frames.write_times(place);
+        }
         to.count.store(sensors.programs.len().min(PROGRAMS) as u32, Ordering::Relaxed);
         to.beat.store(ticks(), Ordering::Relaxed);
         to.turn.fetch_add(1, Ordering::Release);
@@ -185,6 +204,32 @@ impl Board {
     /// `None` if the helper has written nothing for a while, or is another
     /// version.
     pub fn read(&self) -> Option<Sensors> {
+        self.read_whole(|from| {
+            let count = (from.count.load(Ordering::Relaxed) as usize).min(PROGRAMS);
+            Sensors {
+                cpu_temperature: from_tenths(from.cpu.load(Ordering::Relaxed)),
+                cpu_watts: from_tenths(from.cpu_power.load(Ordering::Relaxed)),
+                programs: from.programs[..count].iter().map(Frames::read).collect(),
+            }
+        })
+    }
+
+    /// [`Frames::times`] of one program, which are left out of [`Self::read`].
+    /// Empty if it shows nothing.
+    pub fn times_of(&self, pid: u32) -> Option<Vec<u32>> {
+        self.read_whole(|from| {
+            let count = (from.count.load(Ordering::Relaxed) as usize).min(PROGRAMS);
+            let place = from.programs[..count].iter().position(|program| program[0].load(Ordering::Relaxed) == pid);
+            place.map_or_else(Vec::new, |place| {
+                let times = &from.times[place];
+                let count = (times[0].load(Ordering::Relaxed) as usize).min(TIMES);
+                times[1..=count].iter().map(|time| time.load(Ordering::Relaxed)).collect()
+            })
+        })
+    }
+
+    /// Reads until nothing was written in between.
+    fn read_whole<T>(&self, read: impl Fn(&Shared) -> T) -> Option<T> {
         let from = self.shared();
         if from.version.load(Ordering::Acquire) != super::helper::VERSION {
             return None;
@@ -195,14 +240,12 @@ impl Board {
                 std::thread::yield_now();
                 continue;
             }
-            let (cpu, power) = (from.cpu.load(Ordering::Relaxed), from.cpu_power.load(Ordering::Relaxed));
-            let count = (from.count.load(Ordering::Relaxed) as usize).min(PROGRAMS);
-            let programs = from.programs[..count].iter().map(Frames::read).collect();
+            let found = read(from);
             let beat = from.beat.load(Ordering::Relaxed);
             fence(Ordering::Acquire);
             if from.turn.load(Ordering::Relaxed) == turn {
                 let fresh = turn > 0 && ticks().wrapping_sub(beat) < STALE_MS;
-                return fresh.then(|| Sensors { cpu_temperature: from_tenths(cpu), cpu_watts: from_tenths(power), programs });
+                return fresh.then_some(found);
             }
         }
         None
@@ -263,7 +306,7 @@ mod tests {
         let reader = Board::open_named(name).unwrap();
         assert_eq!(reader.read(), None, "nothing was measured yet");
 
-        let frames = |pid, fps: f32| Frames { pid, fps, average: fps - 1.0, low_1: fps / 2.0, low_01: 9.5, graph: (0..POINTS).map(|n| n as f32 / 4.0).collect() };
+        let frames = |pid, fps: f32| Frames { pid, fps, average: fps - 1.0, low_1: fps / 2.0, low_01: 9.5, graph: (0..POINTS).map(|n| n as f32 / 4.0).collect(), times: Vec::new() };
         let sensors = Sensors { cpu_temperature: Some(61.5), cpu_watts: Some(88.1), programs: vec![frames(7, 144.0), frames(9, 60.0)] };
         helper.write(&sensors);
         let read = reader.read().unwrap();
@@ -274,6 +317,13 @@ mod tests {
         helper.write(&Sensors { programs: (0..200).map(|n| frames(n, 1.0)).collect(), ..Default::default() });
         let read = reader.read().unwrap();
         assert_eq!((read.cpu_temperature, read.programs.len()), (None, PROGRAMS));
+
+        // Only the last ones fit.
+        let long = Frames { times: (0..5_000).collect(), ..frames(3, 60.0) };
+        helper.write(&Sensors { programs: vec![frames(1, 1.0), long], ..Default::default() });
+        assert_eq!(reader.times_of(3).unwrap(), (5_000 - TIMES as u32..5_000).collect::<Vec<_>>());
+        assert_eq!((reader.times_of(1), reader.times_of(2)), (Some(Vec::new()), Some(Vec::new())));
+        assert!(reader.read().unwrap().programs[1].times.is_empty(), "the overlay does not need them");
 
         helper.shared().beat.store(ticks().wrapping_sub(STALE_MS), Ordering::Relaxed);
         assert_eq!(reader.read(), None, "the helper is gone");

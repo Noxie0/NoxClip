@@ -5,6 +5,7 @@
 
 mod audio_loop;
 mod auto_clips;
+mod benchmark;
 mod capture_loop;
 mod core;
 mod crash;
@@ -20,6 +21,7 @@ mod requests;
 mod saving;
 mod screen_words;
 mod screenshot;
+mod sensors;
 mod snip;
 mod stats_overlay;
 #[cfg(test)]
@@ -241,6 +243,7 @@ impl Threads {
             always("pipe", serve_pipe),
             always("graphics cards", watch_hardware),
             always("overlay", |core, stop| stats_overlay::run(core, stop)),
+            always("benchmark", |core, stop| benchmark::run(core, stop)),
         ];
         if rewarp::fork::DISCORD {
             others.push(always("discord", |core, stop| run_discord_rpc_loop(core, stop)));

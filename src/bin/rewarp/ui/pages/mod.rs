@@ -4,6 +4,7 @@
 //! The clip viewer, dialogs and toasts live in the sibling modules of
 //! `src/bin/rewarp/ui/`.
 
+mod benchmarks;
 mod folders;
 mod clip_audio;
 mod home;
@@ -128,6 +129,7 @@ pub struct PagesState {
     /// Another order for the clips on the disk, waiting for a yes.
     pub new_layout: Option<rewarp::library::Layout>,
     pub projects: projects::Projects,
+    pub benchmarks: benchmarks::Benchmarks,
     pub screenshots: screenshots::Screenshots,
     /// Backups page of the settings.
     pub backups: settings::Backups,

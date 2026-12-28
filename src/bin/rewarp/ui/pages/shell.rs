@@ -100,6 +100,7 @@ pub(in crate::ui) fn render_shell(
             match state.browsing.page {
                 NavTab::Home => super::home::render(&mut c, state, now_secs),
                 NavTab::Projects => super::projects::render(&mut c, state),
+                NavTab::Fps => super::benchmarks::render(&mut c, state, now_secs),
                 NavTab::Screenshots => super::screenshots::render(&mut c, state, now_secs),
                 NavTab::Settings => super::settings::render(&mut c, state, now_secs),
                 _ => library::render_page(&mut c, state, now_secs),
@@ -159,6 +160,9 @@ fn render_rail(ctx: &egui::Context, state: &mut RewarpUiState) {
             if widgets::rail_button(ui, icons::PROJECTS, "Projects", tab == NavTab::Projects).clicked() {
                 state.pages.projects.forget();
                 state.navigate(NavTab::Projects);
+            }
+            if widgets::rail_button(ui, icons::SPEED, "FPS", tab == NavTab::Fps).clicked() {
+                state.navigate(NavTab::Fps);
             }
             if widgets::rail_button(ui, icons::FAVORITE, "Favorites", on_lib && view == LibraryView::Favorites).clicked() {
                 open(state, LibraryView::Favorites);

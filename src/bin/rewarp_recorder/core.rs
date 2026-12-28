@@ -154,6 +154,10 @@ pub(super) struct DaemonCore {
     pub(super) running_games: Vec<String>,
     /// A game that is open, in front or not. Only shown, never recorded.
     pub(super) open_game: Option<String>,
+    /// The benchmark that runs or waits for its game.
+    pub(super) benchmark: Option<crate::benchmark::Asked>,
+    /// Goes up with every benchmark that was saved.
+    pub(super) benchmarks_saved: u64,
 
     pub(super) phase: Phase,
     pub(super) recording_active: Arc<AtomicBool>,
@@ -246,6 +250,8 @@ impl DaemonCore {
             preferred_game: None,
             running_games: Vec::new(),
             open_game: None,
+            benchmark: None,
+            benchmarks_saved: 0,
             phase: Phase::Idle,
             recording_active,
             recording_started_at_secs,

@@ -13,7 +13,7 @@ use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath, KF_
 use crate::win_ffi::{start_as_admin, tasks};
 
 /// Raised when the helper has to be replaced, which asks the user again.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const EXE: &str = "noxclip-sensors.exe";
 const TASK: &str = "NoxClip Sensors";
 
