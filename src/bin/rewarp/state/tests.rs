@@ -569,15 +569,15 @@ fn the_pace_follows_the_table() {
 #[test]
 fn rebinding_stores_and_sends_the_hotkey() {
     let (mut state, recorder) = test_state();
-    state.apply_rebind("F9".into(), 0.0);
+    state.apply_rebind("F6".into(), 0.0);
     assert!(recorder.requests.try_recv().is_err());
     state.settings.rebind = Some(Hotkey::Screenshot);
-    state.apply_rebind("F9".into(), 0.0);
+    state.apply_rebind("F6".into(), 0.0);
     assert_eq!(state.settings.rebind, None);
     let sent = recorder.next().request;
-    assert!(matches!(sent, Request::Settings(c) if c.keys.screenshot == "F9"));
-    state.snapshot.recorder.taken_keys = vec!["F9".into()];
-    assert!(state.hotkey_taken("F9") && !state.hotkey_taken("f9"));
+    assert!(matches!(sent, Request::Settings(c) if c.keys.screenshot == "F6"));
+    state.snapshot.recorder.taken_keys = vec!["F6".into()];
+    assert!(state.hotkey_taken("F6") && !state.hotkey_taken("f6"));
 }
 
 #[test]
@@ -777,6 +777,29 @@ fn a_shortcut_of_windows_is_no_hotkey() {
     assert_eq!(state.settings.rebind, Some(Hotkey::SaveClip));
     assert!(state.snapshot.config.keys.save_clip == before && recorder.requests.try_recv().is_err());
     assert!(state.banner.as_ref().is_some_and(|(text, _)| text == TAKEN_BY_WINDOWS));
+}
+
+#[test]
+fn two_hotkeys_never_get_the_same_key() {
+    let (mut state, recorder) = test_state();
+    let other = state.snapshot.config.keys.record.clone();
+    let before = state.snapshot.config.keys.save_clip.clone();
+    state.settings.rebind = Some(Hotkey::SaveClip);
+    state.apply_rebind(other, 0.0);
+    assert_eq!((state.settings.rebind, &state.snapshot.config.keys.save_clip), (Some(Hotkey::SaveClip), &before));
+    assert!(state.banner.is_some() && recorder.requests.try_recv().is_err());
+    // Nor one that is only written in another way.
+    state.snapshot.config.keys.record = "Control+f8".into();
+    state.apply_rebind("Ctrl+F8".into(), 0.0);
+    assert_eq!((state.settings.rebind, &state.snapshot.config.keys.save_clip), (Some(Hotkey::SaveClip), &before));
+    // Its own again, and any number of them can be off.
+    state.apply_rebind(before, 0.0);
+    assert_eq!(state.settings.rebind, None);
+    for key in [Hotkey::SaveClip, Hotkey::Record] {
+        state.settings.rebind = Some(key);
+        state.apply_rebind("None".into(), 0.0);
+        assert_eq!((state.settings.rebind, state.snapshot.config.keys[key].as_str()), (None, "None"));
+    }
 }
 
 #[test]

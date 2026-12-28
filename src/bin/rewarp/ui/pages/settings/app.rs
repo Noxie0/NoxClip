@@ -155,11 +155,9 @@ impl Startup {
         let repaint = ctx.clone();
         std::thread::spawn(move || {
             use rewarp::win_ffi::{is_start_with_windows_enabled, open_windows_settings, set_start_with_windows};
-            let result = change.map(|on| {
-                let me = std::env::current_exe().map_err(|e| e.to_string())?;
-                set_start_with_windows(on, &me.with_file_name(rewarp::ipc::RECORDER_EXE))
-            });
-            let actual = is_start_with_windows_enabled();
+            let recorder = std::env::current_exe().unwrap_or_default().with_file_name(rewarp::ipc::RECORDER_EXE);
+            let result = change.map(|on| set_start_with_windows(on, &recorder));
+            let actual = is_start_with_windows_enabled(&recorder);
             let notice = match result {
                 Some(Err(e)) => {
                     rewarp::log::warn("startup", &e);

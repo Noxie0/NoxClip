@@ -33,8 +33,21 @@ fn enabled(has_entry: bool, approval: Option<u8>) -> bool {
     has_entry && !approval.is_some_and(means_off)
 }
 
-pub fn is_start_with_windows_enabled() -> bool {
-    enabled(entry().is_some(), mark())
+/// Whether the entry starts this recorder, and not that of another Rewarp.
+fn starts(entry: &str, recorder: &Path) -> bool {
+    let started = Path::new(entry.trim().trim_matches('"'));
+    let real = |path: &Path| std::fs::canonicalize(path).ok();
+    started.as_os_str().eq_ignore_ascii_case(recorder)
+        || real(started).is_some_and(|started| real(recorder) == Some(started))
+}
+
+fn has_entry(recorder: &Path) -> bool {
+    entry().is_some_and(|entry| starts(&entry, recorder))
+}
+
+/// Looks at the drive, so not for every frame.
+pub fn is_start_with_windows_enabled(recorder: &Path) -> bool {
+    enabled(has_entry(recorder), mark())
 }
 
 /// Never points the user's autostart at a development build: debug, or a
@@ -48,16 +61,18 @@ fn is_being_developed(exe: &Path) -> bool {
 }
 
 /// Change only our Run entry. Windows keeps its own approval decision.
-pub fn set_start_with_windows(on: bool, exe: &Path) -> Result<(), String> {
-    if is_being_developed(exe) {
+pub fn set_start_with_windows(on: bool, recorder: &Path) -> Result<(), String> {
+    if is_being_developed(recorder) {
         return Ok(());
     }
     if on {
-        let made = reg_set_string(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME, &format!("\"{}\"", exe.to_string_lossy()));
+        let made = reg_set_string(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME, &format!("\"{}\"", recorder.to_string_lossy()));
         return if made { Ok(()) } else { Err("Couldn't set Rewarp to start with Windows".to_owned()) };
     }
-    reg_delete_value(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME);
-    if entry().is_some() {
+    if has_entry(recorder) {
+        reg_delete_value(HKEY_CURRENT_USER, RUN_KEY, STARTUP_NAME);
+    }
+    if has_entry(recorder) {
         return Err("Couldn't turn off starting with Windows".to_owned());
     }
     Ok(())
@@ -80,6 +95,23 @@ mod tests {
         assert!(!enabled(true, Some(3)));
         assert!(enabled(true, None));
         assert!(enabled(true, Some(2)));
+    }
+
+    #[test]
+    fn the_entry_of_another_rewarp_is_not_ours() {
+        let dir = crate::test_dir::TestDir::new("startup");
+        let recorder = |folder: &str| {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            let path = dir.join(folder).join("Rewarp-Recorder.exe");
+            std::fs::write(&path, "").unwrap();
+            path
+        };
+        let (ours, other) = (recorder("installed"), recorder("portable"));
+        let entry = |path: &Path| format!("\"{}\"", path.display());
+        assert!(starts(&entry(&ours), &ours) && starts(&entry(&ours).to_uppercase(), &ours));
+        assert!(starts(&entry(&dir.join(r"portable\..\installed\rewarp-recorder.exe")), &ours));
+        assert!(!starts(&entry(&other), &ours) && !starts("", &ours));
+        assert!(!starts(&entry(&dir.join(r"gone\Rewarp-Recorder.exe")), &ours));
     }
 
     #[test]

@@ -63,6 +63,10 @@ pub(super) unsafe fn unregister_all_hotkeys(hwnd: HWND) {
 
 pub(super) unsafe fn register_all_hotkeys(hwnd: HWND, cfg: &AppConfig) {
     unregister_all_hotkeys(hwnd);
+    // One for tests leaves them to the recorder this PC has.
+    if rewarp::scripted::alone() {
+        return;
+    }
     let mut in_use: Vec<Registered> = Vec::new();
     let mut taken = Vec::new();
     for action in actions() {

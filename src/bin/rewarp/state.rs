@@ -23,6 +23,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
 
 use egui::{ColorImage, TextureHandle};
+use rewarp::config::Hotkey;
 use rewarp::ipc::{RecorderState, Request};
 use rewarp::library::ClipRecord;
 use rewarp::player::VideoDecoder;
@@ -286,7 +287,7 @@ impl RewarpUiState {
     }
 
     /// Stores the pressed combination in the hotkey that waits for one. It goes
-    /// on waiting when Windows needs that combination.
+    /// on waiting when Windows or another hotkey needs that combination.
     pub fn apply_rebind(&mut self, combo: String, now_secs: f64) {
         if rewarp::win_ffi::is_windows_shortcut(&combo) {
             if self.settings.rebind.is_some() {
@@ -295,6 +296,15 @@ impl RewarpUiState {
             return;
         }
         let Some(hotkey) = self.settings.rebind.take() else { return };
+        // Only one of the two would work.
+        let keys = &self.snapshot.config.keys;
+        let pressed = rewarp::win_ffi::parse_hotkey_combo(&combo);
+        let has = |other: Hotkey| rewarp::win_ffi::parse_hotkey_combo(&keys[other]) == pressed;
+        if pressed.is_some() && Hotkey::ALL.into_iter().any(|other| other != hotkey && has(other)) {
+            self.settings.rebind = Some(hotkey);
+            self.banner = Some(("Hotkey already in use".to_owned(), now_secs));
+            return;
+        }
         self.snapshot.config.keys.set(hotkey, combo);
         self.push_config_update(now_secs);
     }
