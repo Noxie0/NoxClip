@@ -1,4 +1,4 @@
-//! The About page: version, updates, where to find us and who made it.
+//! The About page: version, updates, help, where to find us and who made it.
 
 use egui::Ui;
 use rewarp::ui_kit::Button;
@@ -51,6 +51,22 @@ pub(super) fn updates(ui: &mut Ui, state: &mut RewarpUiState) {
         row(ui, "What's new", tr_ui("The latest changes."), |ui| {
             if ui.add(Button::secondary(tr_ui("Open"))).clicked() {
                 state.pages.whats_new = Some(WhatsNew::all());
+            }
+        });
+    });
+}
+
+pub(super) fn help(ui: &mut Ui, state: &mut RewarpUiState) {
+    card(ui, "Help", |ui| {
+        row(ui, "Report a problem", tr_ui("Tell us what went wrong. Your logs go with it."), |ui| {
+            if ui.add(Button::secondary(tr_ui("Report"))).clicked() {
+                state.pages.send_logs = Some(crate::ui::pages::send_logs::SendLogs::asked());
+            }
+        });
+        divider(ui);
+        row(ui, "Logs", tr_ui("Kept on this PC for 7 days."), |ui| {
+            if ui.add(Button::secondary(tr_ui("Open folder"))).clicked() {
+                rewarp::win_ffi::reveal_in_explorer(&rewarp::log::log_path().to_string_lossy());
             }
         });
     });

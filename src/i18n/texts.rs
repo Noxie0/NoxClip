@@ -634,7 +634,7 @@ pub(super) static TEXTS: &[(&str, &str, &str)] = &[
     ("Preview volume", "Vorschau-Lautstärke", "Ένταση προεπισκόπησης"),
     ("Startup, language and performance.", "Start, Sprache und Leistung.", "Εκκίνηση, γλώσσα και επιδόσεις."),
     ("Saving", "Speichern", "Αποθήκευση"),
-    ("Version, updates and credits.", "Version, Updates und Mitwirkende.", "Έκδοση, ενημερώσεις και συντελεστές."),
+    ("Version, updates and help.", "Version, Updates und Hilfe.", "Έκδοση, ενημερώσεις και βοήθεια."),
     ("The latest changes.", "Die letzten Änderungen.", "Οι τελευταίες αλλαγές."),
     ("Community", "Community", "Κοινότητα"),
     ("Get help, share clips and ideas.", "Hilfe holen, Clips und Ideen teilen.", "Βοήθεια, κλιπ και ιδέες."),

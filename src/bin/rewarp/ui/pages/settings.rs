@@ -122,14 +122,14 @@ fn meta(cat: SettingsCategory) -> PageMeta {
             "General",
             "Startup, language and performance.",
             &[],
-            "general help log reset language discord rich presence activity status startup windows boot close tour welcome eco performance limit memory ram cpu processor speed",
+            "general reset language discord rich presence activity status startup windows boot close tour welcome eco performance limit memory ram cpu processor speed",
         ),
         C::About => (
             icons::INFO,
             "About",
-            "Version, updates and credits.",
+            "Version, updates and help.",
             &[],
-            "about updates version what's new github star release install discord community credits license privacy",
+            "about help report problem bug log logs updates version what's new github star release install discord community credits license privacy",
         ),
     };
     PageMeta { icon, title, desc, tabs, keywords }
@@ -364,13 +364,14 @@ fn page_body(ui: &mut Ui, state: &mut RewarpUiState, cat: SettingsCategory, tab:
         (C::Storage, _) => backups::page(ui, state, now),
         (C::About, _) => {
             about::updates(ui, state);
+            about::help(ui, state);
             about::links(ui);
             about::credits(ui);
         }
         (C::General, _) => {
             app::general(ui, state, now);
             performance::page(ui, state, now);
-            app::help(ui, state, now);
+            app::setup(ui, state, now);
         }
     }
 }
