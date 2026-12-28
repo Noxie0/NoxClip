@@ -314,7 +314,9 @@ pub(super) fn most_bps(cfg: &AppConfig, width: u32, height: u32) -> u32 {
 /// 60 Mbit/s for 1080p60, growing more slowly than the picture does.
 pub(super) fn scaled_cqp_cap_bps(w: u32, h: u32, fps: u32, cfg_mbps: u32) -> u32 {
     let size = (f64::from(w.max(640)) * f64::from(h.max(360))) / (1920.0 * 1080.0);
-    let speed = (f64::from(fps.max(30)) / 60.0).clamp(0.55, 1.85);
+    let speed = f64::from(fps.max(30)) / 60.0;
+    // From 60 on, twice the pictures need less than twice the bits.
+    let speed = if speed < 1.0 { speed.max(0.55) } else { 1.85_f64.powf(speed.log2()) };
     let mbps = (60.0 * size.sqrt() * speed).round().clamp(35.0, 220.0) as u32;
     mbps.max(cfg_mbps.clamp(20, 180)) * 1_000_000
 }

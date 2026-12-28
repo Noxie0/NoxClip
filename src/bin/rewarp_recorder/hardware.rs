@@ -120,11 +120,8 @@ fn limit_for_processor(config: &mut AppConfig, budget: u64) {
             Resolution::P720 => Resolution::P720,
             _ => Resolution::P1080,
         };
-        let fps = match config.video.fps {
-            FrameRate::Fps120 => FrameRate::Fps60,
-            slower => slower,
-        };
-        config.video.set_size(resolution, fps);
+        let fps = config.video.fps;
+        config.video.set_size(resolution, if fps.is_high() { FrameRate::Fps60 } else { fps });
     } else if config.video.resolution == Resolution::Native {
         // The screen may be 4K. If that is too much, 1440p is still the same
         // picture on every screen up to that size.
@@ -140,7 +137,8 @@ fn limit_for_processor(config: &mut AppConfig, budget: u64) {
 
 /// Whether both settings give the same video.
 pub(super) fn same_stream(a: &AppConfig, b: &AppConfig) -> bool {
-    (a.video.resolution, a.video.fps, a.video.codec) == (b.video.resolution, b.video.fps, b.video.codec)
+    let of = |config: &AppConfig| (config.video.resolution, config.video.fps.as_u32(), config.video.codec);
+    of(a) == of(b)
 }
 
 /// Memory for the replay buffer at the size of the video, (0, 0) while that

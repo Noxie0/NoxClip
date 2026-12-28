@@ -35,9 +35,17 @@ fn screens(ui: &Ui, now: f64) -> Arc<Vec<Monitor>> {
 
 /// The size of the screen that is recorded, for what Native comes to.
 pub(super) fn recorded_size(ui: &Ui, state: &RewarpUiState, now: f64) -> (u32, u32) {
+    recorded(ui, state, now).map_or((1920, 1080), |m| (m.width, m.height))
+}
+
+/// How many pictures per second the screen shows that is recorded.
+pub(super) fn recorded_hz(ui: &Ui, state: &RewarpUiState, now: f64) -> Option<u32> {
+    recorded(ui, state, now).map(|m| m.hz).filter(|hz| *hz > 0)
+}
+
+fn recorded(ui: &Ui, state: &RewarpUiState, now: f64) -> Option<Monitor> {
     let list = screens(ui, now);
-    let chosen = list.iter().find(|m| m.name == state.snapshot.config.video.screen).or(list.first());
-    chosen.map_or((1920, 1080), |m| (m.width, m.height))
+    list.iter().find(|m| m.name == state.snapshot.config.video.screen).or(list.first()).cloned()
 }
 
 /// Its own name; the screen of a laptop has none.

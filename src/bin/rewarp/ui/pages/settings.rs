@@ -386,7 +386,7 @@ fn commit(state: &mut RewarpUiState, now_secs: f64) {
 
 /// Queues the config to be sent once the user stops dragging or typing
 /// (sliders and text fields).
-fn commit_soon(ui: &Ui, state: &mut RewarpUiState, now_secs: f64) {
+pub(super) fn commit_soon(ui: &Ui, state: &mut RewarpUiState, now_secs: f64) {
     state.link.unsent = Some(state.snapshot.config.clone());
     state.link.send_at = now_secs;
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));

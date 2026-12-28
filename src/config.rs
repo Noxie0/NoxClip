@@ -8,6 +8,8 @@ mod choices;
 mod clip_length;
 mod encoder_load;
 mod former;
+mod frame_rate;
+mod labels;
 mod load;
 mod normalize;
 mod parse;
@@ -22,6 +24,7 @@ pub use app_tracks::{app_name, same_app, AppNames, APP_TRACKS};
 pub use choices::{AppLanguage, AutoKeep, EcoMode, Hotkey, ScreenshotCard, SnipBar, UiSound};
 pub use clip_length::ClipLength;
 pub use encoder_load::fits_encode_budget;
+pub use frame_rate::FrameRate;
 pub use normalize::{normalize_loaded_config, QP_RANGE};
 pub use settings::{
     AppConfig, AppSettings, AutoClipSettings, AutoMoments, EncoderSpeed, GameProfile, GameSettings, OwnSound, Hotkeys, LibrarySettings,
@@ -29,6 +32,6 @@ pub use settings::{
     VideoSettings, WindowSettings, DEFAULT_DISCORD_APP_ID,
 };
 pub use video::{
-    ContainerFormat, FrameRate, RateControl, Resolution, SharpenLevel, MBPS_RANGE, recommended_mbps,
+    ContainerFormat, RateControl, Resolution, SharpenLevel, MBPS_RANGE, recommended_mbps,
     VideoCodec, VideoQuality,
 };

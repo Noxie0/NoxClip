@@ -11,7 +11,7 @@ use rewarp::ui_kit::Toggle;
 
 use super::kit::{self, card, divider, row};
 use super::{commit, commit_soon};
-use crate::ui::pages::screens::recorded_size;
+use crate::ui::pages::screens::{recorded_hz, recorded_size};
 use crate::state::{RewarpUiState};
 use crate::ui::{format_kbps, tr_ui};
 
@@ -238,8 +238,35 @@ pub(super) fn fps_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
                     picked = true;
                 }
             }
+            if kit::option(ui, "Custom", fps.is_custom()) {
+                if !fps.is_custom() {
+                    state.snapshot.config.video.choose_size(res, FrameRate::Custom(fps.as_u32()));
+                    commit(state, now);
+                }
+                picked = true;
+            }
             picked
         });
+    });
+    if fps.is_custom() {
+        divider(ui);
+        custom_fps_row(ui, state, now);
+    }
+}
+
+fn custom_fps_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
+    let (res, fps) = (state.snapshot.config.video.resolution, state.snapshot.config.video.fps);
+    // More than the screen shows would only be the same pictures again.
+    let desc = match recorded_hz(ui, state, now) {
+        Some(hz) => format!("{} {hz} Hz.", tr_ui("Your screen runs at")),
+        None => tr_ui("15 to 240 fps.").to_owned(),
+    };
+    row(ui, "Custom frame rate", &desc, |ui| {
+        let size = Vec2::new(DD_W, 36.0);
+        if let Some(fps) = crate::ui::pages::widgets::fps_stepper(ui, egui::Id::new("page_set_fps"), fps.as_u32(), size) {
+            state.snapshot.config.video.choose_size(res, FrameRate::Custom(fps));
+            commit_soon(ui, state, now);
+        }
     });
 }
 
@@ -260,7 +287,7 @@ pub(super) fn quality_tiles(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
             let (res, fps) = q.parts();
             let cfg = &state.snapshot.config;
             let selected = cfg.video.resolution == res && cfg.video.fps == fps;
-            let fits = fits(q) && (fps != FrameRate::Fps120 || cfg.can_use_120fps());
+            let fits = fits(q) && (!fps.is_high() || cfg.can_use_high_fps());
             let (title, detail) = q.title();
             let tile = kit::ChoiceTile {
                 title,

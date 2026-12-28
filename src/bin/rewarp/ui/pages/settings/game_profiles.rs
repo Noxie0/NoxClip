@@ -6,7 +6,7 @@ use rewarp::config::{ClipLength, FrameRate, GameProfile, Resolution, VideoCodec}
 use rewarp::ui_kit::theme::{color, space, text};
 use rewarp::ui_kit::{icons, Button};
 
-use super::commit;
+use super::{commit, commit_soon};
 use super::recording::DD_W;
 use super::kit::{self, card, row};
 use crate::state::RewarpUiState;
@@ -120,6 +120,7 @@ fn game(ui: &mut Ui, state: &mut RewarpUiState, i: usize, now: f64) -> bool {
     ui.add_space(space::XS);
 
     let h264 = state.snapshot.config.video.codec == VideoCodec::H264;
+    let own_fps = p.fps.unwrap_or(state.snapshot.config.video.fps).as_u32();
     let len: Vec<(Option<ClipLength>, &str)> = std::iter::once((None, "Normal"))
         .chain(ClipLength::ALL.into_iter().map(|l| (Some(l), l.settings_label())))
         .collect();
@@ -128,6 +129,7 @@ fn game(ui: &mut Ui, state: &mut RewarpUiState, i: usize, now: f64) -> bool {
         .collect();
     let fps: Vec<(Option<FrameRate>, &str)> = std::iter::once((None, "Normal"))
         .chain(FrameRate::ALL.into_iter().filter(|f| !(h264 && *f == FrameRate::Fps120)).map(|f| (Some(f), f.label())))
+        .chain([(Some(FrameRate::Custom(own_fps)), "Custom")])
         .collect();
     let tail: [(Option<u32>, &str); 5] =
         [(None, "Normal"), (Some(0), "Off"), (Some(5), "5 seconds"), (Some(10), "10 seconds"), (Some(15), "15 seconds")];
@@ -141,7 +143,16 @@ fn game(ui: &mut Ui, state: &mut RewarpUiState, i: usize, now: f64) -> bool {
     };
     let picture = |ui: &mut Ui, next: &mut GameProfile| {
         field(ui, "Resolution", w, |ui| next.resolution = kit::choice(ui, &format!("profile_res_{i}"), p.resolution, &res, w).unwrap_or(p.resolution));
-        field(ui, "Frame rate", w, |ui| next.fps = kit::choice(ui, &format!("profile_fps_{i}"), p.fps, &fps, w).unwrap_or(p.fps));
+        field(ui, "Frame rate", w, |ui| {
+            // The own rate as it is used, so it is found in the list.
+            let current = p.fps.map(|f| if f.is_custom() { FrameRate::Custom(own_fps) } else { f });
+            next.fps = kit::choice(ui, &format!("profile_fps_{i}"), current, &fps, w).unwrap_or(p.fps);
+            if p.fps.is_some_and(FrameRate::is_custom) {
+                if let Some(fps) = widgets::fps_stepper(ui, Id::new(("profile_own_fps", i)), own_fps, Vec2::new(w, 36.0)) {
+                    next.fps = Some(FrameRate::Custom(fps));
+                }
+            }
+        });
     };
     let mut line = |ui: &mut Ui, fields: &[&dyn Fn(&mut Ui, &mut GameProfile)]| {
         ui.horizontal_top(|ui| {
@@ -163,8 +174,10 @@ fn game(ui: &mut Ui, state: &mut RewarpUiState, i: usize, now: f64) -> bool {
     });
     ui.add_space(space::MD);
     if next != p {
+        // Several presses of plus or minus are one change.
+        let stepping = [next.fps, p.fps].iter().all(|f| f.is_some_and(FrameRate::is_custom));
         state.snapshot.config.games.profiles[i] = next;
-        commit(state, now);
+        if stepping { commit_soon(ui, state, now) } else { commit(state, now) }
     }
     remove
 }

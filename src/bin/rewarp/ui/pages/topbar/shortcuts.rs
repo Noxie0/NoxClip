@@ -220,24 +220,35 @@ pub(super) fn quality_popout(ctx: &egui::Context, state: &mut RewarpUiState, anc
         }
         ui.add_space(space::XS);
         popout_heading(ui, "Frame rate");
-        // Frame rate: three buttons, the chosen one green.
+        // Frame rate: a button each, the chosen one green.
+        let fps_now = state.snapshot.config.video.fps;
         ui.horizontal(|ui| {
+            const PRESET_W: f32 = 58.0;
             ui.spacing_mut().item_spacing.x = space::XS;
-            let w = (ui.available_width() - space::XS * 2.0) / 3.0;
-            for fps in FrameRate::ALL {
-                let sel = state.snapshot.config.video.fps == fps;
+            for fps in FrameRate::ALL.into_iter().chain([FrameRate::Custom(fps_now.as_u32())]) {
+                let sel = fps_now == fps;
+                let (w, label) = match fps {
+                    FrameRate::Custom(_) => (ui.available_width(), tr_ui("Custom")),
+                    preset => (PRESET_W, preset.compact_label()),
+                };
                 let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::click());
                 let hov = resp.hovered();
                 let fill = if sel { color::ACCENT_SOFT } else if hov { color::HOVER } else { color::INSET };
                 ui.painter().rect_filled(r, Rounding::same(radius::SM), fill);
                 let fg = if sel { color::ACCENT_DEFAULT } else if hov { color::TEXT } else { color::TEXT_MUTED };
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, fps.compact_label(), text::label(), fg);
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, label, text::label(), fg);
                 if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() && !sel {
                     state.snapshot.config.video.choose_size(res_now, fps);
                     state.push_config_update(now_secs);
                 }
             }
         });
+        if fps_now.is_custom() {
+            if let Some(fps) = widgets::fps_stepper(ui, Id::new("page_q_fps"), fps_now.as_u32(), field) {
+                state.snapshot.config.video.choose_size(res_now, FrameRate::Custom(fps));
+                super::super::settings::commit_soon(ui, state, now_secs);
+            }
+        }
         ui.add_space(space::SM);
         if popout_row(ui, icons::SETTINGS, "More quality settings", "", Some(icons::GO)).clicked() {
             more = true;
