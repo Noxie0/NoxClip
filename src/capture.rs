@@ -90,6 +90,8 @@ pub struct Source {
     pub window: Option<isize>,
     /// Source size, when the caller knows better than Windows.
     pub size_hint: Option<(u32, u32)>,
+    /// The video has to get this size, whatever the source has.
+    pub video_size: Option<(u32, u32)>,
     /// Only this part of the screen: left, top, right, bottom in pixels.
     pub area: Option<[u32; 4]>,
     /// Enlarge a small source to the chosen size. Only for measuring.
@@ -151,6 +153,9 @@ impl GpuCapturePipeline {
                 (from, video_size(native, source.upscale, preset, even(from)))
             }
         };
+        let natural = (width, height);
+        let (width, height) = source.video_size.unwrap_or(natural);
+        let other_size = needs_new_video(native, (width, height), natural);
         let fps = cfg.video.fps.as_u32().max(1);
         let name = sources.name();
         let (window, (in_w, in_h)) = (source.window, even(from));
@@ -170,6 +175,7 @@ impl GpuCapturePipeline {
         let scaling = Scaling {
             from,
             to: (width, height),
+            shown: shown_in((width, height), natural),
             fps,
             nv12: encoder.as_ref().is_some_and(|e| e.nv12),
             full_range: encoder.as_ref().is_some_and(|e| e.full_range),
@@ -177,6 +183,10 @@ impl GpuCapturePipeline {
         let sharpen = if eco { 0.0 } else { cfg.video.sharpen.strength() };
         let mut stage = Stage::new(device, context, scaling, sharpen);
         stage.area = source.area;
+        if source.area.is_none() {
+            let upscale = source.upscale;
+            stage.wanted_size = Some(Box::new(move |from| video_size(native, upscale, preset, from)));
+        }
         let encoder = encoder.filter(|encoder| {
             let opened = stage.open_pool();
             if !opened {
@@ -207,8 +217,9 @@ impl GpuCapturePipeline {
             width,
             height,
             fps,
-            reinit_pending: false,
-            reinit_dims: None,
+            // Once it may have another size, it gets its own.
+            reinit_pending: other_size,
+            reinit_dims: other_size.then_some(even(from)),
             other_card: None,
             recorded_on: hardware::named(&card_name, by_card),
         })
@@ -478,6 +489,17 @@ mod tests {
     }
 
     #[test]
+    fn another_shape_is_shown_whole() {
+        let full_hd = (1920, 1080);
+        assert_eq!(shown_in(full_hd, full_hd), full_hd);
+        assert_eq!(shown_in(full_hd, (1280, 720)), full_hd, "only smaller");
+        assert_eq!(shown_in(full_hd, (1920, 1032)), (1920, 1032));
+        assert_eq!(shown_in(full_hd, (1440, 1080)), (1440, 1080));
+        assert_eq!(shown_in((1920, 1032), full_hd), (1834, 1032));
+        assert_eq!(shown_in(full_hd, (0, 0)), full_hd);
+    }
+
+    #[test]
     fn sizes_of_a_marked_area() {
         let full_hd = (1920, 1080);
         assert_eq!(area_video_size(false, full_hd, (800, 600)), (800, 600));
@@ -492,7 +514,7 @@ mod tests {
     #[ignore = "needs a graphics card"]
     fn only_the_marked_area_is_used() {
         let (device, context) = gpu::create_device(None).unwrap();
-        let scaling = Scaling { from: (200, 100), to: (400, 200), fps: 60, nv12: true, full_range: false };
+        let scaling = Scaling { from: (200, 100), to: (400, 200), shown: (400, 200), fps: 60, nv12: true, full_range: false };
         let mut stage = Stage::new(device.clone(), context.clone(), scaling, 0.0);
         stage.area = Some([300, 200, 500, 300]);
         assert!(stage.open_pool());
@@ -518,7 +540,7 @@ mod tests {
     #[ignore = "needs a graphics card"]
     fn stage_keeps_the_rate_and_loses_nothing() {
         let (device, context) = gpu::create_device(None).unwrap();
-        let scaling = Scaling { from: (1280, 720), to: (640, 360), fps: 60, nv12: true, full_range: false };
+        let scaling = Scaling { from: (1280, 720), to: (640, 360), shown: (640, 360), fps: 60, nv12: true, full_range: false };
         let mut stage = Stage::new(device.clone(), context.clone(), scaling, 0.5);
         assert!(stage.open_pool());
         let count = stage.pool.as_ref().unwrap().len();

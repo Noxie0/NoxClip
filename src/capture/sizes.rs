@@ -63,6 +63,19 @@ pub(super) fn same_shape(a: (u32, u32), b: (u32, u32), tolerance: f64) -> bool {
     (shape(a) / shape(b) - 1.0).abs() <= tolerance
 }
 
+/// How large a source is shown in a video of the size `video` that would
+/// rather have the size `wanted`: whole, with black at the sides if the shape
+/// is another one.
+pub(super) fn shown_in(video: (u32, u32), wanted: (u32, u32)) -> (u32, u32) {
+    if wanted.0 == 0 || wanted.1 == 0 || same_shape(video, wanted, 0.02) {
+        return video;
+    }
+    let [vw, vh, w, h] = [video.0, video.1, wanted.0, wanted.1].map(u64::from);
+    let (width, height) = if vw * h <= vh * w { (vw, vw * h / w) } else { (vh * w / h, vh) };
+    let (width, height) = even((width as u32, height as u32));
+    (width.max(2), height.max(2))
+}
+
 /// Whether a video of the size `now` will not do for a source that wants
 /// `wanted`. Below "Native" only another shape counts, not another size.
 pub(super) fn needs_new_video(native: bool, now: (u32, u32), wanted: (u32, u32)) -> bool {

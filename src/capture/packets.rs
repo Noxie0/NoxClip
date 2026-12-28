@@ -542,7 +542,7 @@ mod tests {
             let set = if output { mft.SetOutputType(0, &t, 0) } else { mft.SetInputType(0, &t, 0) };
             set.unwrap();
         }
-        let scaling = Scaling { from: (640, 360), to: (1280, 720), fps: 60, nv12: true, full_range: false };
+        let scaling = Scaling { from: (640, 360), to: (1280, 720), shown: (1280, 720), fps: 60, nv12: true, full_range: false };
         let pool = Pool::new(device, context, scaling).unwrap();
         let black = surface::black_picture(device, context, (640, 360)).unwrap();
         let events: IMFMediaEventGenerator = mft.cast().unwrap();

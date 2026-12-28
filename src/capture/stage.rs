@@ -18,6 +18,9 @@ pub(super) struct Stage {
     pub(super) slots: Arc<Slots>,
     /// `from` is the size of the source right now.
     pub(super) scaling: Scaling,
+    /// The video a source of some size would get, for its shape. Without it
+    /// every source fills the video.
+    pub(super) wanted_size: Option<Box<dyn Fn((u32, u32)) -> (u32, u32)>>,
     pub(super) sharpen_strength: f32,
     pub(super) sharpen: Effect,
     pub(super) tone_map: Effect,
@@ -55,6 +58,7 @@ impl Stage {
             pool: None,
             slots: Arc::new(Slots::new(0)),
             scaling,
+            wanted_size: None,
             sharpen_strength,
             sharpen: Effect::default(),
             tone_map: Effect::default(),
@@ -103,6 +107,8 @@ impl Stage {
         self.seen_any = true;
         if size != self.scaling.from {
             self.scaling.from = size;
+            let to = self.scaling.to;
+            self.scaling.shown = self.wanted_size.as_ref().map_or(to, |wanted| shown_in(to, wanted(even(size))));
             self.resized = Some(size);
             self.open_pool();
         }

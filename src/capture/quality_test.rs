@@ -20,7 +20,7 @@ fn encoder_listens() {
         let (device, context) = gpu::create_device(None).unwrap();
         let manager = gpu::share_with_media_foundation(&device).unwrap();
         let hw = detect_hardware("");
-        let scaling = Scaling { from: (1920, 1080), to: (1920, 1080), fps: 60, nv12: true, full_range: false };
+        let scaling = Scaling { from: (1920, 1080), to: (1920, 1080), shown: (1920, 1080), fps: 60, nv12: true, full_range: false };
         let mut scalers: Vec<Scaler> = Vec::new();
         let mut pictures = Vec::new();
         let small: Vec<_> = files

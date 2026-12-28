@@ -5,6 +5,9 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 
 use super::*;
 
+#[cfg(test)]
+mod size_test;
+
 /// Set when a recording starts; the capture loop forwards it to the encoder.
 pub(super) static FORCE_IDR_REQUEST: AtomicBool = AtomicBool::new(false);
 
@@ -152,8 +155,12 @@ impl Live {
     }
 }
 
-fn nearly(a: (u32, u32), b: (u32, u32)) -> bool {
-    a.0.abs_diff(b.0) <= 16 && a.1.abs_diff(b.1) <= 16
+/// Another size begins another file, so a recording keeps the one it has. Only
+/// a source with more than twice the pixels gets a new one, as when a small
+/// start window becomes the game: that would stay blurred to the end.
+fn keeps_size(video: (u32, u32), source: (u32, u32)) -> bool {
+    let pixels = |(w, h): (u32, u32)| u64::from(w) * u64::from(h);
+    pixels(source) <= 2 * pixels(video)
 }
 
 /// Everything the capture pipeline is opened for. Another one needs a new one.
@@ -228,6 +235,8 @@ struct Capture {
     /// The chosen card cannot copy the screen of this game, so this one, which
     /// shows it, records.
     screens_card: Option<HardwareInfo>,
+    /// The size the running recording has.
+    recorded_size: Option<(u32, u32)>,
     /// Size of the video, also while the pipeline is opened anew.
     dims: (u32, u32),
     /// Length and memory of the replay buffer.
@@ -272,24 +281,7 @@ pub(super) fn run_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &Arc<AtomicB
     });
 
     let _timer = rewarp::win_ffi::TimerPeriodGuard::acquire_1ms();
-    let mut capture = Capture {
-        core: core.clone(),
-        sink,
-        packets,
-        pipeline: None,
-        opened_for: None,
-        screen: None,
-        failed_at: None,
-        retry_after: RETRY,
-        resized_to: None,
-        resized_at: None,
-        screens_card: None,
-        dims: (0, 0),
-        buffer: None,
-        last_video: Instant::now(),
-        stall_limit: STALLED,
-        pace: Pacer::new(60),
-    };
+    let mut capture = Capture::new(core.clone(), sink, packets);
     let mut live: Option<Live> = None;
     while !stop.load(Ordering::Acquire) {
         // The encoder is being measured, and has to be free for that.
@@ -327,6 +319,28 @@ pub(super) fn run_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &Arc<AtomicB
 }
 
 impl Capture {
+    fn new(core: Core, sink: Arc<Mutex<PacketSink>>, packets: SyncSender<SinkMsg>) -> Self {
+        Self {
+            core,
+            sink,
+            packets,
+            pipeline: None,
+            opened_for: None,
+            screen: None,
+            failed_at: None,
+            retry_after: RETRY,
+            resized_to: None,
+            resized_at: None,
+            screens_card: None,
+            recorded_size: None,
+            dims: (0, 0),
+            buffer: None,
+            last_video: Instant::now(),
+            stall_limit: STALLED,
+            pace: Pacer::new(60),
+        }
+    }
+
     /// Nothing to capture. Footage of a game that was closed can be saved for
     /// a while.
     fn rest(&mut self, live: &Live) -> Option<Duration> {
@@ -367,6 +381,9 @@ impl Capture {
         let wanted = OpenedFor::new(live, self.screen_of(live));
         let changed = self.opened_for.as_ref() != Some(&wanted);
         let works = self.pipeline.as_ref().is_some_and(GpuCapturePipeline::has_hardware_encoder);
+        if !live.recording {
+            self.recorded_size = None;
+        }
         let retry = !works && self.failed_at.is_none_or(|t| t.elapsed() >= self.retry_after);
         if changed {
             self.resized_to = None;
@@ -376,6 +393,9 @@ impl Capture {
         if changed || retry {
             self.open(live, None);
             self.opened_for = Some(wanted);
+        }
+        if live.recording && self.recorded_size.is_none() {
+            self.recorded_size = self.pipeline.as_ref().map(|p| (p.width, p.height));
         }
         self.encode_frame();
         self.follow_size(live);
@@ -436,9 +456,13 @@ impl Capture {
             return;
         }
         let size = pipeline.reinit_dims;
-        // Another size begins another file. For a few pixels, as when a window
-        // gets or loses its frame, that waits until the recording is over.
-        if live.recording && pipeline.other_card.is_none() && size.is_some_and(|size| nearly((pipeline.width, pipeline.height), size)) {
+        // Without its window the size of the screen would count. The game may
+        // open another one.
+        if self.recorded_size.is_some() && live.window.is_some_and(|hwnd| !is_window_alive(hwnd)) {
+            return;
+        }
+        // Waits until the recording is over.
+        if pipeline.other_card.is_none() && self.recorded_size.zip(size).is_some_and(|(video, size)| keeps_size(video, size)) {
             return;
         }
         if let Some(card) = pipeline.other_card.take() {
@@ -452,6 +476,9 @@ impl Capture {
             // That did not help the last time.
             pipeline.reinit_pending = false;
             return;
+        }
+        if size.is_some() {
+            self.recorded_size = None;
         }
         self.resized_to = size;
         self.resized_at = Some(Instant::now());
@@ -477,6 +504,7 @@ impl Capture {
         let source = Source {
             window: live.window,
             size_hint: size,
+            video_size: self.recorded_size,
             area: live.area.as_ref().map(|area| area.rect),
             ..Source::default()
         };
