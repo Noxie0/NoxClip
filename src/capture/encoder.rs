@@ -271,7 +271,8 @@ unsafe fn set_input(mft: &IMFTransform, wanted: &Wanted, full_range: bool) -> wi
 /// `quality_test`: below 80, moving surfaces get smeared; above 90, clips grow
 /// fast and look the same.
 pub(super) fn quality_for_qp(qp: u32) -> u32 {
-    118_u32.saturating_sub(qp * 2).clamp(40, 96)
+    // The last steps are smaller, so that 100 is only reached with the best QP.
+    if qp < 12 { 94 + (12 - qp.max(BEST_QP)) * 3 / 2 } else { 118_u32.saturating_sub(qp * 2).max(40) }
 }
 
 /// The quality from here on. NVIDIA's encoder says yes to the QP and ignores
@@ -286,10 +287,13 @@ pub(super) unsafe fn set_qp(api: &ICodecAPI, qp: u32) {
     }
 }
 
+/// The lowest QP in use.
+const BEST_QP: u32 = 8;
+
 /// The encoder's quality setting. Two better than chosen: hardware encoders
 /// look worse than the number suggests.
 pub(super) fn base_qp(cfg: &AppConfig) -> u32 {
-    cfg.video.quality.saturating_sub(2).clamp(12, 32)
+    cfg.video.quality.saturating_sub(2).clamp(BEST_QP, 32)
 }
 
 /// 100 is the best picture, 0 the least work. At high frame rates the work
@@ -306,10 +310,18 @@ pub(super) fn quality_vs_speed_for(fps: u32, eco: bool) -> u32 {
 /// but a scene must not flood the drive.
 pub(super) fn most_bps(cfg: &AppConfig, width: u32, height: u32) -> u32 {
     match cfg.video.rate_control {
-        RateControl::Cqp => scaled_cqp_cap_bps(width, height, cfg.video.fps.as_u32(), cfg.video.mbps),
+        RateControl::Cqp => {
+            let usual = scaled_cqp_cap_bps(width, height, cfg.video.fps.as_u32(), cfg.video.mbps);
+            // The best levels would only ever run into the usual limit.
+            let better = f64::from(14_u32.saturating_sub(cfg.video.quality)) / 6.0;
+            (f64::from(usual) * better.exp2()).min(f64::from(usual.max(MOST_BPS))) as u32
+        }
         _ => cfg.video.bitrates().1 * 1_000_000,
     }
 }
+
+/// More than this no scene gets.
+const MOST_BPS: u32 = 220_000_000;
 
 /// 60 Mbit/s for 1080p60, growing more slowly than the picture does.
 pub(super) fn scaled_cqp_cap_bps(w: u32, h: u32, fps: u32, cfg_mbps: u32) -> u32 {
@@ -317,7 +329,7 @@ pub(super) fn scaled_cqp_cap_bps(w: u32, h: u32, fps: u32, cfg_mbps: u32) -> u32
     let speed = f64::from(fps.max(30)) / 60.0;
     // From 60 on, twice the pictures need less than twice the bits.
     let speed = if speed < 1.0 { speed.max(0.55) } else { 1.85_f64.powf(speed.log2()) };
-    let mbps = (60.0 * size.sqrt() * speed).round().clamp(35.0, 220.0) as u32;
+    let mbps = (60.0 * size.sqrt() * speed).round().clamp(35.0, f64::from(MOST_BPS / 1_000_000)) as u32;
     mbps.max(cfg_mbps.clamp(20, 180)) * 1_000_000
 }
 
@@ -356,4 +368,32 @@ pub(super) unsafe fn set_quality(mft: &IMFTransform, wanted: &Wanted, full_range
     set(&CODECAPI_AVENC_VIDEO_ENABLE_SPATIAL_AQ, VARIANT::from(u32::from(spread)));
     set(&CODECAPI_AVENC_VIDEO_OUTPUT_COLOR_NOMINAL_RANGE, VARIANT::from(u32::from(full_range)));
     set(&CODECAPI_AVEncCommonQualityVsSpeed, VARIANT::from(quality_vs_speed_for(fps, wanted.eco)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{FrameRate, QP_RANGE};
+
+    fn at(level: u32, fps: FrameRate) -> (u32, u32, u32) {
+        let mut cfg = AppConfig::default();
+        (cfg.video.quality, cfg.video.fps) = (level, fps);
+        let qp = base_qp(&cfg);
+        (qp, quality_for_qp(qp), most_bps(&cfg, 1920, 1080) / 1_000_000)
+    }
+
+    #[test]
+    fn every_level_records_differently() {
+        let all: Vec<_> = QP_RANGE.map(|level| at(level, FrameRate::Fps60)).collect();
+        assert!(all.windows(2).all(|p| p[0].0 < p[1].0 && p[0].1 > p[1].1 && p[0].2 >= p[1].2), "{all:?}");
+        assert_eq!((all[0], all[4]), ((8, 100, 95), (12, 94, 60)));
+        assert_eq!(all.last(), Some(&(30, 58, 60)));
+    }
+
+    #[test]
+    fn no_level_goes_over_the_highest_bitrate() {
+        assert_eq!(at(19, FrameRate::Fps120).2, 111);
+        assert_eq!(at(10, FrameRate::Fps120).2, 176);
+        assert_eq!(at(10, FrameRate::Custom(240)).2, 220);
+    }
 }

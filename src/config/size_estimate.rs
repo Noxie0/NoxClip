@@ -179,13 +179,14 @@ mod tests {
 
     #[test]
     fn the_whole_quality_range_counts() {
+        check(|c| c.video.quality = 10, 286, 313, 885);
         check(|c| c.video.quality = 14, 180, 207, 567);
         check(|c| c.video.quality = 32, 23, 50, 96);
         let sizes: Vec<u32> = QP_RANGE
             .map(|qp| with(|c| c.video.quality = qp).estimated_clip_mb(FULL_HD))
             .collect();
         assert!(sizes.windows(2).all(|pair| pair[0] > pair[1]));
-        assert_eq!(with(|c| c.video.quality = 0).estimated_clip_mb(FULL_HD), 180);
+        assert_eq!(with(|c| c.video.quality = 0).estimated_clip_mb(FULL_HD), 286);
         assert_eq!(with(|c| c.video.quality = 99).estimated_clip_mb(FULL_HD), 23);
     }
 

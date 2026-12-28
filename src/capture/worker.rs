@@ -326,7 +326,7 @@ impl Worker {
         let target = if waiting + 1 >= self.pool_len || bps > cap * 0.9 {
             (qp + 2).min(32)
         } else if self.measured_frames >= (fps / 3).max(8) && bps < cap * 0.45 && waiting <= 2 {
-            qp.saturating_sub(1).max(12)
+            qp.saturating_sub(1).max(12).min(qp)
         } else {
             qp
         };
