@@ -8,8 +8,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rewarp::canvas::{Canvas, Font, Rgb};
-use rewarp::config::{AppLanguage, ScreenshotCard};
-use rewarp::i18n::tr;
+use rewarp::config::ScreenshotCard;
 use rewarp::screenshot::RawFrame;
 use rewarp::ui_kit::icons;
 use rewarp::screenshot::trash;
@@ -96,7 +95,6 @@ pub(super) struct Card {
     /// for as long as the card stays.
     small: RawFrame,
     file: PathBuf,
-    lang: AppLanguage,
     scale: f32,
     said: &'static str,
     /// Words that were read instead of a picture that was kept.
@@ -127,7 +125,6 @@ impl Card {
         frame: RawFrame,
         file: PathBuf,
         copied: bool,
-        lang: AppLanguage,
         scale: f32,
     ) -> Result<Option<Self>, String> {
         let layout = match look {
@@ -149,7 +146,6 @@ impl Card {
             signs: Font::bold_icons(px(16.0)),
             small,
             file,
-            lang,
             scale,
             said: if copied { "Copied" } else { "Saved" },
             words: None,
@@ -168,8 +164,8 @@ impl Card {
     }
 
     /// Tells which words were read. There is no file and nothing to edit.
-    pub(super) fn for_words(frame: RawFrame, words: Option<String>, copied: bool, lang: AppLanguage, scale: f32) -> Result<Option<Self>, String> {
-        let made = Self::new(ScreenshotCard::Minimal, frame, PathBuf::new(), copied, lang, scale)?;
+    pub(super) fn for_words(frame: RawFrame, words: Option<String>, copied: bool, scale: f32) -> Result<Option<Self>, String> {
+        let made = Self::new(ScreenshotCard::Minimal, frame, PathBuf::new(), copied, scale)?;
         Ok(made.map(|card| Self {
             said: match (&words, copied) {
                 (None, _) => "No text found",
@@ -252,15 +248,14 @@ impl Card {
         self.canvas.fill(picture, self.layout.round * self.scale, INSET, 1.0);
         self.small_picture(picture);
         let line = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
-        let said = tr(self.lang, self.said);
         if let Some(words) = &self.words {
             // Two lines: what happened, and what was read.
             let [left, _, _, _] = self.layout.words;
             let right = self.layout.close[0];
-            self.canvas.write(said, &self.font, self.place([left, 12.0, right, 32.0]), line, TEXT);
+            self.canvas.write(self.said, &self.font, self.place([left, 12.0, right, 32.0]), line, TEXT);
             self.canvas.write(words, &self.thin, self.place([left, 31.0, right, 50.0]), line, MUTED);
         } else {
-            self.canvas.write(said, &self.font, self.place(self.layout.words), line, TEXT);
+            self.canvas.write(self.said, &self.font, self.place(self.layout.words), line, TEXT);
         }
         for (part, sign) in [(Part::More, icons::MORE), (Part::Close, icons::CLOSE)] {
             if part == Part::More && self.words.is_some() {
@@ -418,7 +413,7 @@ impl Card {
             return popup.motion.leave();
         }
         self.away = None;
-        match Popup::open(corner, self.lang, self.scale, Some(on_menu_message)) {
+        match Popup::open(corner, self.scale, Some(on_menu_message)) {
             Ok(popup) => self.popup = Some(popup),
             Err(e) => rewarp::log::warn("screenshot", &format!("no menu: {e}")),
         }
@@ -648,7 +643,7 @@ mod tests {
 
     fn card(look: ScreenshotCard, width: u32, height: u32) -> Card {
         let frame = RawFrame { width, height, bgra: vec![200; (width * height * 4) as usize] };
-        Card::new(look, frame, PathBuf::from("x.png"), true, AppLanguage::English, 1.0).unwrap().unwrap()
+        Card::new(look, frame, PathBuf::from("x.png"), true, 1.0).unwrap().unwrap()
     }
 
     #[test]
@@ -697,7 +692,7 @@ mod tests {
     #[test]
     fn it_can_be_switched_off() {
         let frame = RawFrame { width: 1, height: 1, bgra: vec![0; 4] };
-        assert!(Card::new(ScreenshotCard::Off, frame, PathBuf::new(), true, AppLanguage::English, 1.0).unwrap().is_none());
+        assert!(Card::new(ScreenshotCard::Off, frame, PathBuf::new(), true, 1.0).unwrap().is_none());
     }
 
     /// Far away from every screen: one is closed from outside, one with its x.

@@ -145,14 +145,16 @@ impl Auto {
 
 /// Saves the replay buffer like the clip key does, named after `h`.
 fn save_auto_clip(core: &Arc<Mutex<DaemonCore>>, h: Highlight) {
-    let ready = core.lock().ok().and_then(|mut g| {
+    let ready = core.lock().is_ok_and(|mut g| {
         let ok = g.config.replay.on && (g.has_capture_source() || g.has_recent_footage());
         if ok {
             g.clip_flash_counter += 1;
         }
-        ok.then_some(g.config.app.language)
+        ok
     });
-    let Some(lang) = ready else { return };
+    if !ready {
+        return;
+    }
     if SAVE_IN_FLIGHT.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
         // The user saved this moment with the key already.
         rewarp::log::info("auto_clip", "skipped: a clip is being saved");
@@ -160,7 +162,7 @@ fn save_auto_clip(core: &Arc<Mutex<DaemonCore>>, h: Highlight) {
     }
     let guard = SaveInFlightGuard;
     play(Chime::Clip);
-    let title = rewarp::i18n::tr(lang, h.title()).to_owned();
+    let title = h.title().to_owned();
     let core = core.clone();
     thread::spawn(move || {
         let _guard = guard;

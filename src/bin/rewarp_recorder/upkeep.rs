@@ -4,7 +4,6 @@
 
 use rewarp::backup::{self, Kind, LibraryBackup};
 use rewarp::clip_tag::{self, ClipTag};
-use rewarp::i18n::tr;
 use rewarp::library::StorageWarning;
 
 use super::*;
@@ -78,8 +77,7 @@ pub(super) fn run_upkeep(core: &Arc<Mutex<DaemonCore>>, stop: &AtomicBool) {
             let kept = kept.and_then(|sink| sink.lock().ok().map(|s| s.ring_buffer.memory_bytes() >> 20)).unwrap_or(0);
             format!("; {kept} MB of it are the replay")
         });
-        let language = hold(core).config.app.language;
-        tell_taken.look(language);
+        tell_taken.look();
         sleep_unless_stopped(stop, TICK);
     }
 }
@@ -92,8 +90,7 @@ fn warn_of_no_room(core: &Core, cfg: &AppConfig, warned: &mut std::collections::
     let warning = StorageWarning::look(Path::new(&cfg.library.folder), limit, cfg.library.delete_oldest, used);
     hold(core).storage_warning = warning;
     if let Some(what) = warning.filter(|w| !warned.contains(w)) {
-        let language = cfg.app.language;
-        if tray::notify(tr(language, what.title()), tr(language, what.advice())) {
+        if tray::notify(what.title(), what.advice()) {
             rewarp::log::warn("storage", what.title());
             warned.insert(what);
         }

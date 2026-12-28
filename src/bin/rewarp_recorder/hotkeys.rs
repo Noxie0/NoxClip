@@ -4,8 +4,7 @@
 
 use windows::Win32::UI::WindowsAndMessaging::GetMessageTime;
 
-use rewarp::config::{AppLanguage, Hotkey};
-use rewarp::i18n::tr;
+use rewarp::config::Hotkey;
 use rewarp::win_ffi::hotkey_display_label;
 
 use super::*;
@@ -107,7 +106,7 @@ pub(super) struct TellTaken {
 
 impl TellTaken {
     /// Now and then, and tries again to get them.
-    pub(super) fn look(&mut self, language: AppLanguage) {
+    pub(super) fn look(&mut self) {
         let taken = taken_hotkeys();
         if !taken.is_empty() {
             post_to_tray(WM_RETRY_HOTKEYS);
@@ -117,8 +116,8 @@ impl TellTaken {
             return;
         }
         let keys = new.iter().map(|key| hotkey_display_label(key)).collect::<Vec<_>>().join(", ");
-        let title = format!("{}: {keys}", tr(language, "Hotkey already in use"));
-        if tray::notify(&title, tr(language, "Another app uses it. Choose another one in the Hotkeys settings.")) {
+        let title = format!("Hotkey already in use: {keys}");
+        if tray::notify(&title, "Another app uses it. Choose another one in the Hotkeys settings.") {
             self.told.extend(new);
         }
     }

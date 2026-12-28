@@ -120,9 +120,9 @@ fn meta(cat: SettingsCategory) -> PageMeta {
         C::General => (
             icons::SETTINGS,
             "General",
-            "Startup, language and performance.",
+            "Startup and performance.",
             &[],
-            "general reset language discord rich presence activity status startup windows boot close tour welcome eco performance limit memory ram cpu processor speed",
+            "general reset discord rich presence activity status startup windows boot close tour welcome eco performance limit memory ram cpu processor speed",
         ),
         C::About => (
             icons::INFO,
@@ -377,7 +377,6 @@ fn page_body(ui: &mut Ui, state: &mut RewarpUiState, cat: SettingsCategory, tab:
 }
 
 /// Sends the config now (toggles, dropdowns, buttons).
-pub(super) use app::language_dropdown;
 pub(super) use screenshots::default_app_row as default_screenshot_app_row;
 
 fn commit(state: &mut RewarpUiState, now_secs: f64) {

@@ -71,7 +71,6 @@ Shared by all three binaries.
 | `config` + `config/` | User settings, saved as TOML and JSON (`file`); the choices in them (`options`); bitrates and memory (`budget`). |
 | `game_detector`, `local_game_icons` | Detecting the running game (`names` decides what is a game, `apps` lists open programs, `processes` running ones, `known` holds names for programs); its icon comes from the exe, Steam's cache or the installed-programs list (no network). |
 | `ipc` + `ipc/` | UI ⇄ daemon message types, the pipe (`pipe`), and starting the recorder (`start`). |
-| `i18n` | Translations (English, German, Greek), one line each in `i18n/texts.rs`. |
 | `win_ffi` + `win_ffi/` | Win32 helpers, one file per topic: pickers, window state, monitors, keys, registry, timers. Look here before calling Windows directly. |
 | `mf` | Media Foundation helpers for everybody: keeping it running, opening and seeking clips, finding encoders. |
 | `pace` | Keeps a loop at a steady number of frames per second. |
@@ -129,7 +128,7 @@ Use these instead of writing the same again.
 | Menus, pop-outs, dropdowns, scrolling pages | `ui/pages/widgets.rs` |
 | A row or card in the settings | `ui/pages/settings/kit.rs` |
 | Rows of tiles | `ui/pages/tile.rs` |
-| Text in the user's language | `tr_ui`, with one line in `i18n/texts.rs` |
+| A text in the window | `tr_ui` (English only for now) |
 | A graphics device or texture | `gpu::create_device`, `gpu::texture_desc` |
 | Media Foundation: starting it, media types, finding encoders | `mf` |
 | A bitmap for GDI | `canvas` |

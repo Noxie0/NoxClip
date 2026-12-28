@@ -53,7 +53,6 @@ const PLACES: &[(&str, &str)] = &[
 
     ("compress_mb", "sharing.mb"), ("compress_height", "sharing.height"), ("compress_fps", "sharing.fps"),
 
-    ("language", "app.language"),
     ("close_ui_on_game_launch", "app.close_for_games"), ("onboarding_completed", "app.welcomed"),
     ("suppress_recording_close_prompt", "app.close_without_notice"), ("autoplay_clips", "app.autoplay"),
     ("ui_sounds", "app.sounds"), ("ui_sound_volume", "app.sound_volume"), ("sounds_off", "app.sounds_off"),

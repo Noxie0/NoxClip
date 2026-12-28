@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 
 use rewarp::audio::{play, Chime};
 use rewarp::config::AppConfig;
-use rewarp::i18n::tr_dyn;
 use rewarp::library::StorageWarning;
 use rewarp::log;
 use rewarp::ring_buffer::{useful_parts, Footage, FootagePart};
@@ -174,14 +173,11 @@ fn collect_footage(sink: &Arc<Mutex<PacketSink>>, window_secs: u32, wait: Durati
 }
 
 /// Says that a clip or screenshot could not be written, also while the window is
-/// closed, and what helps. `what` is in English, for `i18n`.
+/// closed, and what helps.
 pub(super) fn tell_not_saved(core: &Core, what: &str) {
-    let (language, folder) = {
-        let c = hold(core);
-        (c.config.app.language, PathBuf::from(&c.config.library.folder))
-    };
+    let folder = PathBuf::from(&hold(core).config.library.folder);
     let advice = StorageWarning::look(&folder, 0, false, 0).map_or("Check your clips folder in Storage settings.", StorageWarning::advice);
-    super::tray::notify(tr_dyn(language, what), tr_dyn(language, advice));
+    super::tray::notify(what, advice);
 }
 
 /// Writes each part as a file. One that fails does not stop the others.

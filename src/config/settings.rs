@@ -6,7 +6,7 @@
 
 use super::paths::default_clips_folder;
 use super::{
-    ScreenshotCard, SnipBar, AppLanguage, AutoKeep, ClipLength, ContainerFormat, EcoMode,
+    ScreenshotCard, SnipBar, AutoKeep, ClipLength, ContainerFormat, EcoMode,
     FrameRate, Hotkey, RateControl, Resolution, SharpenLevel, UiSound, VideoCodec,
 };
 use serde::{Deserialize, Serialize};
@@ -257,7 +257,6 @@ group! {
 
 group! {
     AppSettings {
-        language: AppLanguage = AppLanguage::Windows,
         close_for_games: bool = false,
         /// The first run is over.
         welcomed: bool = false,
@@ -380,12 +379,12 @@ mod tests {
         let mut cfg = AppConfig::default();
         cfg.replay.length = ClipLength::Custom(90);
         cfg.video.resolution = Resolution::K4;
-        cfg.app.language = AppLanguage::Greek;
+        cfg.screenshots.card = ScreenshotCard::Minimal;
         let value = serde_json::to_value(cfg).unwrap();
         assert_eq!(value["replay"]["length"], serde_json::json!({ "Custom": 90 }));
         assert_eq!(value["video"]["resolution"], "K4");
         assert_eq!(value["video"]["fps"], "Fps60");
-        assert_eq!(value["app"]["language"], "Greek");
+        assert_eq!(value["screenshots"]["card"], "Minimal");
         assert!(value["window"]["page"].is_null());
     }
 }

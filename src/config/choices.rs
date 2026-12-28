@@ -1,9 +1,8 @@
 //! Settings where one of a few things is picked, that have nothing to do
 //! with the picture.
 
-/// Declares things to pick from, each with the text it is shown as. The texts
-/// are translation keys, and the names are what the settings file holds, so
-/// neither may be changed casually.
+/// Declares things to pick from, each with the text it is shown as. The names
+/// are what the settings file holds, so they may not be changed casually.
 macro_rules! choices {
     (
         $(#[$about:meta])*
@@ -93,19 +92,6 @@ choices! {
         Full = "Full",
         /// What belongs together is in a menu.
         Small = "Compact",
-    }
-}
-
-choices! {
-    /// The languages the app is translated into, each in its own words, so
-    /// that someone who cannot read the current one finds theirs.
-    AppLanguage {
-        /// Nobody chose one yet: the one Windows is in, if there is one, else
-        /// English. Not to be seen in a list.
-        Windows = "",
-        English = "English",
-        Deutsch = "Deutsch",
-        Greek = "Ελληνικά",
     }
 }
 

@@ -499,12 +499,7 @@ impl RewarpUiState {
         while let Ok(opened) = self.reveal_rx.try_recv() {
             any = true;
             if !opened {
-                let text = rewarp::i18n::tr_dyn(
-                    self.snapshot.config.app.language,
-                    "This file is not where it was",
-                )
-                .to_owned();
-                self.show_banner(text, now_secs);
+                self.show_banner("This file is not where it was".to_owned(), now_secs);
             }
         }
         any

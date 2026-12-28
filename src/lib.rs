@@ -37,9 +37,8 @@ pub mod ipc;
 pub mod report;
 pub mod updater;
 
-// Look and language.
+// Look.
 pub mod app_icon;
-pub mod i18n;
 pub mod ui_kit;
 
 // Windows and the PC.

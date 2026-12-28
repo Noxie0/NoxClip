@@ -77,7 +77,7 @@ pub(in crate::ui) fn render(ctx: &egui::Context, state: &mut RewarpUiState, now_
             if bg.drag_started() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
-            top_corners(ui, ctx, screen, state, now_secs);
+            window_buttons(ui, ctx, screen);
 
             let avail = screen.shrink2(Vec2::new(space::XXL, 0.0));
             let h = COLUMN.y.min(avail.height() - 72.0);
@@ -103,14 +103,8 @@ pub(in crate::ui) fn render(ctx: &egui::Context, state: &mut RewarpUiState, now_
         });
 }
 
-/// Language on the left, window buttons on the right.
-fn top_corners(ui: &mut Ui, ctx: &egui::Context, screen: Rect, state: &mut RewarpUiState, now_secs: f64) {
+fn window_buttons(ui: &mut Ui, ctx: &egui::Context, screen: Rect) {
     let bar = Rect::from_min_size(screen.min, Vec2::new(screen.width(), 48.0)).shrink2(Vec2::new(space::SM, 0.0));
-    let mut left = ui.new_child(UiBuilder::new().max_rect(bar).layout(Layout::left_to_right(Align::Center)));
-    left.spacing_mut().item_spacing.x = space::SM;
-    left.add_space(space::SM);
-    left.label(RichText::new(tr_ui("Language")).font(text::body()).color(color::TEXT_MUTED));
-    super::settings::language_dropdown(&mut left, "setup_language", 130.0, state, now_secs);
     let mut right = ui.new_child(UiBuilder::new().max_rect(bar).layout(Layout::right_to_left(Align::Center)));
     right.spacing_mut().item_spacing.x = 2.0;
     for (icon, cmd) in [

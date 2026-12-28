@@ -32,7 +32,6 @@ pub fn render(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) {
     let added = state.import.looked.then(|| add_folder.take_result()).flatten();
     match added {
         Some(Added::Source(source)) => add_source(state, source),
-        // The toast translates it, and sorts messages by their English start.
         Some(Added::NoClips) => state.banner = Some((NOTHING_IN_FOLDER.to_owned(), now)),
         Some(Added::Cancelled) | None => {}
     }

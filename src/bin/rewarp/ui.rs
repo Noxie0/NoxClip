@@ -57,7 +57,6 @@ use window_buttons::{window_ctrl_button, WindowButton};
 use layers::Layers;
 
 pub fn render_app(ctx: &egui::Context, state: &mut RewarpUiState) {
-    helpers::set_language(state.snapshot.config.app.language);
     let now = ctx.input(|i| i.time);
     state.poll_background_ipc(ctx, now);
 
@@ -82,7 +81,6 @@ pub fn render_app(ctx: &egui::Context, state: &mut RewarpUiState) {
 
 /// The window that has nothing but the photo editor in it. It ends with it.
 pub fn render_photo_window(ctx: &egui::Context, state: &mut RewarpUiState) {
-    helpers::set_language(state.snapshot.config.app.language);
     let now = ctx.input(|i| i.time);
     state.poll_background_ipc(ctx, now);
     // That recording goes on is a matter of the app. Asked about here, where

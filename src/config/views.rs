@@ -53,7 +53,6 @@ impl AppConfig {
         fresh.library.real_files = kept.library.real_files;
         fresh.library.by_game = kept.library.by_game;
         fresh.app.welcomed = kept.app.welcomed;
-        fresh.app.language = kept.app.language;
         fresh.replay.on = kept.replay.on;
         fresh
     }
@@ -72,7 +71,7 @@ impl AppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{AppLanguage, ClipLength, FrameRate, Resolution};
+    use crate::config::{ClipLength, FrameRate, Resolution};
 
     #[test]
     fn a_profile_replaces_only_what_it_sets() {
@@ -101,7 +100,6 @@ mod tests {
             },
             app: crate::config::AppSettings {
                 welcomed: true,
-                language: AppLanguage::Greek,
                 ..Default::default()
             },
             window: crate::config::WindowSettings {

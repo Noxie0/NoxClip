@@ -80,7 +80,6 @@ pub enum SortOrder {
 impl SortOrder {
     pub const ALL: [SortOrder; 3] = [Self::Newest, Self::Oldest, Self::Longest];
 
-    /// English; the caller translates it.
     pub fn label(self) -> &'static str {
         match self {
             Self::Newest => "Newest",

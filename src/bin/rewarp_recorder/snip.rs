@@ -137,10 +137,7 @@ pub(super) fn film_now(core: &Core, film: Film) {
 /// After a quick screenshot: copied like any other. In a game the card is small
 /// and only there for a moment. It never takes the keyboard or the mouse.
 fn show_after(core: &Core, picture: RawFrame, path: PathBuf) {
-    let (lang, look) = {
-        let c = hold(core);
-        (c.config.app.language, c.config.screenshots.clone())
-    };
+    let look = hold(core).config.screenshots.clone();
     let png = std::fs::read(&path).unwrap_or_default();
     let copied = look.copy && copy_picture_to_clipboard(picture.width, picture.height, &picture.bgra, &png);
     if look.card == ScreenshotCard::Off || has_screen_to_itself() {
@@ -155,7 +152,7 @@ fn show_after(core: &Core, picture: RawFrame, path: PathBuf) {
     let (scale, room) = scale_at(at);
     let playing = in_game(core);
     let shape = if playing { ScreenshotCard::Minimal } else { look.card };
-    match card::Card::new(shape, picture, path, copied, lang, scale) {
+    match card::Card::new(shape, picture, path, copied, scale) {
         Ok(Some(card)) => {
             let card = if playing { card.brief() } else { card.stays(look.card_secs) };
             card::show(if look.save { card } else { card.unsaved(kept_in(core)) }, room);
@@ -237,9 +234,9 @@ enum Asked {
 fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String> {
     let asked = Instant::now();
     card::close();
-    let (lang, look, dir) = {
+    let (look, dir) = {
         let c = hold(core);
-        (c.config.app.language, c.config.screenshots.clone(), folder_for(&c.config))
+        (c.config.screenshots.clone(), folder_for(&c.config))
     };
     let all = all_screens();
     let frozen = capture_screens(all.left, all.top, all.right - all.left, all.bottom - all.top, look.pointer)?;
@@ -253,7 +250,7 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
     let scales = screens.iter().map(|r| (from_all(r), scale_at(middle(r)).0)).collect();
     let screens = screens.iter().map(from_all).collect();
     let choice = choice::Choice::new(from_all(&all), &windows, screens, POINT { x: at.x - all.left, y: at.y - all.top });
-    let overlay = overlay::Overlay::new(&frozen, choice, lang, scale_at(at).0)?.in_style(look.bar == SnipBar::Small).starting_with(chosen).with_scales(scales);
+    let overlay = overlay::Overlay::new(&frozen, choice, scale_at(at).0)?.in_style(look.bar == SnipBar::Small).starting_with(chosen).with_scales(scales);
     // SAFETY: only asks.
     let front = unsafe { GetForegroundWindow() };
     rewarp::log::info("screenshot", &format!("bar opens after {} ms", asked.elapsed().as_millis()));
@@ -283,7 +280,7 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
         if copied {
             play(Chime::Screenshot);
         }
-        let card = card::Card::for_words(picture, words, copied, lang, scale)?;
+        let card = card::Card::for_words(picture, words, copied, scale)?;
         return Ok(Asked::Made(card.map(|card| Made::Shot(card, room))));
     }
     let path = save_shot(core, &dir, &screenshot_file_name(DESKTOP, local_time_now()), &picture)?;
@@ -305,7 +302,7 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
         drop_or_keep(core, &path, copied);
         return Ok(Asked::Made(None));
     }
-    let card = card::Card::new(look.card, picture, path, copied, lang, scale)?.map(|card| card.stays(look.card_secs));
+    let card = card::Card::new(look.card, picture, path, copied, scale)?.map(|card| card.stays(look.card_secs));
     let card = card.map(|card| if look.save { card } else { card.unsaved(kept_in(core)) });
     Ok(Asked::Made(card.map(|card| Made::Shot(card, room))))
 }
@@ -471,7 +468,6 @@ fn seen(hwnd: HWND) -> Option<RECT> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rewarp::config::AppLanguage;
 
     #[test]
     fn films_have_even_sides_and_stay_on_their_screen() {
@@ -519,7 +515,7 @@ mod tests {
                 choice.press(POINT { x: 300, y: 200 });
                 choice.point(POINT { x: 1000, y: 640 });
             }
-            let mut overlay = overlay::Overlay::new(&frame, choice, AppLanguage::English, scale).unwrap();
+            let mut overlay = overlay::Overlay::new(&frame, choice, scale).unwrap();
             if name == "large" {
                 overlay = overlay.in_style(true);
                 overlay.open_menu(bar::Menu::Kind);
@@ -532,7 +528,7 @@ mod tests {
         }
         for (look, scale) in [(ScreenshotCard::Picture, 1.0), (ScreenshotCard::Minimal, 1.0), (ScreenshotCard::Picture, 1.5)] {
             let part = cut(&frame, whole);
-            let mut card = card::Card::new(look, part, PathBuf::new(), true, AppLanguage::English, scale).unwrap().unwrap();
+            let mut card = card::Card::new(look, part, PathBuf::new(), true, scale).unwrap().unwrap();
             save_png(&dir.join(format!("card_{look:?}_{scale}.png")), card.picture()).unwrap();
             save_png(&dir.join(format!("sheet_{look:?}_{scale}.png")), on_grey(card.sheet_picture())).unwrap();
         }
