@@ -15,25 +15,28 @@ const KEPT: usize = 60;
 const WAITING: usize = 200;
 
 type Read = (PathBuf, Option<ColorImage>);
+/// The file, and the frame it was asked for in.
+type Asked = (PathBuf, u64);
 
 struct Small {
     /// `None` while it is read, or when it cannot be.
     picture: Option<TextureHandle>,
+    asked: u64,
     seen: u64,
 }
 
 #[derive(Default)]
 pub(crate) struct SmallPictures {
     /// Started with the first one.
-    readers: Option<(NewestFirst<PathBuf>, Receiver<Read>)>,
+    readers: Option<(NewestFirst<Asked>, Receiver<Read>)>,
     all: HashMap<PathBuf, Small>,
     frame: u64,
 }
 
-fn start(ctx: &Context) -> (NewestFirst<PathBuf>, Receiver<Read>) {
+fn start(ctx: &Context) -> (NewestFirst<Asked>, Receiver<Read>) {
     let (tx, done) = channel();
     let ctx = ctx.clone();
-    let read = move |path: PathBuf| {
+    let read = move |(path, _): Asked| {
         rewarp::win_ffi::lower_thread_priority();
         let picture = rewarp::screenshot::small::of(&path);
         let picture = picture.map(|p| ColorImage::from_rgba_unmultiplied([p.width() as usize, p.height() as usize], p.as_raw()));
@@ -64,11 +67,14 @@ impl SmallPictures {
             small.seen = self.frame;
             return small.picture.clone();
         }
-        self.all.insert(path.to_owned(), Small { picture: None, seen: self.frame });
+        self.all.insert(path.to_owned(), Small { picture: None, asked: self.frame, seen: self.frame });
         let (readers, _) = self.readers.get_or_insert_with(|| start(ctx));
-        if let Some(passed) = readers.add(path.to_owned()) {
-            // Asked for again when it comes back into view.
-            self.all.remove(&passed);
+        if let Some((passed, asked)) = readers.add((path.to_owned(), self.frame)) {
+            // Asked for again when it comes back into view. One that is back
+            // already waits a second time, and that one counts.
+            if self.all.get(&passed).is_some_and(|small| small.asked == asked) {
+                self.all.remove(&passed);
+            }
         }
         None
     }
@@ -104,6 +110,24 @@ impl SmallPictures {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_picture_that_is_back_in_view_is_not_passed_over() {
+        let (ctx, mut pictures) = (Context::default(), SmallPictures::default());
+        // Nobody reads, so all of them wait.
+        pictures.readers = Some((NewestFirst::start(0, WAITING, drop), channel().1));
+        let name = |n: usize| PathBuf::from(format!("no such picture {n}.png"));
+        for n in 0..WAITING {
+            pictures.begin_frame(&ctx);
+            pictures.get(&ctx, &name(n));
+        }
+        pictures.begin_frame(&ctx);
+        assert!(!pictures.all.contains_key(&name(0)), "out of sight for long");
+        (0..KEPT).for_each(|n| drop(pictures.get(&ctx, &name(n))));
+        assert!((0..KEPT).all(|n| pictures.all.contains_key(&name(n))));
+        // Without a second time, being passed over still counts.
+        (0..WAITING).for_each(|n| drop(pictures.get(&ctx, &name(WAITING + n))));
+        assert!(!pictures.all.contains_key(&name(0)));
+    }
     #[test]
     fn pictures_out_of_sight_are_let_go() {
         let (ctx, mut pictures) = (Context::default(), SmallPictures::default());
