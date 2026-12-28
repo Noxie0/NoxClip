@@ -19,7 +19,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{DT_CENTER, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, GetCursorPos, PostMessageW, PostQuitMessage, SetTimer, MA_NOACTIVATE,
+    DefWindowProcW, DestroyWindow, FindWindowW, GetCursorPos, PostMessageW, PostQuitMessage, SetTimer, MA_NOACTIVATE,
     WM_CAPTURECHANGED, WM_CLOSE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER,
 };
 
@@ -527,6 +527,16 @@ pub(super) fn close() {
     if hwnd != 0 {
         // SAFETY: posting to a window that is gone only gives an error.
         let _ = unsafe { PostMessageW(HWND(hwnd as *mut _), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    }
+}
+
+/// The card of a screenshot tool that ran before this one.
+pub(super) fn close_elsewhere() {
+    // SAFETY: as in `close`.
+    unsafe {
+        if let Ok(hwnd) = FindWindowW(w!("RewarpSnipCard"), None) {
+            let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
     }
 }
 

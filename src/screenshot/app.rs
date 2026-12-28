@@ -99,12 +99,14 @@ pub fn is_asked(mut args: impl Iterator<Item = String>) -> bool {
     args.any(|arg| arg.get(..LINK.len()).is_some_and(|start| start.eq_ignore_ascii_case(LINK)))
 }
 
-/// Has the recorder open the screenshot bar; starts it if there is none. Any
-/// page on the web can open such a link, so nothing else in it counts.
-pub fn pass_on(mut args: impl Iterator<Item = String>) {
-    if args.any(|arg| arg.to_ascii_lowercase().starts_with(HINT)) {
-        return;
-    }
+/// Whether it only asks for the hint of Windows, which Rewarp does not have.
+pub fn is_hint(mut args: impl Iterator<Item = String>) -> bool {
+    args.any(|arg| arg.to_ascii_lowercase().starts_with(HINT))
+}
+
+/// Has the recorder that runs open the screenshot bar. Any page on the web can
+/// open such a link, so nothing else in it counts.
+pub fn pass_on() {
     let ask = || {
         // SAFETY: lets the recorder put its window in front, as we now could.
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
