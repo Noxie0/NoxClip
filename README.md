@@ -27,6 +27,7 @@ is being recorded, and has its own look.
 | **Restarts** | The recorder starts again after a crash, however often that happens. |
 | **Overlay** | FPS, usage and temperatures over your game, in three sizes or as you like it. Off by default. See [Overlay](#overlay). |
 | **FPS** | Benchmarks a game from one press of a key to the next, then shows average, 1% and 0.1% lows, stutters, frame times and what the PC was doing. |
+| **Badges** | A short word at the top of the screen when you mute the microphone or start and stop a benchmark. Not in your clips. |
 | **Setup** | One program that installs, updates, repairs and uninstalls NoxClip. |
 | **Discord** | A status with the game you clip, shown only while a game runs. On by default, with a switch in the settings. |
 | **Look** | [Catppuccin](https://catppuccin.com) Mocha with mauve. |

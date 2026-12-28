@@ -2,6 +2,7 @@
 //! window or everything is chosen. It is copied and saved, and a card in the
 //! corner says so. The quick key takes everything at once.
 
+pub(super) mod badge;
 mod bar;
 mod card;
 mod choice;

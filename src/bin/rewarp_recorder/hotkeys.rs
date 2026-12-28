@@ -10,6 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::GetMessageTime;
 
 use rewarp::config::Hotkey;
 
+use super::snip::badge::Badge;
 use super::*;
 
 pub(super) const WM_REBIND_HOTKEYS: u32 = WM_APP + 3;
@@ -217,11 +218,16 @@ fn run(action: Hotkey, core: &'static Arc<Mutex<DaemonCore>>, at: i64) {
                 with_core(&|g| g.push_event(format!("Clip not saved: {e}")));
             }
         }
-        Hotkey::Microphone => with_core(&|g| {
-            let on = !g.config.sound.mic.on;
-            g.set_microphone(on);
-            g.push_event(if on { "Microphone unmuted" } else { "Microphone muted" });
-        }),
+        Hotkey::Microphone => {
+            let on = {
+                let mut g = self::core::hold(core);
+                let on = !g.config.sound.mic.on;
+                g.set_microphone(on);
+                g.push_event(if on { "Microphone unmuted" } else { "Microphone muted" });
+                on
+            };
+            snip::badge::show(core, if on { Badge::MicrophoneOn } else { Badge::MicrophoneOff });
+        }
         Hotkey::Bookmark => {
             with_core(&|g| g.add_bookmark(at));
             play(Chime::Bookmark);

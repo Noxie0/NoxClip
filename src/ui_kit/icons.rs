@@ -55,6 +55,7 @@ pub const AUDIO: &str = glyph::SPEAKER_HIGH;
 pub const MUTED: &str = glyph::SPEAKER_SLASH;
 pub const SPEED: &str = glyph::GAUGE;
 pub const MIC: &str = glyph::MICROPHONE;
+pub const MIC_OFF: &str = glyph::MICROPHONE_SLASH;
 pub const EXPORT: &str = glyph::EXPORT;
 pub const UPLOAD: &str = glyph::UPLOAD_SIMPLE;
 pub const COMPRESS: &str = glyph::FILE_ARCHIVE;

@@ -8,12 +8,13 @@ use std::time::{Duration, Instant};
 use rewarp::audio::{play, Chime};
 use rewarp::game_detector::{is_window_alive, shown_pid};
 use rewarp::stats::benchmark::{self, Benchmark, Sample, Stitch, LEAST_SECS, MOST_SECS};
-use rewarp::stats::Meter;
+use rewarp::stats::{helper, Meter};
 use rewarp::win_ffi::unix_now_secs;
 
 use super::core::{hold, Core, DaemonCore};
 use super::lifecycle::stopped;
 use super::sensors::Helper;
+use super::snip::badge::{self, Badge};
 use super::stats_overlay::{is_in_front, size_of};
 
 const LOOK_EVERY: Duration = Duration::from_millis(250);
@@ -62,14 +63,25 @@ impl DaemonCore {
 }
 
 pub(super) fn key_pressed(core: &Core) {
-    let worked = {
+    let ready = helper::stand() == helper::Stand::Ready;
+    let said = {
         let mut c = hold(core);
         let game = c.active_game.clone().filter(|_| c.active_hwnd.is_some_and(is_in_front));
-        c.toggle_benchmark(game)
+        if c.benchmark.is_none() && !ready {
+            c.push_event("No benchmark: the helper is not set up");
+            Some(Badge::NoHelper)
+        } else if !c.toggle_benchmark(game) {
+            Some(Badge::NoGame)
+        } else {
+            // What became of one that ended is told by the thread that saves it.
+            c.benchmark.is_some().then_some(Badge::BenchmarkStarting)
+        }
     };
-    if !worked {
+    let Some(said) = said else { return };
+    if said != Badge::BenchmarkStarting {
         play(Chime::Problem);
     }
+    badge::show(core, said);
 }
 
 /// One that runs, with all that measures for it.
@@ -189,13 +201,18 @@ pub(super) fn run(core: &Core, stop: &AtomicBool) {
             running = asked.map(|asked| Running::new(asked.game, card));
         }
         if let Some(bench) = &mut running {
+            let began = bench.began;
             bench.look(window.filter(|window| is_in_front(*window)));
+            if bench.began && !began {
+                badge::show(core, Badge::BenchmarkStarted);
+            }
             let mut c = hold(core);
             if bench.gets_nothing() {
                 c.end_benchmark();
                 c.push_event("No benchmark: the frame rate of this game cannot be read");
                 drop(c);
                 play(Chime::Problem);
+                badge::show(core, Badge::BenchmarkFailed);
                 running = None;
             } else if bench.is_over() {
                 // The next round saves it.
@@ -219,10 +236,13 @@ fn finish(core: &Core, began: bool, result: &Benchmark) {
     play(Chime::RecordStop);
     if result.secs() < LEAST_SECS {
         hold(core).push_event("Benchmark not saved: it was too short");
+        badge::show(core, Badge::BenchmarkTooShort);
         return;
     }
     let folder = benchmark::folder(hold(core).data_dir());
     let saved = benchmark::save(&folder, result);
+    let said = if saved.is_ok() { Badge::BenchmarkSaved(result.summary().average.round() as u32) } else { Badge::BenchmarkFailed };
+    badge::show(core, said);
     let mut c = hold(core);
     match saved {
         Ok(_) => {
