@@ -99,6 +99,21 @@ fn setup_replaces_the_app() {
     assert!(!setup.is_empty() && !setup.iter().any(|t| t == "Instant replay"));
 }
 
+/// Its bar is the one of every other page.
+#[test]
+fn setup_has_all_window_buttons() {
+    let (ctx, mut state) = (context(), RewarpUiState::for_tests());
+    state.first_run.again = true;
+    frame(&ctx, &mut state, vec![]);
+    // The one in the middle, between minimize and close.
+    let middle = Pos2::new(1280.0 - 8.0 - 36.0 - 2.0 - 18.0, 30.0);
+    let button = |pressed| Event::PointerButton { pos: middle, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    frame(&ctx, &mut state, vec![Event::PointerMoved(middle)]);
+    frame(&ctx, &mut state, vec![button(true)]);
+    frame(&ctx, &mut state, vec![button(false)]);
+    assert_eq!(state.frame.want_maximized, Some(true));
+}
+
 #[test]
 fn f11_and_esc() {
     let (ctx, mut state) = (context(), RewarpUiState::for_tests());
