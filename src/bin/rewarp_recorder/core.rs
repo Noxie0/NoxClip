@@ -152,6 +152,8 @@ pub(super) struct DaemonCore {
     pub(super) manual_source: Option<String>,
     pub(super) preferred_game: Option<String>,
     pub(super) running_games: Vec<String>,
+    /// A game that is open, in front or not. Only shown, never recorded.
+    pub(super) open_game: Option<String>,
 
     pub(super) phase: Phase,
     pub(super) recording_active: Arc<AtomicBool>,
@@ -243,6 +245,7 @@ impl DaemonCore {
             manual_source: None,
             preferred_game: None,
             running_games: Vec::new(),
+            open_game: None,
             phase: Phase::Idle,
             recording_active,
             recording_started_at_secs,
@@ -304,6 +307,11 @@ impl DaemonCore {
 
     pub(super) fn recorded_game(&self) -> Option<&str> {
         self.active_game.as_deref().filter(|_| !self.records_desktop())
+    }
+
+    /// The game for the Discord status: one that was never in front counts too.
+    pub(super) fn played_game(&self) -> Option<&str> {
+        self.active_game.as_deref().or(self.open_game.as_deref())
     }
 
     pub(super) fn source_name(&self) -> Option<&str> {

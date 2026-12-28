@@ -227,6 +227,14 @@ pub fn enumerate_running_games(custom: &[String], ignored: &[String]) -> Vec<Det
     games
 }
 
+/// Whether this is a game beyond doubt: known by name, made with an engine or
+/// added by the user. Others only fill their screen, as some apps do too.
+pub fn is_surely_a_game(game: &DetectedGame, custom: &[String]) -> bool {
+    known::by_title(&game.display_name).is_some()
+        || names::is_engine_class(&game.exe_name)
+        || is_listed(custom, Some(&game.exe_name), Some(&game.display_name))
+}
+
 fn same_name(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
@@ -295,6 +303,20 @@ mod tests {
         assert_eq!(chosen(Some("B"), None, &running), Some(2));
         assert_eq!(chosen(Some("Gone"), Some(&running[0]), &running), Some(1));
         assert_eq!(chosen(Some("Gone"), None, &running), None);
+    }
+
+    #[test]
+    fn filling_the_screen_does_not_make_a_sure_game() {
+        let found = |class: &str, name: &str| DetectedGame {
+            hwnd: 1,
+            exe_name: class.into(),
+            display_name: name.into(),
+        };
+        assert!(is_surely_a_game(&found("RCLIENT", "League of Legends"), &[]));
+        assert!(is_surely_a_game(&found("GLFW30", "All The Mods 10"), &[]));
+        let player = found("SomeClass", "Some Player");
+        assert!(!is_surely_a_game(&player, &[]));
+        assert!(is_surely_a_game(&player, &["Some Player".to_owned()]));
     }
 
     #[test]

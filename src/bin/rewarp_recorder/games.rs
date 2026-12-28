@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rewarp::game_detector::{
-    choose_capture_game, detect_foreground_game, enumerate_running_games, is_window_alive,
+    choose_capture_game, detect_foreground_game, enumerate_running_games, is_surely_a_game, is_window_alive,
     resolve_pid_exe_name, shown_pid, take_foreground_changed, DetectedGame,
 };
 use rewarp::local_game_icons::queue_exe_icon;
@@ -82,6 +82,15 @@ impl Known {
             ignored: core.config.games.ignored.clone(),
         }
     }
+}
+
+/// The open game to show. The one shown so far stays while it is open, as the
+/// order of the windows changes all the time.
+fn open_game(shown: Option<String>, running: &[DetectedGame], custom: &[String]) -> Option<String> {
+    let sure: Vec<&DetectedGame> = running.iter().filter(|game| is_surely_a_game(game, custom)).collect();
+    shown
+        .filter(|name| sure.iter().any(|game| game.display_name == *name))
+        .or_else(|| sure.first().map(|game| game.display_name.clone()))
 }
 
 /// Whether the program of this window is on the list of ignored ones.
@@ -185,6 +194,7 @@ impl GameWatch {
 
     fn listed(&mut self, core: &mut DaemonCore, running: Vec<DetectedGame>) {
         core.running_games = running.iter().map(|game| game.display_name.clone()).collect();
+        core.open_game = open_game(core.open_game.take(), &running, &core.config.games.added);
         self.running = running;
         let Some(pinned) = &core.preferred_game else {
             self.misses = 0;
@@ -419,6 +429,26 @@ mod tests {
         watching().game_found(&mut c, &game(2, "Doom"), false, false);
         GameWatch::default().game_found(&mut c, &game(3, "Hexen"), false, true);
         assert_eq!(c.auto_close_ui_counter, 0);
+    }
+
+    #[test]
+    fn a_game_behind_other_windows_is_shown_but_not_recorded() {
+        let core = TestCore::new();
+        let mut c = core.hold();
+        let mut watch = watching();
+        let (league, rocket) = (game(1, "League of Legends"), game(2, "Rocket League"));
+        watch.listed(&mut c, vec![game(3, "Some Player"), league.clone()]);
+        assert_eq!(c.played_game(), Some("League of Legends"));
+        assert_eq!((c.active_game.as_deref(), c.active_hwnd), (None, None));
+
+        watch.listed(&mut c, vec![rocket.clone(), league]);
+        assert_eq!(c.played_game(), Some("League of Legends"), "it does not jump");
+        c.track_game(&rocket);
+        assert_eq!(c.played_game(), Some("Rocket League"), "the one in front wins");
+
+        c.forget_game();
+        watch.listed(&mut c, vec![]);
+        assert_eq!(c.played_game(), None);
     }
 
     #[test]

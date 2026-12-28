@@ -33,6 +33,10 @@ fn kind_of(class: &str) -> Option<Kind> {
     })
 }
 
+pub(super) fn is_engine_class(class: &str) -> bool {
+    kind_of(class) == Some(Kind::Engine)
+}
+
 /// Apps that can fill the screen or use a game's window class. `title` is in
 /// small letters.
 fn is_app_title(title: &str) -> bool {

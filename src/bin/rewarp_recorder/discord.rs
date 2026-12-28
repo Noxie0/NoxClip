@@ -19,7 +19,7 @@ pub(super) fn run_discord_rpc_loop(core: &Arc<Mutex<DaemonCore>>, stop: &AtomicB
             let own_id = g.config.app.discord_id.trim();
             let app_id = if own_id.is_empty() { rewarp::config::DEFAULT_DISCORD_APP_ID } else { own_id };
             // Also while the whole desktop is recorded.
-            let now = g.active_game.clone();
+            let now = g.played_game().map(str::to_owned);
             (g.config.app.discord, app_id.to_owned(), now, g.config.replay.on)
         });
         let on = matches!(wanted, Some((true, ..)));

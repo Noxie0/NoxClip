@@ -2,7 +2,7 @@
 //! local pipe.
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::time::{Duration, Instant};
@@ -76,6 +76,9 @@ impl Activity {
 pub struct DiscordRpcClient {
     link: Option<Link>,
     sent: u64,
+    /// The last trouble in the log. We try again every few seconds, and the
+    /// same line each time would fill it.
+    logged: Option<String>,
 }
 
 impl DiscordRpcClient {
@@ -99,7 +102,10 @@ impl DiscordRpcClient {
     fn show_on(&mut self, pipe_prefix: &str, app_id: &str, activity: &Activity) -> bool {
         if !self.is_connected_to(app_id) {
             self.link = None;
-            self.link = Link::open(pipe_prefix, app_id);
+            match Link::open(pipe_prefix, app_id) {
+                Ok(link) => self.link = Some(link),
+                Err(error) => self.log_trouble("cannot connect", &error),
+            }
         }
         self.set_activity(Some(activity))
     }
@@ -118,13 +124,30 @@ impl DiscordRpcClient {
             "args": args,
             "nonce": format!("rewarp-{}", self.sent),
         });
-        let accepted = link
-            .ask(KIND_MESSAGE, &message)
-            .is_some_and(|answer| answer.accepted());
-        if !accepted {
+        let answer = link.ask(KIND_MESSAGE, &message);
+        let accepted = answer.as_ref().is_ok_and(Answer::accepted);
+        if accepted {
+            self.logged = None;
+        } else {
             self.link = None;
         }
+        if let Err(error) = answer {
+            self.log_trouble("status not sent", &error);
+        }
         accepted
+    }
+
+    /// Says nothing when Discord is not running, or refused us: that is in the
+    /// log already.
+    fn log_trouble(&mut self, what: &str, error: &io::Error) {
+        if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) {
+            return;
+        }
+        let text = format!("{what}: {error}");
+        if self.logged.as_ref() != Some(&text) {
+            crate::log::warn("discord", &text);
+            self.logged = Some(text);
+        }
     }
 }
 
@@ -135,84 +158,96 @@ struct Link {
 
 impl Link {
     /// Greets the first Discord that answers. One that refuses the app id ends
-    /// the search: the others would refuse it as well.
-    fn open(pipe_prefix: &str, app_id: &str) -> Option<Self> {
+    /// the search: the others would refuse it as well. `NotFound` means that no
+    /// Discord is running.
+    fn open(pipe_prefix: &str, app_id: &str) -> io::Result<Self> {
+        let mut trouble = io::Error::from(ErrorKind::NotFound);
         for number in 0..PIPE_COUNT {
-            let Some(pipe) = open_pipe(&format!("{pipe_prefix}{number}")) else {
-                continue;
+            let pipe = match open_pipe(&format!("{pipe_prefix}{number}")) {
+                Ok(pipe) => pipe,
+                Err(error) => {
+                    if error.kind() != ErrorKind::NotFound {
+                        trouble = error;
+                    }
+                    continue;
+                }
             };
             let mut link = Self {
                 app_id: app_id.to_owned(),
                 pipe,
             };
             let hello = json!({ "v": 1, "client_id": app_id });
-            if let Some(answer) = link.ask(KIND_HELLO, &hello) {
-                return answer.accepted().then_some(link);
+            match link.ask(KIND_HELLO, &hello) {
+                Ok(answer) if answer.accepted() => return Ok(link),
+                Ok(_) => return Err(ErrorKind::ConnectionRefused.into()),
+                Err(error) => trouble = error,
             }
         }
-        None
+        Err(trouble)
     }
 
-    fn ask(&mut self, kind: u32, message: &Value) -> Option<Answer> {
-        self.send(&frame(kind, &message.to_string())?)?;
+    fn ask(&mut self, kind: u32, message: &Value) -> io::Result<Answer> {
+        let bytes = frame(kind, &message.to_string()).ok_or(ErrorKind::InvalidInput)?;
+        self.send(&bytes)?;
         self.receive()
     }
 
     /// The pipe does not block, so a full one takes only a part or nothing.
-    fn send(&mut self, mut bytes: &[u8]) -> Option<()> {
+    fn send(&mut self, mut bytes: &[u8]) -> io::Result<()> {
         let until = Instant::now() + MAX_WAIT;
         while !bytes.is_empty() {
-            match self.pipe.write(bytes).ok()? {
-                0 if Instant::now() >= until => return None,
+            match self.pipe.write(bytes)? {
+                0 if Instant::now() >= until => return Err(ErrorKind::TimedOut.into()),
                 0 => std::thread::sleep(LOOK_EVERY),
-                written => bytes = bytes.get(written..)?,
+                written => bytes = bytes.get(written..).unwrap_or_default(),
             }
         }
-        Some(())
+        Ok(())
     }
 
-    fn receive(&mut self) -> Option<Answer> {
+    fn receive(&mut self) -> io::Result<Answer> {
         let mut head = [0u8; 8];
         self.read_all(&mut head)?;
         let [k0, k1, k2, k3, l0, l1, l2, l3] = head;
         let kind = u32::from_le_bytes([k0, k1, k2, k3]);
         let length = u32::from_le_bytes([l0, l1, l2, l3]) as usize;
         if length > MAX_ANSWER {
-            return None;
+            return Err(ErrorKind::InvalidData.into());
         }
         let mut body = vec![0u8; length];
         self.read_all(&mut body)?;
-        Some(Answer {
+        Ok(Answer {
             kind,
             text: String::from_utf8_lossy(&body).into_owned(),
         })
     }
 
     /// Reads in pieces, since an answer may be larger than the pipe's buffer.
-    fn read_all(&mut self, into: &mut [u8]) -> Option<()> {
+    fn read_all(&mut self, into: &mut [u8]) -> io::Result<()> {
         let until = Instant::now() + MAX_WAIT;
         let mut filled = 0;
         while filled < into.len() {
             if self.waiting_bytes()? == 0 {
                 if Instant::now() >= until {
-                    return None;
+                    return Err(ErrorKind::TimedOut.into());
                 }
                 std::thread::sleep(LOOK_EVERY);
                 continue;
             }
-            match self.pipe.read(into.get_mut(filled..)?).ok()? {
-                0 => return None,
+            match self.pipe.read(into.get_mut(filled..).unwrap_or_default())? {
+                0 => return Err(ErrorKind::UnexpectedEof.into()),
                 count => filled += count,
             }
         }
-        Some(())
+        Ok(())
     }
 
-    fn waiting_bytes(&self) -> Option<u32> {
+    fn waiting_bytes(&self) -> io::Result<u32> {
         let mut waiting = 0u32;
         // SAFETY: the handle lives as long as `self.pipe`.
-        unsafe { PeekNamedPipe(raw(&self.pipe), None, 0, None, Some(&mut waiting), None) }.ok()?;
-        Some(waiting)
+        unsafe { PeekNamedPipe(raw(&self.pipe), None, 0, None, Some(&mut waiting), None) }
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        Ok(waiting)
     }
 }
 
@@ -238,18 +273,18 @@ impl Answer {
     }
 }
 
-fn open_pipe(path: &str) -> Option<File> {
+fn open_pipe(path: &str) -> io::Result<File> {
     // Whoever owns the pipe may learn who we are, but not act as us.
     let pipe = OpenOptions::new()
         .read(true)
         .write(true)
         .security_qos_flags(SECURITY_IDENTIFICATION.0)
-        .open(path)
-        .ok()?;
+        .open(path)?;
     let mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
     // SAFETY: valid handle, and `mode` outlives the call.
-    unsafe { SetNamedPipeHandleState(raw(&pipe), Some(&mode), None, None) }.ok()?;
-    Some(pipe)
+    unsafe { SetNamedPipeHandleState(raw(&pipe), Some(&mode), None, None) }
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(pipe)
 }
 
 fn raw(pipe: &File) -> HANDLE {
@@ -404,12 +439,20 @@ mod tests {
         assert!(!client.show_on(&prefix, "42", &hades()));
         assert!(start.elapsed() >= MAX_WAIT);
         assert!(start.elapsed() < Duration::from_secs(4));
+        assert!(client.logged.is_some(), "the log says why there is no status");
         discord.join().unwrap();
+    }
+
+    #[test]
+    fn no_discord_is_no_trouble() {
+        let mut client = DiscordRpcClient::default();
+        assert!(!client.show_on(&test_prefix("none"), "42", &hades()));
+        assert_eq!(client.logged, None);
     }
 
     #[test]
     #[ignore = "needs a running Discord; greets it and shows nothing"]
     fn live_discord_answers() {
-        assert!(Link::open(PIPE_PREFIX, crate::config::DEFAULT_DISCORD_APP_ID).is_some());
+        assert!(Link::open(PIPE_PREFIX, crate::config::DEFAULT_DISCORD_APP_ID).is_ok());
     }
 }
