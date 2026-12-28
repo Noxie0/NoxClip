@@ -82,6 +82,8 @@ Source: "dist\rewarp.exe"; DestDir: "{app}"; DestName: "Rewarp.exe"; Flags: igno
 [Icons]
 Name: "{autodesktop}\Rewarp"; Filename: "{app}\Rewarp.exe"; WorkingDir: "{app}"; Check: OnDesktop
 Name: "{autoprograms}\Rewarp\Rewarp"; Filename: "{app}\Rewarp.exe"; WorkingDir: "{app}"; Check: InStartMenu
+; What Win + Shift + S starts as well, see src\screenshot\app.rs.
+Name: "{autoprograms}\Rewarp\Rewarp Snipping Tool"; Filename: "{app}\Rewarp-Recorder.exe"; Parameters: "ms-screenclip:"; WorkingDir: "{app}"; IconFilename: "{app}\Rewarp.exe"; Check: SnippingInStartMenu
 
 [Registry]
 ; The same entry as the switch in Rewarp's settings makes.
@@ -99,6 +101,7 @@ Type: dirifempty; Name: "{autoprograms}\Rewarp"
 
 [Code]
 const
+  HadSnipping = 'SnippingShortcut';
   { The window and the recorder hold these while they run. }
   WindowRuns = 'Local\RewarpUiSingleInstance';
   RecorderRuns = 'Local\RewarpCaptureDaemonSingleton';
@@ -204,6 +207,18 @@ end;
 function InStartMenu: Boolean;
 begin
   Result := GetsShortcut(StartMenuSwitch, '{autoprograms}\Rewarp\Rewarp.lnk');
+end;
+
+{ Versions up to 2.5.6 did not have it, so an update from them brings it. }
+function SnippingInStartMenu: Boolean;
+begin
+  Result := InStartMenu and ((GetPreviousData(HadSnipping, '') = '') or
+    FileExists(ExpandConstant('{autoprograms}\Rewarp\Rewarp Snipping Tool.lnk')));
+end;
+
+procedure RegisterPreviousData(PreviousDataKey: Integer);
+begin
+  SetPreviousData(PreviousDataKey, HadSnipping, '1');
 end;
 
 { An update leaves the entry as it is. }

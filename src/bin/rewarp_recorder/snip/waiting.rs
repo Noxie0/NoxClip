@@ -9,7 +9,7 @@ use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, PostQuitMessage, SetTimer, MA_NOACTIVATE, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    DefWindowProcW, DestroyWindow, FindWindowW, PostMessageW, PostQuitMessage, SetTimer, MA_NOACTIVATE, WM_LBUTTONUP, WM_MOUSEACTIVATE,
     WM_TIMER,
 };
 
@@ -22,6 +22,16 @@ static NOW: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn end() {
     NOW.store(true, Ordering::Relaxed);
+}
+
+/// The same for one that another program shows.
+pub(super) fn end_elsewhere() {
+    // SAFETY: a click for a window that may be gone meanwhile.
+    unsafe {
+        if let Ok(hwnd) = FindWindowW(w!("RewarpSnipWait"), None) {
+            let _ = PostMessageW(hwnd, WM_LBUTTONUP, WPARAM(0), LPARAM(0));
+        }
+    }
 }
 
 struct Number {

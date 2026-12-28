@@ -55,6 +55,7 @@ use rewarp::ipc::Reply;
 use rewarp::library::{import_external_clips, total_disk_usage_bytes, ClipLibrary};
 use rewarp::pace::Pacer;
 use rewarp::recorder::RecordingSpooler;
+use rewarp::screenshot::app;
 use rewarp::ring_buffer::{EncodedPacket, Overflow, Room, StreamFormat};
 use rewarp::win_ffi::{
     parse_hotkey_combo, qpc_now_100ns, to_wide_null, unix_now_secs,
@@ -86,8 +87,21 @@ const SAVES_END_WITHIN: Duration = Duration::from_secs(120);
 fn main() {
     rewarp::win_ffi::harden_dll_search_order();
     rewarp::win_ffi::enable_per_monitor_dpi_awareness();
-    if rewarp::screenshot::app::is_asked(std::env::args().skip(1)) {
-        return rewarp::screenshot::app::pass_on(std::env::args().skip(1));
+    let mut film = None;
+    if app::is_asked(std::env::args().skip(1)) {
+        if app::is_hint(std::env::args().skip(1)) {
+            return;
+        }
+        if rewarp::ipc::is_recorder_running() {
+            return app::pass_on();
+        }
+        // Without a recorder this is only the screenshot tool, until a
+        // recording is wanted.
+        rewarp::log::install_panic_hook("rewarp-screenshot");
+        film = snip::alone();
+        if film.is_none() {
+            return;
+        }
     }
 
     // A scripted run stays beside the installed recorder and changes nothing
@@ -109,6 +123,9 @@ fn main() {
     }
 
     let threads = Threads::start(&core, &stop);
+    if let Some(film) = film {
+        snip::film_now(&core, film);
+    }
     if let Err(e) = tray::run(&core) {
         rewarp::log::error("daemon", &format!("exit: {e}"));
     }

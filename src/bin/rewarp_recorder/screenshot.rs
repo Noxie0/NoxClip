@@ -60,7 +60,7 @@ fn tell_failure(core: &Core, error: &str) {
     hold(core).push_event(format!("Screenshot failed: {error}"));
 }
 
-fn shoot(core: &Core) -> Result<(RawFrame, PathBuf), String> {
+pub(super) fn shoot(core: &Core) -> Result<(RawFrame, PathBuf), String> {
     let (game, hwnd, dir, capturing) = {
         let c = hold(core);
         let game = c.recorded_game();

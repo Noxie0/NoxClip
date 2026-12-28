@@ -15,8 +15,9 @@ mod waiting;
 use std::mem::size_of;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rewarp::audio::{play, Chime};
 use rewarp::config::{ScreenshotCard, SnipBar};
@@ -24,6 +25,7 @@ use rewarp::screenshot::{
     capture_screens, local_time_now, save_png, screenshot_file_name, unique_screenshot_path, RawFrame,
 };
 use rewarp::win_ffi::{copy_picture_to_clipboard, copy_text_to_clipboard};
+use windows::core::w;
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, TRUE};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
@@ -40,10 +42,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WS_EX_TRANSPARENT,
 };
 
-use super::core::{hold, Core, ScreenArea, DESKTOP};
+use super::core::{hold, Core, DaemonCore, ScreenArea, DESKTOP};
 use super::lifecycle::{catching, Claim};
 use super::saving::tell_not_saved;
-use super::screenshot::take_screenshot;
+use super::screenshot::{shoot, take_screenshot};
+
+const SOUND_ENDS: Duration = Duration::from_millis(800);
 
 /// What the screenshot key does. Returns at once.
 pub(super) fn screenshot_key(core: &Core) {
@@ -63,21 +67,70 @@ pub(super) fn screenshot_key(core: &Core) {
                 card::show(card, room);
                 Ok(())
             }
-            Some(Made::Film { area, frame, room, whole, scale }) => {
-                catching(|| filming::run(&shared, area, frame, room, whole, scale)).map_err(|e| format!("Recording: {e}"))
-            }
+            Some(Made::Film(film)) => film.run(&shared),
             None => Ok(()),
         });
-        match made {
-            Ok(()) => {}
-            Err(e) => {
-                play(Chime::Failed);
-                hold(&shared).push_event(format!("Screenshot failed: {e}"));
-            }
+        if let Err(e) = made {
+            tell_failure(&shared, &e);
         }
     });
     if let Err(e) = spawned {
         hold(core).push_event(format!("Screenshot failed: {e}"));
+    }
+}
+
+fn tell_failure(core: &Core, error: &str) {
+    play(Chime::Failed);
+    hold(core).push_event(format!("Screenshot failed: {error}"));
+}
+
+/// The screenshot tool without the recorder: nothing is recorded, and the
+/// program is over with it. Gives a part of the screen that is to be recorded,
+/// which only the whole recorder can do.
+pub(super) fn alone() -> Option<Film> {
+    // Also for the next one, which may come while the card is shown.
+    let Some(only_one) = crate::OnlyOne::try_claim(w!("Local\\RewarpScreenshotTool")) else {
+        waiting::end_elsewhere();
+        return None;
+    };
+    card::close_elsewhere();
+    let core = match DaemonCore::for_screenshots() {
+        Ok(core) => Arc::new(Mutex::new(core)),
+        Err(e) => {
+            rewarp::log::warn("screenshot", &format!("the screenshot tool does not start: {e}"));
+            return None;
+        }
+    };
+    let made = if has_screen_to_itself() {
+        catching(|| shoot(&core)).map(|(picture, path)| {
+            show_after(&core, picture, path);
+            None
+        })
+    } else {
+        catching(|| snip(&core))
+    };
+    drop(only_one);
+    match made {
+        Ok(Some(Made::Film(film))) => return Some(film),
+        Ok(Some(Made::Shot(card, room))) => card::show(card, room),
+        Ok(None) => {}
+        Err(e) => tell_failure(&core, &e),
+    }
+    // Its sound ends with the program.
+    thread::sleep(SOUND_ENDS);
+    None
+}
+
+/// Records what was marked before the recorder ran.
+pub(super) fn film_now(core: &Core, film: Film) {
+    let shared = core.clone();
+    let spawned = thread::Builder::new().name("snip".into()).spawn(move || {
+        if let Err(e) = film.run(&shared) {
+            tell_failure(&shared, &e);
+        }
+    });
+    if let Err(e) = spawned {
+        tell_failure(core, &e.to_string());
     }
 }
 
@@ -121,7 +174,24 @@ fn has_screen_to_itself() -> bool {
 /// What came of it, and the screen it was on.
 enum Made {
     Shot(card::Card, RECT),
-    Film { area: ScreenArea, frame: RECT, room: RECT, whole: bool, scale: f32 },
+    Film(Film),
+}
+
+/// A part of a screen to record.
+pub(super) struct Film {
+    area: ScreenArea,
+    frame: RECT,
+    room: RECT,
+    whole: bool,
+    scale: f32,
+}
+
+impl Film {
+    /// Until the user stops it.
+    fn run(self, core: &Core) -> Result<(), String> {
+        let Self { area, frame, room, whole, scale } = self;
+        catching(|| filming::run(core, area, frame, room, whole, scale)).map_err(|e| format!("Recording: {e}"))
+    }
 }
 
 /// Takes the whole game or screen without a question.
@@ -254,7 +324,7 @@ fn film(area: RECT, all: RECT) -> Result<Made, String> {
     let (scale, room) = scale_at(middle);
     // An odd last row or column is left out.
     let whole = frame.left == place.left && frame.top == place.top && place.right - frame.right < 2 && place.bottom - frame.bottom < 2;
-    Ok(Made::Film { area: ScreenArea { screen: known.name, rect: rect.map(|n| n as u32) }, frame, room, whole, scale })
+    Ok(Made::Film(Film { area: ScreenArea { screen: known.name, rect: rect.map(|n| n as u32) }, frame, room, whole, scale }))
 }
 
 /// The part of `area` on `screen`, with even sides. `None` for next to nothing.

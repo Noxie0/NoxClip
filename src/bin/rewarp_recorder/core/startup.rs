@@ -47,6 +47,17 @@ impl DaemonCore {
         core
     }
 
+    /// Only what a screenshot needs. Leaves the clip list and devices alone.
+    pub(crate) fn for_screenshots() -> Result<Self, String> {
+        let data_dir = AppConfig::app_data_dir();
+        let config = AppConfig::load_from_dir(&data_dir);
+        set_sounds(&config);
+        let library = ClipLibrary::open(Path::new(":memory:"))?;
+        let mut core = Self::assemble(data_dir, config, Default::default(), library);
+        core.library_in_memory = true;
+        Ok(core)
+    }
+
     /// A state for tests, with everything in `dir`.
     #[cfg(test)]
     pub(crate) fn for_tests(dir: &Path) -> Self {
