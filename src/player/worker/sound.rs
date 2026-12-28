@@ -16,7 +16,7 @@ use windows::Win32::System::Threading::{
 use super::super::audio_decode::{
     byte_at as byte_at_f64, decode_audio_tracks, probe_audio_track_specs, AudioTrackInfo, PreloadedAudioTrack, Span,
 };
-use super::super::audio_mix::{mix_tracks_slice, ramp_gain};
+use super::super::audio_mix::Mixer;
 use super::super::stretch::Stretch;
 use crate::audio::out::PcmOut;
 
@@ -89,11 +89,8 @@ pub(super) struct Sound {
     /// Next byte to queue, and the byte playing began at.
     cursor: usize,
     anchor: usize,
-    /// Gains of the last chunk; the next one ramps on from them.
-    gain: f32,
-    gains: Vec<(usize, f32)>,
+    mixer: Mixer,
     stretch: Stretch,
-    accum: Vec<i32>,
 }
 
 impl Sound {
@@ -122,10 +119,8 @@ impl Sound {
             last: false,
             cursor: 0,
             anchor: 0,
-            gain: 0.0,
-            gains: Vec::new(),
+            mixer: Mixer::fading_in(),
             stretch: Stretch::default(),
-            accum: vec![0; 8192],
         }
     }
 
@@ -211,8 +206,7 @@ impl Sound {
     /// Starts afresh at `at`, faded in so it does not pop.
     pub(super) fn restart(&mut self, at: f32) {
         self.requeue(at);
-        self.gain = 0.0;
-        self.gains.clear();
+        self.mixer = Mixer::fading_in();
     }
 
     /// The moment of the clip that is being heard.
@@ -224,24 +218,11 @@ impl Sound {
     /// Queues sound for a picture at `now`.
     pub(super) fn feed(&mut self, now: f32, rate: f32) {
         self.want(now);
-        let Self { wishes, tracks, out: Some(out), end, cursor, gain, gains, stretch, accum, .. } = self else {
+        let Self { wishes: Wishes { muted, volumes }, tracks, out: Some(out), end, cursor, mixer, stretch, .. } = self else {
             return;
         };
         let end = *end;
         let want = byte_at(now + AHEAD_SECS * rate).min(end);
-        let mut mix = |from, to, gain: &mut f32, gains: &mut Vec<(usize, f32)>| {
-            mix_tracks_slice(
-                tracks,
-                &wishes.muted,
-                &wishes.volumes,
-                from,
-                to,
-                1.0,
-                gain,
-                gains,
-                accum,
-            )
-        };
         if (rate - 1.0).abs() < 0.001 {
             while *cursor < want {
                 let to = match *cursor + CHUNK {
@@ -249,7 +230,7 @@ impl Sound {
                     _ if want == end => end,
                     _ => break,
                 };
-                out.push_pcm(&mix(*cursor, to, gain, gains));
+                out.push_pcm(&mixer.mix(tracks, muted, volumes, *cursor, to));
                 *cursor = to;
             }
             return;
@@ -258,11 +239,9 @@ impl Sound {
             stretch.restart(*cursor);
         }
         while *cursor < want {
-            // The pieces overlap, so each is mixed at fixed gains: the crossfade
-            // smooths track changes, and the start is faded in afterwards.
-            let mut pcm = stretch.step(rate, |from, to| mix(from, to, &mut 1.0, &mut Vec::new()));
-            ramp_gain(&mut pcm, *gain, 1.0);
-            *gain = 1.0;
+            // The crossfade between the pieces smooths changes of the volumes.
+            let mut pcm = stretch.step(rate, |from, to| Mixer::mix_apart(tracks, muted, volumes, from, to));
+            mixer.fade_in(&mut pcm);
             out.push_pcm(&pcm);
             *cursor = stretch.cursor();
         }

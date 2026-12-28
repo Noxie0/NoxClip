@@ -7,6 +7,7 @@ use std::path::Path;
 use windows::Win32::Media::MediaFoundation::*;
 
 use super::source::{open_reader, seek};
+use crate::audio::limiter::{to_i16, Limiter, AHEAD};
 
 const RATE: i64 = 48_000;
 
@@ -25,6 +26,7 @@ struct Track {
 pub struct Sound {
     tracks: Vec<Track>,
     left: i64,
+    limiter: Limiter,
 }
 
 impl Sound {
@@ -56,7 +58,7 @@ impl Sound {
                 Err(e) => crate::log::warn("transcode", &format!("sound track {i}: {e}")),
             }
         }
-        (!tracks.is_empty()).then(|| Self { tracks, left: (secs * RATE as f64) as i64 })
+        (!tracks.is_empty()).then(|| Self { tracks, left: (secs * RATE as f64) as i64, limiter: Limiter::default() })
     }
 
     /// The next `samples` stereo samples as s16 bytes; `None` at the end.
@@ -65,24 +67,24 @@ impl Sound {
         if n == 0 {
             return None;
         }
-        let mut sum = vec![0.0_f32; n * 2];
+        // More than is asked for: the limiter wants to know what comes next.
+        let mut sum = vec![0.0_f32; (n + AHEAD) * 2];
         let mut any = false;
         for t in &mut self.tracks {
-            t.fill(n);
+            t.fill(n + AHEAD);
+            for (s, v) in sum.iter_mut().zip(&t.ready) {
+                *s += f32::from(*v) * t.gain;
+            }
             let have = t.ready.len().min(n * 2);
             any |= have > 0 || !t.done;
-            for (s, v) in sum.iter_mut().zip(t.ready.drain(..have)) {
-                *s += f32::from(v) * t.gain;
-            }
+            t.ready.drain(..have);
         }
         if !any {
             return None;
         }
         self.left -= n as i64;
-        // A single track at its own volume passes through unchanged.
-        let limit = self.tracks.len() > 1 || self.tracks[0].gain > 1.0;
-        let sample = |v: f32| if limit { crate::player::soft_limit(v) as i16 } else { v as i16 };
-        Some(sum.into_iter().flat_map(|v| sample(v).to_le_bytes()).collect())
+        self.limiter.run(&mut sum, n);
+        Some(sum[..n * 2].iter().flat_map(|v| to_i16(*v).to_le_bytes()).collect())
     }
 }
 

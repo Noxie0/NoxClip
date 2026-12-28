@@ -23,7 +23,6 @@ mod dev_checks;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use audio_mix::soft_limit;
 pub use audio_decode::{AudioTrackInfo, TrackSound, decode_audio_tracks_for_export};
 pub use decoder::VideoDecoder;
 pub use filmstrip::Filmstrip;

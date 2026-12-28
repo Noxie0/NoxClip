@@ -2,6 +2,7 @@
 //! track, and copes with programs and devices that come and go.
 
 mod devices;
+pub(crate) mod limiter;
 pub mod mic_fx;
 pub mod mic_meter;
 pub mod out;

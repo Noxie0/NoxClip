@@ -97,8 +97,8 @@ Rewarp runs next to games, so the UI must be cheap.
   lists out when unchanged.
 - Audio: everything audible goes through `audio::out` (one steady stream).
   Volume and mute are a live gain there, skips use `flush`; never open a
-  second output or reset the device. Track mixing ramps its gains and goes
-  through `soft_limit`, never a hard clamp.
+  second output or reset the device. Sounds that are added up go through
+  `audio::limiter`: never clamp or bend them, that crackles.
 - The daemon runs next to games: work under its core lock must be short
   (no long file I/O or loops there); background work goes on its own
   low-priority thread.

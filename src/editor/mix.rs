@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use super::media::sound_streams;
 use super::model::{fade_level, Part, Project};
-use crate::player::{soft_limit, Stretch};
+use crate::audio::limiter::{to_i16, Limiter, AHEAD};
+use crate::player::Stretch;
 use crate::transcoder::sound::Sound;
 
 const RATE: f64 = 48_000.0;
@@ -118,9 +119,12 @@ impl Voice {
 
 pub struct Mixer {
     project: Arc<Project>,
-    /// Next sample on the timeline, and the last one.
+    /// Next sample to mix on the timeline, and the last one.
     pos: i64,
     end: i64,
+    /// Mixed but not handed out: the limiter wants to know what comes next.
+    ahead: Vec<f32>,
+    limiter: Limiter,
     /// Sounding or opened a little early: index of the part, its sound.
     parts: Vec<(usize, Voice)>,
     layers: Vec<(usize, Voice)>,
@@ -139,6 +143,8 @@ impl Mixer {
             project,
             pos: samples(from).clamp(0, end),
             end,
+            ahead: Vec::new(),
+            limiter: Limiter::default(),
             parts: Vec::new(),
             layers: Vec::new(),
             music: Vec::new(),
@@ -146,31 +152,47 @@ impl Mixer {
         }
     }
 
-    /// Seconds mixed so far, from the start of the timeline.
+    /// Seconds read so far, from the start of the timeline.
     pub fn pos(&self) -> f64 {
-        self.pos as f64 / RATE
+        self.read_to() as f64 / RATE
+    }
+
+    fn read_to(&self) -> i64 {
+        self.pos - (self.ahead.len() / 2) as i64
     }
 
     /// The next `n` stereo samples as s16 bytes (fewer at the end); `None`
     /// when the edit is over.
     pub fn read(&mut self, n: usize) -> Option<Vec<u8>> {
-        let n = (n as i64).min(self.end - self.pos);
+        let from = self.read_to();
+        let n = (n as i64).min(self.end - from);
         if n <= 0 {
             return None;
         }
-        let (pos, to) = (self.pos, self.pos + n);
+        self.mix_to((from + n + AHEAD as i64).min(self.end));
+        let n = n as usize;
+        self.limiter.run(&mut self.ahead, n);
+        Some(self.ahead.drain(..n * 2).flat_map(|v| to_i16(v).to_le_bytes()).collect())
+    }
+
+    /// Mixes on, up to sample `to` of the timeline.
+    fn mix_to(&mut self, to: i64) {
+        let pos = self.pos;
+        if to <= pos {
+            return;
+        }
         self.parts.retain(|(_, v)| v.end > pos);
         self.layers.retain(|(_, v)| v.end > pos);
         self.music.retain(|(_, v)| v.end > pos);
         self.open_parts(to + EARLY);
         self.open_layers(to + EARLY);
         self.open_music(to + EARLY);
-        let mut sum = vec![0.0_f32; n as usize * 2];
+        let done = self.ahead.len();
+        self.ahead.resize(done + (to - pos) as usize * 2, 0.0);
         for (_, v) in self.parts.iter_mut().chain(&mut self.layers).chain(&mut self.music) {
-            v.add(pos, &mut sum);
+            v.add(pos, &mut self.ahead[done..]);
         }
         self.pos = to;
-        Some(sum.into_iter().flat_map(|v| (soft_limit(v) as i16).to_le_bytes()).collect())
     }
 
     fn open_parts(&mut self, until: i64) {
