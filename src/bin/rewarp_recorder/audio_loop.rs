@@ -9,8 +9,8 @@ use rewarp::win_ffi::is_rewarp_ui_open;
 use super::talk_key::TalkKey;
 use super::*;
 
-/// When the last round began that has handed on its sound, in 100 ns. While
-/// nothing is recorded there is none to wait for.
+/// Sound up to this time has been handed on, in 100 ns. While nothing is
+/// recorded there is none to wait for.
 static HANDED_ON: AtomicI64 = AtomicI64::new(i64::MAX);
 
 /// Waits until the sound of now has been handed on. What ends with a key press
@@ -38,6 +38,7 @@ pub(super) fn run_audio_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &impl 
     let mut live: Option<Live> = None;
     let mut listed: Option<Instant> = None;
     while !stop() {
+        let began = qpc_now_100ns();
         if Live::refresh(&mut live, core) {
             let game = live.as_ref().and_then(|l| l.window);
             sounds.set_game(game.and_then(rewarp::game_detector::shown_pid));
@@ -45,6 +46,8 @@ pub(super) fn run_audio_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &impl 
         let capturing = live.as_ref().filter(|l| l.capturing);
         if let Some(live) = capturing {
             talk.set(&live.cfg);
+            // Its first sound can take a while: devices are opened below.
+            HANDED_ON.fetch_min(began, Ordering::AcqRel);
         }
         let lost = capturing.is_some_and(|l| sounds.refresh(&l.cfg));
         if listed.is_none_or(|t| t.elapsed() >= LIST) && is_rewarp_ui_open() {
@@ -63,12 +66,13 @@ pub(super) fn run_audio_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &impl 
         if std::mem::take(&mut sounds.fell_back) {
             tell(core, "Game audio: per-app capture unavailable, using system audio for this session");
         }
-        let began = qpc_now_100ns();
         let read = sounds.read(&live.cfg);
         if !read.is_empty() {
             let _ = packets.send(SinkMsg::Packets(read));
         }
-        HANDED_ON.store(began, Ordering::Release);
+        if !sounds.has_more() {
+            HANDED_ON.store(began, Ordering::Release);
+        }
         thread::sleep(Duration::from_millis(20));
     }
     HANDED_ON.store(i64::MAX, Ordering::Release);

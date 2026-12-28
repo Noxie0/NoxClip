@@ -197,6 +197,11 @@ impl AudioCaptureManager {
         packets
     }
 
+    /// The last `read` did not get everything: it takes a second at a time.
+    pub fn has_more(&self) -> bool {
+        self.streams().any(SoundStream::has_more)
+    }
+
     fn streams(&self) -> impl Iterator<Item = &SoundStream> {
         self.game
             .streams

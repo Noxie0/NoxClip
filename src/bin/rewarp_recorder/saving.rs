@@ -15,7 +15,7 @@ use rewarp::i18n::tr_dyn;
 use rewarp::library::StorageWarning;
 use rewarp::log;
 use rewarp::ring_buffer::{useful_parts, Footage, FootagePart};
-use rewarp::win_ffi::unix_now_secs;
+use rewarp::win_ffi::{qpc_now_100ns, unix_now_secs};
 
 use super::audio_loop::wait_for_sound;
 use super::core::{hold, with_library, Core, DaemonCore, PacketSink, TICKS_PER_SEC};
@@ -56,8 +56,8 @@ impl Drop for SaveInFlightGuard {
 struct Wanted {
     game: String,
     live: AppConfig,
-    /// What there was when the key was pressed.
-    so_far: Option<Footage>,
+    /// What there was when the key was pressed, and when the clip ends.
+    so_far: Option<(Footage, i64)>,
 }
 
 impl Wanted {
@@ -86,7 +86,8 @@ pub(super) fn trigger_save_clip(core: &Core) -> Result<String, String> {
         let extra_secs = wanted.live.replay.after_secs.min(MAX_POST_CLIP_SECS);
         (extra_secs, wanted, c.packet_sink.clone())
     };
-    wanted.so_far = Some(hold(&sink).ring_buffer.footage());
+    let ends = qpc_now_100ns() + i64::from(extra_secs) * TICKS_PER_SEC;
+    wanted.so_far = Some((hold(&sink).ring_buffer.footage(), ends));
     play(Chime::Clip);
     in_background(core, "collect clip", |e| format!("Save failed: {e}"), move |core| {
         let _claim = claim;
@@ -129,7 +130,7 @@ fn save_wanted(core: &Core, wanted: Wanted, title: Option<String>) -> Result<(),
     };
     wait_for_sound();
     let parts = match so_far {
-        Some(so_far) => footage_with(&sink, &live, so_far)?,
+        Some((so_far, ends)) => footage_with(&sink, &live, so_far, ends)?,
         None => collect_footage(&sink, live.total_replay_window_secs(), FOOTAGE_WAIT)?,
     };
     let now = unix_now_secs();
@@ -140,16 +141,18 @@ fn save_wanted(core: &Core, wanted: Wanted, title: Option<String>) -> Result<(),
     Ok(())
 }
 
-/// The footage after a wait. What was there when the key was pressed counts,
-/// also if the replay was turned off, started anew or made shorter meanwhile.
+/// The footage after a wait, up to when the clip `ends`. What was there when
+/// the key was pressed counts, also if the replay was turned off, started anew
+/// or made shorter meanwhile.
 fn footage_with(
     sink: &Arc<Mutex<PacketSink>>,
     live: &AppConfig,
     so_far: Footage,
+    ends: i64,
 ) -> Result<Vec<FootagePart>, String> {
     let window = live.total_replay_window_secs();
     let later = hold(sink).ring_buffer.footage();
-    let parts = useful_parts(so_far.with_later(later).parts(window));
+    let parts = useful_parts(so_far.with_later(later).until(ends).parts(window));
     if parts.is_empty() { collect_footage(sink, window, FOOTAGE_WAIT) } else { Ok(parts) }
 }
 
@@ -455,9 +458,14 @@ mod tests {
         let core = TestCore::new();
         core.fill_buffer(10);
         let (sink, live) = { let c = core.hold(); (c.packet_sink.clone(), c.config.clone()) };
-        let so_far = hold(&sink).ring_buffer.footage();
-        let parts = footage_with(&sink, &live, so_far).unwrap();
+        let copy = || hold(&sink).ring_buffer.footage();
+        let parts = footage_with(&sink, &live, copy(), i64::MAX).unwrap();
         assert_eq!((parts.len(), parts[0].secs().round()), (1, 10.0));
+        // Pictures go on while the sound is waited for. The clip does not.
+        let (so_far, pressed) = (copy(), hold(&sink).ring_buffer.video_end_100ns().unwrap());
+        core.push_second(pressed);
+        let parts = footage_with(&sink, &live, so_far, pressed).unwrap();
+        assert_eq!((parts.len(), parts[0].secs().round(), parts[0].end_100ns), (1, 10.0, pressed));
     }
 
     #[test]
@@ -472,7 +480,7 @@ mod tests {
             let so_far = copy();
             hold(&sink).ring_buffer.set_budget(secs, 64 << 20);
             core.push_second(end());
-            let parts = footage_with(&sink, &live, so_far).unwrap();
+            let parts = footage_with(&sink, &live, so_far, i64::MAX).unwrap();
             assert!(copy().parts(60)[0].secs() < f64::from(secs) + 2.0);
             let had = if secs == 20 { 29.0 } else { 21.0 };
             assert_eq!(parts.len(), 1);
@@ -483,7 +491,7 @@ mod tests {
         let later = end() + 2 * TICKS_PER_SEC;
         hold(&sink).ring_buffer.clear();
         core.push_second(later);
-        let parts = footage_with(&sink, &live, so_far).unwrap();
+        let parts = footage_with(&sink, &live, so_far, i64::MAX).unwrap();
         assert_eq!((parts.len(), parts[0].secs().round()), (1, had.round() + 3.0));
     }
 

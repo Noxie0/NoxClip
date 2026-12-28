@@ -48,6 +48,8 @@ pub(super) struct Batch {
     pub(super) ended: i64,
     /// Windows dropped some. There is silence in its place.
     pub(super) dropped: bool,
+    /// It was too much to fetch at once.
+    pub(super) more: bool,
 }
 
 /// A stream that runs. Only for the thread that opened it.
@@ -201,6 +203,7 @@ impl Listener {
         let left = came.samples.len() / self.channels;
         into.ended = came.ended - length(left);
         into.dropped = std::mem::take(&mut came.dropped);
+        into.more = left > 0;
         listens || left > 0
     }
 }
@@ -394,6 +397,20 @@ mod tests {
         drop(come_back);
         let mut looks = (0..200).map(|_| std::thread::sleep(Duration::from_millis(10)));
         assert!(looks.any(|()| !is_stuck("hangs")), "until it is back");
+    }
+
+    #[test]
+    fn after_a_long_wait_a_second_comes_at_a_time() {
+        let came = Batch { samples: vec![0.5; 5 * RATE], ended: 9_000 * MS, dropped: true, more: false };
+        let shared = Arc::new(Shared { came: Mutex::new(came), ..Shared::default() });
+        let gone = Listener { id: String::new(), shared, ready: Event::new().unwrap(), channels: 2, thread: None };
+        let mut into = Batch::default();
+        for (ended, len, more) in [(7_500, 2 * RATE, true), (8_500, 2 * RATE, true), (9_000, RATE, false)] {
+            // Its device is gone, but only the last time nothing is left.
+            assert_eq!(gone.fetch(&mut into), more);
+            assert_eq!((into.ended, into.samples.len(), into.more), (ended * MS, len, more));
+            assert_eq!(into.dropped, ended == 7_500);
+        }
     }
 
     /// Packets of 10 ms: when each began and when it was taken, in ms.

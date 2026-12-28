@@ -176,6 +176,21 @@ impl Footage {
         self
     }
 
+    /// Without the pictures from that moment on. Sound without a picture is
+    /// left out of the parts anyway.
+    pub fn until(mut self, time: i64) -> Self {
+        let after = |p: &EncodedPacket| p.is_video() && p.pts_100ns >= time;
+        if let Some(first) = self.packets.iter().position(after) {
+            let mut i = 0;
+            self.packets.retain(|p| {
+                i += 1;
+                i <= first || !p.is_video()
+            });
+            self.marks.retain(|mark| mark.first <= first);
+        }
+        self
+    }
+
     pub(crate) fn all_parts(self) -> Vec<FootagePart> {
         self.cut(None)
     }

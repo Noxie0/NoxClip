@@ -123,6 +123,11 @@ impl SoundStream {
         }
     }
 
+    /// Some of what has come is still waiting to be read.
+    pub(super) fn has_more(&self) -> bool {
+        self.came.more
+    }
+
     fn fetch(&mut self) {
         self.lost |= !self.listener.fetch(&mut self.came);
         // A device with nothing to play has pauses, not gaps.
