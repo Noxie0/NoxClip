@@ -121,12 +121,9 @@ fn strange_releases_do_no_harm() {
     );
     assert_eq!(release.page, RELEASES_PAGE_URL);
     assert_eq!(release.installer, None);
-    let assets = json!([asset("a.exe", "github.com"), asset("b.EXE", "github.com")]);
+    let assets = json!([asset("a.exe", "github.com"), asset("Rewarp-Setup-x64.exe.exe", "github.com")]);
     let release = parsed(json!({ "tag_name": "v3", "assets": assets }));
-    assert_eq!(
-        release.installer.map(|installer| installer.url).as_deref(),
-        Some("https://github.com/b.EXE")
-    );
+    assert_eq!(release.installer, None, "only the Setup itself");
     assert_eq!(parse_release(b"{}"), Ok(None));
     assert_eq!(parse_release(b"[1]"), Ok(None));
     assert!(parse_release(b"<html>")
@@ -232,11 +229,12 @@ fn only_downloaded_installers_are_removed() {
 }
 
 #[test]
-fn admin_rights_are_only_asked_for_where_they_are_needed() {
+fn a_folder_for_administrators_is_noticed() {
     let dir = TempFolder::new("rights");
     assert!(!needs_admin(&dir.0));
     assert!(!needs_admin(&dir.0.join("missing")), "another problem");
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0, "nothing stays there");
-    let programs = std::env::var_os("ProgramFiles").unwrap();
-    assert_eq!(needs_admin(Path::new(&programs)), !win_ffi::is_elevated());
+    // Nobody but Windows itself may write here, not even an administrator.
+    let windows = std::env::var_os("SystemRoot").unwrap();
+    assert!(needs_admin(&Path::new(&windows).join(r"servicing\Packages")));
 }

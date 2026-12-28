@@ -15,6 +15,6 @@ pub mod toggle;
 
 pub use button::{Button, ButtonKind};
 pub use dialog::{modal, settle, ConfirmDialog, DialogOutcome};
-pub use media::{close_button, close_button_at, icon_button, level_slider, progress_line};
+pub use media::{close_button, close_button_at, icon_button, level_slider, progress_line, replace_picture, show_picture};
 pub use tick::paint_tick;
 pub use toggle::Toggle;

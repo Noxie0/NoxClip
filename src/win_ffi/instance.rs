@@ -6,7 +6,7 @@ use windows::Win32::System::Threading::{
     CreateEventW, CreateMutexW, OpenEventW, OpenMutexW, SetEvent, EVENT_MODIFY_STATE, INFINITE,
     SYNCHRONIZATION_SYNCHRONIZE,
 };
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowExW, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE};
 use windows::core::w;
 
 use super::*;
@@ -42,10 +42,32 @@ pub fn become_the_window() -> bool {
             return true;
         }
         let _ = CloseHandle(held);
-        if let Ok(other) = FindWindowW(PCWSTR::null(), w!("Rewarp")) {
-            if is_hwnd_process_exe(other, "rewarp.exe") {
-                let _ = ShowWindow(other, SW_RESTORE);
+    }
+    show_existing_window();
+    false
+}
+
+/// Pass the foreground permission from the click or launch to this process.
+pub fn allow_foreground(pid: u32) {
+    let _ = unsafe { AllowSetForegroundWindow(pid) };
+}
+
+/// The tray and snipping tools can also have the title "Rewarp".
+pub fn show_existing_window() -> bool {
+    // SAFETY: Windows checks the handles. A refused focus request must not
+    // cause a second window to be launched.
+    unsafe {
+        let mut after = HWND::default();
+        while let Ok(other) = FindWindowExW(None, after, PCWSTR::null(), w!("Rewarp")) {
+            after = other;
+            let Some(pid) = window_pid(other.0 as isize) else { continue };
+            if crate::game_detector::resolve_pid_exe_name(pid).is_some_and(|s| s.eq_ignore_ascii_case("rewarp.exe")) {
+                allow_foreground(pid);
+                if IsIconic(other).as_bool() {
+                    let _ = ShowWindow(other, SW_RESTORE);
+                }
                 let _ = SetForegroundWindow(other);
+                return true;
             }
         }
         false

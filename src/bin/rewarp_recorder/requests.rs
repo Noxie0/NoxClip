@@ -1,5 +1,5 @@
-//! Answers what the window and the installer ask over the pipe. Runs on
-//! several pipe threads at once.
+//! Answers what the window asks over the pipe. Runs on several pipe threads at
+//! once.
 
 mod clips;
 mod edits;
@@ -13,7 +13,6 @@ use std::sync::MutexGuard;
 use rewarp::backup;
 use rewarp::ipc::{ClipChange, Request};
 use rewarp::library::{scan_external_clip_sources, Layout};
-use windows::Win32::UI::WindowsAndMessaging::WM_CLOSE;
 
 use super::core::{hold, with_library};
 use super::games::PREFERRED_GAME_CHANGED;
@@ -52,15 +51,11 @@ pub(super) fn finish_recording(core: &Core, spooler: Option<RecordingSpooler>) {
     }
 }
 
-pub(super) fn handle_ipc_request(
-    request: Request,
-    core: &Core,
-    stop: &Arc<AtomicBool>,
-) -> Reply {
-    answer(request, core, stop).unwrap_or_else(Reply::err)
+pub(super) fn handle_ipc_request(request: Request, core: &Core) -> Reply {
+    answer(request, core).unwrap_or_else(Reply::err)
 }
 
-fn answer(request: Request, core: &Core, stop: &AtomicBool) -> Answer {
+fn answer(request: Request, core: &Core) -> Answer {
     match request {
         Request::State => {
             let shared = core.clone();
@@ -98,6 +93,13 @@ fn answer(request: Request, core: &Core, stop: &AtomicBool) -> Answer {
             plain(&mut hold(core))
         }
         Request::Settings(config) => settings::update(core, config),
+        Request::Window(window) => {
+            let mut c = hold(core);
+            c.config.window = window;
+            c.save_settings();
+            // The window knows already, and all clips are a lot to say.
+            Ok(Reply { ok: true, ..Reply::default() })
+        }
         Request::MeasureEncoder => {
             if hold(core).recording_wanted() {
                 return Err(STOP_RECORDING_FIRST.into());
@@ -182,7 +184,6 @@ fn answer(request: Request, core: &Core, stop: &AtomicBool) -> Answer {
             Ok(response)
         }
         Request::BackUp => back_up(core),
-        Request::Quit => shut_down(core, stop),
     }
 }
 
@@ -211,6 +212,7 @@ fn pin_game(core: &Core, game: Option<String>) -> Answer {
         if c.preferred_game != game {
             c.preferred_game = game;
             PREFERRED_GAME_CHANGED.store(true, Ordering::Release);
+            GAME_CHANGE.wake();
         }
         leave
     };
@@ -230,20 +232,6 @@ fn back_up(core: &Core) -> Answer {
     c.last_backup_unix = now;
     c.backups_rev += 1;
     say(&mut c, "Backup saved")
-}
-
-fn shut_down(core: &Core, stop: &AtomicBool) -> Answer {
-    {
-        let mut c = hold(core);
-        if c.is_recording() || c.phase == Phase::Starting {
-            return Err("Cannot shut down while a recording is in progress".into());
-        }
-        // Set with the check, so that no recording can start in between.
-        c.shutting_down = true;
-    }
-    stop.store(true, Ordering::Release);
-    post_to_tray(WM_CLOSE);
-    Ok(Reply::ok("The recorder is closing"))
 }
 
 impl DaemonCore {
@@ -278,7 +266,7 @@ mod tests {
     use super::*;
 
     fn ask(core: &TestCore, request: Request) -> Reply {
-        handle_ipc_request(request, &core.arc(), &Arc::default())
+        handle_ipc_request(request, &core.arc())
     }
 
     fn message(response: &Reply) -> &str {
@@ -353,6 +341,16 @@ mod tests {
         core.wait_for_saves();
         let saved = core.saved_settings();
         assert_eq!((saved.video.quality, saved.replay.on), (27, false));
+    }
+
+    #[test]
+    fn the_place_of_the_window_is_saved_and_nothing_else_changes() {
+        let core = TestCore::new();
+        let before = core.hold().config.clone();
+        let window = rewarp::config::WindowSettings { x: Some(-1700), maximized: Some(true), ..Default::default() };
+        assert!(ask(&core, Request::Window(window.clone())).ok);
+        core.wait_for_saves();
+        assert_eq!(core.saved_settings(), AppConfig { window, ..before });
     }
 
     /// The window still has the settings from before a hotkey was pressed.
@@ -503,20 +501,9 @@ mod tests {
         let _turn = one_at_a_time();
         let core = TestCore::new();
         assert!(ask(&core, Request::Record).ok);
-        let refused = ask(&core, Request::Quit);
-        assert_eq!(message(&refused), "Cannot shut down while a recording is in progress");
         assert_eq!(message(&ask(&core, Request::MeasureEncoder)), STOP_RECORDING_FIRST);
         assert!(ask(&core, Request::Record).ok);
         core.wait_for_saves();
-    }
-
-    #[test]
-    fn a_shutdown_sets_the_stop() {
-        let core = TestCore::new();
-        let stop = Arc::new(AtomicBool::new(false));
-        let response = handle_ipc_request(Request::Quit, &core.arc(), &stop);
-        assert!(response.ok && response.state.is_none());
-        assert!(stop.load(Ordering::Acquire) && core.hold().shutting_down);
     }
 
     #[test]

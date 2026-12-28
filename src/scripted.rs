@@ -1,12 +1,12 @@
 //! Made-up input for scripted checks of a window, see `src/bin/rewarp/dev.rs` for the
 //! switches and `tools/shot.ps1` for how they are used.
 
-/// A switch; only in debug builds or with `REWARP_DEV` set.
 pub fn var(name: &str) -> Option<String> {
-    if !cfg!(debug_assertions) && std::env::var_os("REWARP_DEV").is_none() {
-        return None;
-    }
     std::env::var(name).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
+}
+
+pub fn has_input() -> bool {
+    std::env::var_os("REWARP_DEV_INPUT").is_some()
 }
 
 /// `REWARP_DEV_ALONE`: a recorder for tests, beside the real one and out of its

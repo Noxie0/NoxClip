@@ -62,5 +62,4 @@ fn records_and_saves() {
         println!("event: {}", event.message);
     }
     println!("memory: {:.0} MB", all.recorder.ram_mb);
-    let _ = send_request(&Request::Quit);
 }

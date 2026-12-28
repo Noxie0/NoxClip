@@ -19,7 +19,7 @@ use windows::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleO
 
 use super::frame_pool::FrameBufferPool;
 use super::pixels::{from_bgra, Crop};
-use crate::enhance::GpuEffect;
+use crate::enhance::{GpuEffect, Input};
 
 /// Decoders cycle through a few textures. Views of this many are kept.
 const SOURCES_KEPT: usize = 8;
@@ -270,7 +270,8 @@ struct Chain {
     processor: ID3D11VideoProcessor,
     target: ID3D11Texture2D,
     target_view: ID3D11VideoProcessorOutputView,
-    shrink: Option<GpuEffect>,
+    /// Reads from `target`.
+    shrink: Option<(GpuEffect, Input)>,
     swap: bool,
     sources: Vec<Source>,
     slots: [Slot; 2],
@@ -305,6 +306,13 @@ impl Chain {
         let processor = unsafe { card.video.CreateVideoProcessor(&kinds, 0).ok()? };
         let (format, target, target_view) = make_target(card, &kinds, size)?;
         set_up(card, &kinds, &processor, blit, desc.Format, format, size);
+        let shrink = match shrink {
+            Some(effect) => {
+                let input = effect.input(&target)?;
+                Some((effect, input))
+            }
+            None => None,
+        };
 
         let swap = shrink.is_none() && format == DXGI_FORMAT_B8G8R8A8_UNORM;
         let read_format = if swap { format } else { DXGI_FORMAT_R8G8B8A8_UNORM };
@@ -378,7 +386,7 @@ impl Chain {
         };
         done.ok()?;
         let picture = match &self.shrink {
-            Some(effect) => effect.apply(&card.context, &self.target),
+            Some((effect, input)) => effect.run(&card.context, input),
             None => &self.target,
         };
         self.slots.get_mut(slot)?.copy_from(card, picture);

@@ -161,14 +161,12 @@ pub struct Pictures {
 }
 
 pub struct SettingsPage {
+    pub startup: crate::ui::pages::settings::Startup,
     pub category: SettingsCategory,
     pub tab: usize,
     pub search: String,
     /// The hotkey that waits for keys.
     pub rebind: Option<Hotkey>,
-    /// Those just pressed cannot be it. Until all are up, what is left of them
-    /// would look like another one.
-    pub rebind_after_release: bool,
     /// The name of a game that is being typed.
     pub typing: Option<TypedGame>,
     pub open_apps: OpenApps,
@@ -185,11 +183,11 @@ pub struct SettingsPage {
 impl Default for SettingsPage {
     fn default() -> Self {
         Self {
+            startup: Default::default(),
             category: SettingsCategory::Capture,
             tab: 0,
             search: String::new(),
             rebind: None,
-            rebind_after_release: false,
             typing: None,
             open_apps: OpenApps::default(),
             app_pictures: OpenApps::default(),

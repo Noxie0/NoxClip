@@ -122,6 +122,24 @@ fn holds_the_whole_window_wherever_the_key_frames_are() {
 }
 
 #[test]
+fn a_clip_ends_at_the_moment_it_is_asked_for() {
+    let mut buffer = buffer(60);
+    let other = play(&mut buffer, 0, 10);
+    buffer.begin_stream(QHD);
+    play(&mut buffer, other, 3);
+    // From where to where, in whole seconds, and up to where its sound goes.
+    let clip = |secs| {
+        let whole = |time: i64| (time + ROUNDING) / SECOND;
+        let parts = buffer.footage().until(secs * SECOND).parts(5);
+        parts.iter().map(|p| [p.start_100ns, p.end_100ns, sound_end(p)].map(whole)).collect::<Vec<_>>()
+    };
+    assert_eq!(clip(8), [[2, 8, 8]]);
+    assert_eq!(clip(12), [[6, 10, 10], [10, 12, 12]]);
+    assert_eq!(clip(100), [[6, 10, 10], [10, 13, 13]]);
+    assert!(clip(0).is_empty());
+}
+
+#[test]
 fn a_long_session_stays_bounded() {
     let mut buffer = buffer(10);
     play(&mut buffer, 0, 600);

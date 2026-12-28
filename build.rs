@@ -1,36 +1,22 @@
-//! Prepares the files the installer embeds and gives every Windows binary its
-//! icon, application manifest and version info.
+//! Gives every Windows binary its icon, application manifest and version info.
 
 use std::env;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const COPYRIGHT: &str = "Copyright 2026 reqonn and contributors. Parts by BioBuch. GPL-3.0-only";
 const COMMENTS: &str = "Open-source game clipper (GPL-3.0)";
 
-/// The programs the installer carries inside itself.
-const EMBEDDED_PROGRAMS: [&str; 2] = ["rewarp.exe", "rewarp-recorder.exe"];
-
 /// Each binary with the description Windows shows for it.
-const BINARIES: [(&str, &str); 3] = [
-    ("rewarp", "Rewarp"),
-    ("rewarp-recorder", "Rewarp Recorder"),
-    ("Rewarp-Setup", "Rewarp Setup"),
-];
+const BINARIES: [(&str, &str); 2] = [("rewarp", "Rewarp"), ("rewarp-recorder", "Rewarp Recorder")];
 
 const DEFAULT_PROGRAM_FILES: &str = r"C:\Program Files (x86)";
-const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let project = env_path("CARGO_MANIFEST_DIR");
     let out = env_path("OUT_DIR");
-
-    for name in EMBEDDED_PROGRAMS {
-        stage_program(&project.join("dist").join(name), &out.join(name));
-    }
 
     // Ask about the target, not the machine running this script: only Windows
     // programs can carry these resources.
@@ -38,6 +24,9 @@ fn main() {
         // Resources are cosmetic for a developer build, so a machine without
         // the Windows SDK gets a warning instead of a broken build.
         if let Err(reason) = add_resources(&project, &out) {
+            if env::var("PROFILE").as_deref() == Ok("release") {
+                panic!("Release binaries require an icon, manifest and version info: {reason}");
+            }
             println!("cargo:warning=Building without icon, manifest and version info: {reason}");
         }
     }
@@ -50,32 +39,14 @@ fn env_path(name: &str) -> PathBuf {
         .into()
 }
 
-fn watch(path: &Path) {
-    println!("cargo:rerun-if-changed={}", path.display());
-}
-
-/// Puts a program where the installer's `include_bytes!` looks for it.
-fn stage_program(source: &Path, target: &Path) {
-    watch(source);
-    let bytes = match fs::read(source) {
-        Ok(bytes) => bytes,
-        // The programs come from this same package, so on a first build they do
-        // not exist yet. An empty stand-in lets the installer compile anyway.
-        Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
-        // Any other error must stop the build, or a locked file would quietly
-        // produce an installer with nothing in it.
-        Err(error) => panic!("cannot read {}: {error}", source.display()),
-    };
-    write(target, &bytes).unwrap_or_else(|error| panic!("{error}"));
-}
-
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::write(path, bytes).map_err(|error| format!("cannot write {}: {error}", path.display()))
 }
 
 /// Compiles one resource file per binary and links each into its own binary.
 fn add_resources(project: &Path, out: &Path) -> Result<(), String> {
-    let icon = prepare_icon(&project.join("assets").join("icon.png"), out)?;
+    let icon = project.join("assets").join("icon.ico");
+    println!("cargo:rerun-if-changed={}", icon.display());
     let compiler = find_resource_compiler().ok_or("rc.exe from the Windows SDK was not found")?;
     let version = four_part_version(&env::var("CARGO_PKG_VERSION").unwrap_or_default());
 
@@ -85,7 +56,7 @@ fn add_resources(project: &Path, out: &Path) -> Result<(), String> {
     let mut compiled = Vec::new();
     for (binary, description) in BINARIES {
         let script = out.join(format!("{binary}.rc"));
-        let text = resource_script(binary, description, &version, icon.as_deref(), &manifest);
+        let text = resource_script(binary, description, &version, &icon, &manifest);
         write(&script, text.as_bytes())?;
         compiled.push((binary, compile(&compiler, &script)?));
     }
@@ -96,45 +67,6 @@ fn add_resources(project: &Path, out: &Path) -> Result<(), String> {
         println!("cargo:rustc-link-arg-bin={binary}={}", resource.display());
     }
     Ok(())
-}
-
-/// Turns the PNG into an .ico, or returns `None` when there is no usable PNG.
-fn prepare_icon(png_path: &Path, out: &Path) -> Result<Option<PathBuf>, String> {
-    watch(png_path);
-    let Ok(png) = fs::read(png_path) else {
-        return Ok(None);
-    };
-    if !png.starts_with(PNG_SIGNATURE) {
-        return Ok(None);
-    }
-    let ico_path = out.join("icon.ico");
-    write(&ico_path, &wrap_png_as_ico(&png)?)?;
-    Ok(Some(ico_path))
-}
-
-/// Windows accepts a PNG as is inside an .ico, so only a header is needed.
-fn wrap_png_as_ico(png: &[u8]) -> Result<Vec<u8>, String> {
-    const HEADER_SIZE: u32 = 6 + 16;
-    let png_size = u32::try_from(png.len()).map_err(|_| "the icon is too large")?;
-
-    let mut ico = Vec::new();
-    // File header: reserved, type 1 (icon), one image.
-    for field in [0u16, 1, 1] {
-        ico.extend(field.to_le_bytes());
-    }
-    // Width and height are single bytes, so 0 stands for 256. After them come
-    // the palette size (none) and a reserved byte.
-    ico.extend([0u8; 4]);
-    // One colour plane, 32 bits per pixel.
-    for field in [1u16, 32] {
-        ico.extend(field.to_le_bytes());
-    }
-    // How long the image is and where it starts.
-    for field in [png_size, HEADER_SIZE] {
-        ico.extend(field.to_le_bytes());
-    }
-    ico.extend(png);
-    Ok(ico)
 }
 
 /// Finds rc.exe in the newest installed Windows SDK that has one.
@@ -175,8 +107,6 @@ fn four_part_version(cargo_version: &str) -> String {
 }
 
 fn manifest_xml(version: &str) -> String {
-    // Without asInvoker, Windows guesses from the word "Setup" in the file name
-    // that the installer needs administrator rights and prompts for them.
     // dpiAware is for Windows versions that do not know dpiAwareness.
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -211,10 +141,10 @@ fn resource_script(
     binary: &str,
     description: &str,
     version: &str,
-    icon: Option<&Path>,
+    icon: &Path,
     manifest: &Path,
 ) -> String {
-    let icon_line = icon.map_or(String::new(), |path| format!("1 ICON {}\n", quoted(path)));
+    let icon_line = format!("1 ICON {}\n", quoted(icon));
     let manifest_path = quoted(manifest);
     let version_info = version_info(binary, description, version);
     // Resource type 24 is a manifest, and id 1 is the one Windows reads when it

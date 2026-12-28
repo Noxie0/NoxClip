@@ -1,6 +1,6 @@
 [package]
 name = "rewarp"
-version = "2.5.5"
+version = "2.5.6"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Lightweight Windows 11 native instant-replay capture daemon and ephemeral UI host"
@@ -17,9 +17,9 @@ path = "src/bin/rewarp/main.rs"
 name = "rewarp-recorder"
 path = "src/bin/rewarp_recorder/main.rs"
 
-[[bin]]
-name = "Rewarp-Setup"
-path = "src/bin/rewarp_installer/main.rs"
+[features]
+auto-clips = []
+dev = []
 
 [dependencies]
 ab_glyph = "0.2"
@@ -33,6 +33,8 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toml = "1.2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif"] }
+# The version already used by eframe, for its Windows message hook.
+winit = { version = "0.30", default-features = false }
 windows-core = "0.58"
 windows = { version = "0.58", features = [
     "Foundation_Numerics",
@@ -53,7 +55,6 @@ windows = { version = "0.58", features = [
     "Win32_System_ProcessStatus",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
-    "Win32_System_TaskScheduler",
     "Win32_System_Threading",
     "Win32_System_Time",
     "Win32_System_Diagnostics_ToolHelp",
@@ -78,7 +79,6 @@ windows = { version = "0.58", features = [
     "Win32_UI_Accessibility",
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",
-    "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",

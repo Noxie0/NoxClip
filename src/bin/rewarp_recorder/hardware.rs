@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+#[cfg(test)]
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -14,11 +15,12 @@ use rewarp::log;
 use rewarp::recorder::RecordingSpooler;
 
 use super::core::{hold, Core, DaemonCore};
-use super::lifecycle::{catching, sleep_unless_stopped, stopped, Claim};
+use super::lifecycle::{catching, sleep_unless_stopped, stopped, Claim, Signal, VIDEO_CHANGE};
 
 /// Asks the capture loop to let go of the encoder.
 pub(super) static PROBE_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// The capture loop's answer that it has.
+pub(super) static PROBE_READY: Signal = Signal::new();
 pub(super) static PROBE_CAPTURE_IDLE: AtomicBool = AtomicBool::new(false);
 
 const CAPTURE_LETS_GO_WITHIN: Duration = Duration::from_millis(1500);
@@ -152,14 +154,16 @@ pub(super) fn replay_budget(config: &AppConfig, dims: (u32, u32)) -> Room {
 /// hardware and settings. Capture pauses for some seconds, so never call this
 /// under a lock. False when nothing could be measured.
 pub(super) fn pause_capture_and_probe(hardware: &mut HardwareInfo, config: &mut AppConfig) -> bool {
-    Claim::take(&PROBE_ACTIVE).is_some_and(|claim| measure(&claim, hardware, config))
+    Claim::take(&PROBE_ACTIVE).is_some_and(|claim| measure(claim, hardware, config))
 }
 
 /// The capture stays paused for as long as the claim lives.
-fn measure(_paused: &Claim, hardware: &mut HardwareInfo, config: &mut AppConfig) -> bool {
+fn measure(claim: Claim, hardware: &mut HardwareInfo, config: &mut AppConfig) -> bool {
+    let _paused = claim.wake_on_release(&VIDEO_CHANGE);
+    VIDEO_CHANGE.wake();
     let give_up = Instant::now() + CAPTURE_LETS_GO_WITHIN;
     while !PROBE_CAPTURE_IDLE.load(Ordering::Acquire) && Instant::now() < give_up {
-        thread::sleep(Duration::from_millis(10));
+        PROBE_READY.wait(Some(give_up.saturating_duration_since(Instant::now())));
     }
     let (budget, h264_120fps) = probe_encode_budget(hardware);
     if budget == 0 {
@@ -323,8 +327,7 @@ fn measure_if_new(core: &Core, not_measurable: &mut Option<String>) {
         (claim, c.hardware.clone(), c.config.clone())
     };
     let card = hardware.measured_as();
-    let measured = catching(|| Ok(measure(&claim, &mut hardware, &mut config)));
-    drop(claim);
+    let measured = catching(|| Ok(measure(claim, &mut hardware, &mut config)));
     match measured {
         Ok(true) => {
             let mut c = hold(core);

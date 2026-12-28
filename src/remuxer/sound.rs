@@ -5,7 +5,7 @@ use std::cell::Cell;
 
 use crate::mf::MediaFoundation;
 
-use super::aac::AacEncoder;
+use super::aac::{AacEncoder, BEST_BYTES_PER_SEC};
 use super::pcm::TimelineTrack;
 use super::MIX_TRACK_NAME;
 use crate::config::{AppNames, APP_TRACKS};
@@ -30,7 +30,6 @@ pub(super) struct SoundTrack {
     pub name: String,
     pub is_mix: bool,
     layers: Vec<usize>,
-    bytes_per_sec: u32,
 }
 
 /// Older recordings do not say whose sound is on which track.
@@ -69,16 +68,15 @@ impl<'a> Sound<'a> {
             name: MIX_TRACK_NAME.to_owned(),
             is_mix: true,
             layers: (0..self.layers.len()).collect(),
-            bytes_per_sec: 24_000,
         }];
         let Some(names) = separate else { return out };
         for (i, (kind, _)) in self.layers.iter().enumerate() {
-            let (name, bytes_per_sec) = match kind {
-                PacketTrack::AppAudio(slot) => (track_name(names, *slot), 16_000),
-                PacketTrack::MicAudio => ("Microphone", 16_000),
-                _ => ("Game Audio", 24_000),
+            let name = match kind {
+                PacketTrack::AppAudio(slot) => track_name(names, *slot),
+                PacketTrack::MicAudio => "Microphone",
+                _ => "Game Audio",
             };
-            out.push(SoundTrack { name: name.to_owned(), is_mix: false, layers: vec![i], bytes_per_sec });
+            out.push(SoundTrack { name: name.to_owned(), is_mix: false, layers: vec![i] });
         }
         out
     }
@@ -133,7 +131,7 @@ impl<'a> Sound<'a> {
     ) -> Result<SoundFormat, String> {
         let gain = self.gain(track)?;
         let session = MediaFoundation::start().ok();
-        let mut aac = session.as_ref().and_then(|_| AacEncoder::new(track.bytes_per_sec));
+        let mut aac = session.as_ref().and_then(|_| AacEncoder::new(BEST_BYTES_PER_SEC));
         let mut pcm = Vec::new();
         let mut packets = Vec::new();
         self.pieces(&track.layers, |sum| {

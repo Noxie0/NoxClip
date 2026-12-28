@@ -1,4 +1,5 @@
 use super::*;
+use rewarp::config::WindowSettings;
 
 const fn rect(left: i32, top: i32, width: i32, height: i32) -> PxRect {
     PxRect { left, top, width, height }
@@ -17,6 +18,14 @@ fn two() -> [Monitor; 2] {
 
 fn exact(size: (i32, i32), corner: (i32, i32), monitors: &[Monitor]) -> Option<PxRect> {
     StartPlace::restore(Some(size), Some(corner), monitors).exact
+}
+
+/// Opens with what was saved for this window.
+fn opened(place: PxRect, maximized: Option<bool>, fullscreen: bool, monitors: &[Monitor]) -> StartPlace {
+    let mut config = AppConfig::default();
+    Left { normal: Some(place), ..Left::default() }.put_into(&mut config.window);
+    (config.window.maximized, config.window.fullscreen) = (maximized, fullscreen);
+    StartPlace::from_config(&config, monitors)
 }
 
 #[test]
@@ -87,14 +96,49 @@ fn moved_window_fits_a_smaller_screen() {
 
 #[test]
 fn sizes_that_are_not_real() {
-    // Saved while maximized by an older version, on either screen.
-    let full = |size, corner| StartPlace::restore(Some(size), Some(corner), &two());
-    assert_eq!(full((3840, 2100), (0, 0)), StartPlace::DEFAULT);
-    assert_eq!(full((3840, 2110), (0, 0)), StartPlace::DEFAULT);
-    assert_eq!(full((1920, 1032), (-1920, 300)), StartPlace::DEFAULT);
-    assert_eq!(full((300, 200), (0, 0)), StartPlace::DEFAULT);
+    assert_eq!(StartPlace::restore(Some((300, 200)), Some((0, 0)), &two()), StartPlace::DEFAULT);
     // Only one side too small.
     assert_eq!(exact((900, 200), (-1500, 400), &two()), Some(rect(-1500, 400, 900, 540)));
+}
+
+#[test]
+fn opens_maximized_and_in_full_screen_as_it_was_left() {
+    let normal = rect(200, 100, 1500, 1000);
+    for (maximized, fullscreen) in [(false, false), (true, false), (false, true), (true, true)] {
+        let place = opened(normal, Some(maximized), fullscreen, &two());
+        assert_eq!((place.maximized, place.fullscreen), (maximized, fullscreen));
+        assert_eq!(place.exact, Some(normal), "goes back to where it was");
+    }
+}
+
+#[test]
+fn older_versions_saved_a_maximized_window_as_a_large_one() {
+    let main = rect(960, 444, 1920, 1200);
+    let large = [
+        (rect(0, 0, 3840, 2100), main),
+        (rect(0, 0, 3840, 2110), main),
+        (rect(-1920, 300, 1920, 1032), rect(-1600, 416, 1280, 800)),
+    ];
+    for (place, normal) in large {
+        let start = opened(place, None, false, &two());
+        assert_eq!((start.maximized, start.exact), (true, Some(normal)), "on the screen it was on");
+        // Now it is one that somebody made so large.
+        assert_eq!(opened(place, Some(false), false, &two()).maximized, false);
+    }
+    let whole = rect(-1920, 300, 1920, 1032);
+    assert_eq!(opened(whole, Some(false), false, &two()).exact, Some(whole));
+    assert!(!opened(rect(200, 100, 1500, 1000), None, false, &two()).maximized);
+}
+
+#[test]
+fn a_window_larger_than_the_screen_is_made_to_fit() {
+    let screen = [monitor(rect(0, 0, 1920, 1080), 1.0, true)];
+    // As tall as the screen and hanging off its bottom.
+    assert_eq!(exact((1640, 1080), (167, 215), &screen), Some(rect(167, 0, 1640, 1032)));
+    assert_eq!(exact((2400, 700), (-300, 100), &screen), Some(rect(0, 100, 1920, 700)));
+    // Over two screens nothing of it is hidden.
+    let row = [screen[0], monitor(rect(1920, 0, 1920, 1080), 1.0, false)];
+    assert_eq!(exact((3000, 900), (300, 50), &row), Some(rect(300, 50, 3000, 900)));
 }
 
 #[test]
@@ -105,11 +149,23 @@ fn saved_corner_without_a_size() {
 }
 
 #[test]
-fn same_config_fields() {
-    let mut config = AppConfig::default();
-    remember(&mut config, rect(-1500, 400, 900, 600));
-    let place = StartPlace::from_config(&config, &two());
-    assert_eq!(place.exact, Some(rect(-1500, 400, 900, 600)));
+fn an_unknown_place_leaves_the_saved_one_alone() {
+    let mut window = WindowSettings { page: Some("Library".into()), ..Default::default() };
+    Left { normal: Some(rect(-1500, 400, 900, 600)), maximized: true, fullscreen: false }.put_into(&mut window);
+    let before = window.clone();
+    // Opened in full screen, and closed like that.
+    Left { normal: None, maximized: true, fullscreen: true }.put_into(&mut window);
+    assert_eq!(window, WindowSettings { fullscreen: true, ..before });
+}
+
+#[test]
+fn a_new_place_is_saved_once_it_stays() {
+    let (a, b) = (Left::default(), Left { maximized: true, ..Left::default() });
+    let mut settled = Settled::default();
+    let said: Vec<bool> = [(a, 0.0), (a, 1.0), (b, 1.5), (a, 2.5), (b, 3.0), (b, 4.9), (b, 5.1), (b, 9.0), (a, 9.5), (a, 11.6)]
+        .map(|(left, now)| settled.is_new(left, now))
+        .into();
+    assert_eq!(said, [false, false, false, false, false, false, true, false, false, true]);
 }
 
 #[test]

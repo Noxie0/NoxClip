@@ -243,7 +243,7 @@ impl Strips {
         let old = s.changed.iter().position(|c| c.2 != frame);
         let tex = match old.map(|i| s.changed.remove(i)) {
             Some((_, (mut tex, _), _)) => {
-                tex.set(data, TextureOptions::LINEAR);
+                rewarp::ui_kit::replace_picture(&mut tex, data, TextureOptions::LINEAR);
                 tex
             }
             None => ctx.load_texture("editor_still", data, TextureOptions::LINEAR),

@@ -12,8 +12,8 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
 use crate::ipc::{self, Request};
-use crate::win_ffi::{reg_delete_key, reg_delete_value, reg_set_string, reg_string};
-use crate::{compat, log};
+use crate::log;
+use crate::win_ffi::{open_windows_settings, reg_set_string, reg_string};
 
 const LINK: &str = "ms-screenclip:";
 /// Windows only shows a hint with this one.
@@ -28,24 +28,16 @@ fn command(recorder: &Path) -> String {
 }
 
 /// Whether Windows would start this very recorder, and not that of another
-/// Rewarp on the PC, as a portable one.
+/// Rewarp on the PC, as a portable one. Setup takes all of it back when it
+/// removes Rewarp.
 fn is_offered(recorder: &Path) -> bool {
     let now = reg_string(HKEY_CURRENT_USER, &format!(r"Software\Classes\{ID}\shell\open\command"), "");
     now.is_some_and(|now| now.eq_ignore_ascii_case(&command(recorder)))
 }
 
-/// Puts Rewarp on the list in the Windows settings. A portable copy only gets
-/// there once the user asks for it.
-pub fn offer_at_start() {
-    if let Ok(me) = std::env::current_exe() {
-        if !me.with_file_name("portable.flag").is_file() {
-            offer(&me);
-        }
-    }
-}
-
-/// Offers Rewarp to Windows. `recorder` is the program it is to start.
-pub fn offer(recorder: &Path) {
+/// Puts Rewarp on the list in the Windows settings. Only when
+/// the user asks for it. `recorder` is the program Windows is to start.
+fn offer(recorder: &Path) {
     if is_offered(recorder) && reg_string(HKEY_CURRENT_USER, APPS, "Rewarp").is_some() {
         return;
     }
@@ -70,21 +62,6 @@ pub fn offer(recorder: &Path) {
     if !all.iter().all(|(key, name, text)| reg_set_string(HKEY_CURRENT_USER, key, name, text)) {
         log::warn("screenshot", "Windows does not take Rewarp as an app for screenshots");
     }
-    tell_windows();
-}
-
-/// Nothing of it stays. Windows goes back to its own tool.
-pub fn withdraw(recorder: &Path) {
-    if !is_offered(recorder) {
-        return;
-    }
-    reg_delete_value(HKEY_CURRENT_USER, APPS, "Rewarp");
-    reg_delete_key(HKEY_CURRENT_USER, APP);
-    reg_delete_key(HKEY_CURRENT_USER, &format!(r"Software\Classes\{ID}"));
-    tell_windows();
-}
-
-fn tell_windows() {
     // SAFETY: this notice comes without data.
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
 }
@@ -96,6 +73,9 @@ pub fn is_chosen() -> bool {
 
 /// What Windows says about the app it opens now.
 fn current(what: ASSOCSTR) -> Option<String> {
+    // Without COM on this thread the answer may come from a part of Windows
+    // that another thread is just putting away.
+    let _com = crate::mf::Com::start();
     let mut text = [0_u16; 512];
     let mut length = text.len() as u32;
     // SAFETY: `length` is the room in `text`.
@@ -110,7 +90,7 @@ pub fn open_choice() {
         if let Ok(me) = std::env::current_exe() {
             offer(&me.with_file_name(ipc::RECORDER_EXE));
         }
-        compat::open_page(CHOICE);
+        open_windows_settings(CHOICE);
     });
 }
 
@@ -142,6 +122,7 @@ pub fn pass_on(mut args: impl Iterator<Item = String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::win_ffi::{reg_delete_key, reg_delete_value};
 
     fn asked(arg: &str) -> bool {
         is_asked(["--x", arg].map(str::to_owned).into_iter())
@@ -169,9 +150,10 @@ mod tests {
         assert!(is_offered(one) && !is_offered(other) && !is_chosen());
         let about = reg_string(HKEY_CURRENT_USER, APPS, "Rewarp").unwrap();
         assert_eq!(reg_string(HKEY_CURRENT_USER, &(about + r"\UrlAssociations"), "ms-screenclip").as_deref(), Some(ID));
-        withdraw(other);
-        assert!(is_offered(one), "that of another Rewarp stays");
-        withdraw(one);
+        // As Setup does.
+        reg_delete_value(HKEY_CURRENT_USER, APPS, "Rewarp");
+        reg_delete_key(HKEY_CURRENT_USER, APP);
+        reg_delete_key(HKEY_CURRENT_USER, &format!(r"Software\Classes\{ID}"));
         assert!(!is_offered(one) && reg_string(HKEY_CURRENT_USER, APPS, "Rewarp").is_none());
     }
 }

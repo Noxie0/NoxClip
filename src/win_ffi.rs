@@ -14,7 +14,6 @@ mod keys;
 mod monitors;
 mod registry;
 mod startup;
-pub mod tasks;
 mod timer;
 mod window;
 
@@ -27,17 +26,14 @@ pub use instance::*;
 pub use keys::*;
 pub use monitors::*;
 pub use registry::*;
-pub use startup::{
-    can_be_admin, is_elevated, is_start_with_windows_enabled, keep_from_starting, keep_start_with_windows, leave_admin_task,
-    remove_task_of, set_start_with_windows, start_as_admin, start_as_user, start_task_for, switched_in_windows, STARTUP_NAME,
-};
+pub use startup::{is_start_with_windows_enabled, set_start_with_windows};
 pub use timer::*;
 pub use window::*;
 
 // `clock`, `instance` and `monitors` take their names from here with
 // `use super::*`, so some of these imports have no user in this file.
 use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND, LPARAM, RECT, TRUE};
 use windows::Win32::Graphics::Gdi::{
@@ -57,8 +53,8 @@ use windows::Win32::System::LibraryLoader::{
 };
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentThread, GetProcessTimes, SetProcessWorkingSetSize,
-    SetThreadPriority, THREAD_PRIORITY, THREAD_PRIORITY_BELOW_NORMAL,
+    GetCurrentProcess, GetCurrentThread, GetProcessHandleCount, GetProcessTimes, SetThreadPriority,
+    THREAD_PRIORITY, THREAD_PRIORITY_BELOW_NORMAL,
 };
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -182,13 +178,6 @@ pub fn verbatim_path(path: &Path) -> PathBuf {
     OsString::from_wide(&wide).into()
 }
 
-/// Hands memory this process is not using right now back to Windows.
-pub fn trim_working_set() {
-    // SAFETY: takes only our own process handle and two numbers; the maximum
-    // value for both is the documented request to empty the working set.
-    let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
-}
-
 /// Memory this process has in RAM, in MiB; 0.0 if Windows does not say.
 pub fn current_process_ram_mb() -> f32 {
     memory_counters().map_or(0.0, |c| (c.working_set as f64 / (1024.0 * 1024.0)) as f32)
@@ -258,11 +247,28 @@ const TICKS_1601_TO_1970: i128 = 11_644_473_600 * 10_000_000;
 
 /// When this process was created, in 100 ns steps since 1601.
 fn process_creation_ticks() -> Option<u64> {
+    process_times().map(|times| times[0])
+}
+
+/// How long the processor has worked for this process, all cores together.
+pub fn processor_time() -> Duration {
+    process_times().map_or(Duration::ZERO, |[_, _, kernel, user]| Duration::from_nanos((kernel + user) * 100))
+}
+
+/// Created, ended, time in Windows and time in our own code, in 100 ns steps.
+fn process_times() -> Option<[u64; 4]> {
     let mut times = [FILETIME::default(); 4];
     let [created, ended, kernel, user] = &mut times;
     // SAFETY: four separate writable structs that outlive the call.
     unsafe { GetProcessTimes(GetCurrentProcess(), created, ended, kernel, user) }.ok()?;
-    Some(u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime))
+    Some(times.map(|t| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime)))
+}
+
+/// Windows' objects this process has open; 0 if unknown.
+pub fn handle_count() -> u32 {
+    let mut count = 0;
+    // SAFETY: `count` is writable and outlives the call.
+    unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) }.map_or(0, |()| count)
 }
 
 /// Where Windows is installed.

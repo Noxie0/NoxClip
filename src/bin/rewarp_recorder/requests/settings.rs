@@ -11,6 +11,7 @@ pub(super) fn set_source(core: &Core, source: Option<String>) -> Answer {
         // Another picture would not fit into the running recording.
         let recording = stop_recording_locked(&mut g);
         g.manual_source = source;
+        source_changed();
         g.forget_footage_names();
         if let Ok(mut sink) = g.packet_sink.lock() {
             sink.start_fresh = true;
@@ -93,6 +94,7 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
     let old = std::mem::replace(&mut g.config, new.clone());
     // Before the slow work below: by its end a hotkey may have changed them.
     g.save_settings();
+    source_changed();
     let changed = rewarp::report::settings_changes(&old, &new);
     if !changed.is_empty() {
         rewarp::log::info("settings", &changed);
@@ -124,13 +126,6 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
     }
     if hotkeys(&old) != hotkeys(&new) {
         post_to_tray(WM_REBIND_HOTKEYS);
-    }
-    if old.app.start_with_windows != new.app.start_with_windows {
-        if let Ok(exe) = std::env::current_exe() {
-            if let Err(e) = set_start_with_windows(new.app.start_with_windows, &exe) {
-                lock(core)?.push_event(e);
-            }
-        }
     }
     done(&mut *lock(core)?, lowered.unwrap_or_else(|| "Settings applied".to_owned()))
 }

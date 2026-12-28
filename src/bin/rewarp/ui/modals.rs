@@ -8,6 +8,7 @@ mod zoom_notice;
 pub use close_notice::render as render_close_notice;
 pub use encoder_warning::render as render_encoder_warning;
 pub use rename::render as render_rename;
+#[cfg(any(debug_assertions, feature = "dev", test))]
 pub(crate) use zoom_notice::hold_zoom_notice;
 pub use zoom_notice::render as render_zoom_notice;
 

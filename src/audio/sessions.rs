@@ -199,7 +199,7 @@ mod tests {
     #[ignore]
     fn live_sound_capture_stays_put() {
         let cfg = crate::config::AppConfig::default();
-        let mut m = super::super::AudioCaptureManager::new();
+        let mut m = super::super::AudioCaptureManager::new(std::sync::Arc::new(|| true));
         let start = Instant::now();
         let (mut packets, mut rebinds, mut loudest, mut shown) = (0, 0, 0, Instant::now());
         let mut route = None;
@@ -209,7 +209,7 @@ mod tests {
                 route = m.bound_route.clone();
                 rebinds += 1;
             }
-            for p in m.read(&cfg, crate::win_ffi::qpc_now_100ns()) {
+            for p in m.read(&cfg) {
                 packets += 1;
                 if p.track == crate::ring_buffer::PacketTrack::GameAudio {
                     let pcm = p.data.read().unwrap();
@@ -225,7 +225,7 @@ mod tests {
                 println!("recorded {loudest}, playing {playing:?}");
                 (loudest, shown) = (0, Instant::now());
             }
-            m.wait(16);
+            std::thread::sleep(Duration::from_millis(20));
         }
         let t = Instant::now();
         let scan = scan_sessions();
@@ -243,7 +243,7 @@ mod tests {
     #[ignore]
     fn live_ding_is_recorded() {
         let cfg = crate::config::AppConfig::default();
-        let mut m = super::super::AudioCaptureManager::new();
+        let mut m = super::super::AudioCaptureManager::new(std::sync::Arc::new(|| true));
         let start = Instant::now();
         let (mut peak, mut secs, mut mic, mut end, mut played) = (0, 0.0, 0.0, 0, false);
         while start.elapsed() < Duration::from_secs(4) {
@@ -252,7 +252,7 @@ mod tests {
                 played = true;
             }
             m.refresh(&cfg);
-            for p in m.read(&cfg, crate::win_ffi::qpc_now_100ns()) {
+            for p in m.read(&cfg) {
                 if p.track != crate::ring_buffer::PacketTrack::GameAudio {
                     mic += p.duration_100ns as f64 / 1e7;
                     continue;
@@ -263,7 +263,7 @@ mod tests {
                 let loud = p.data.read().unwrap().as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b).unsigned_abs()).max();
                 peak = peak.max(loud.unwrap_or(0));
             }
-            m.wait(16);
+            std::thread::sleep(Duration::from_millis(20));
         }
         println!("peak {peak}, {secs:.2} s of sound, {mic:.2} s of microphone, outputs {:?}", crate::audio::enumerate_output_devices());
         println!("inputs {:?}", crate::audio::enumerate_input_devices());

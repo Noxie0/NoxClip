@@ -79,7 +79,7 @@ pub fn prewarm_device() {
 /// this, clip previews and the viewer start in ~10-20 ms. Runs once.
 pub fn prewarm_video(path: &Path) {
     static DONE: AtomicBool = AtomicBool::new(false);
-    if DONE.swap(true, Ordering::AcqRel) || !path.exists() {
+    if DONE.swap(true, Ordering::AcqRel) {
         return;
     }
     let path = path.to_path_buf();

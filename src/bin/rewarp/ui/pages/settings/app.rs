@@ -138,12 +138,78 @@ pub(super) fn auto_delete_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) 
     );
 }
 
+#[derive(Default)]
+pub(crate) struct Startup {
+    on: Option<bool>,
+    checked: Option<f64>,
+    changing: bool,
+    pending: Option<std::sync::mpsc::Receiver<(bool, Option<&'static str>)>>,
+    notice: Option<&'static str>,
+}
+
+impl Startup {
+    fn ask(&mut self, ctx: &egui::Context, change: Option<bool>) {
+        let (send, receive) = std::sync::mpsc::channel();
+        self.pending = Some(receive);
+        self.changing = change.is_some();
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            use rewarp::win_ffi::{is_start_with_windows_enabled, open_windows_settings, set_start_with_windows};
+            let recorder = std::env::current_exe().unwrap_or_default().with_file_name(rewarp::ipc::RECORDER_EXE);
+            let result = change.map(|on| set_start_with_windows(on, &recorder));
+            let actual = is_start_with_windows_enabled(&recorder);
+            let notice = match result {
+                Some(Err(e)) => {
+                    rewarp::log::warn("startup", &e);
+                    Some("Couldn’t change startup settings.")
+                }
+                Some(Ok(())) if needs_windows(change, actual) => {
+                    open_windows_settings("ms-settings:startupapps");
+                    Some("Turn on Rewarp in Windows startup apps.")
+                }
+                _ => None,
+            };
+            let _ = send.send((actual, notice));
+            repaint.request_repaint();
+        });
+    }
+}
+
+fn needs_windows(change: Option<bool>, actual: bool) -> bool {
+    change == Some(true) && !actual
+}
+
 pub(super) fn start_with_windows_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
-    row(ui, "Start with Windows", tr_ui("Ready to clip as soon as you sign in."), |ui| {
-        if ui.add(Toggle::new(&mut state.snapshot.config.app.start_with_windows, color::ACCENT_DEFAULT)).changed() {
-            commit(state, now);
+    let startup = &mut state.settings.startup;
+    if let Some((on, notice)) = startup.pending.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        startup.pending = None;
+        startup.changing = false;
+        startup.checked = Some(now);
+        startup.on = Some(on);
+        if on || notice.is_some() {
+            startup.notice = notice;
+        }
+    }
+    let focused = ui.input(|i| i.events.contains(&egui::Event::WindowFocused(true)));
+    if startup.pending.is_none() && (focused || startup.checked.is_none_or(|t| now - t >= 2.0)) {
+        startup.ask(ui.ctx(), None);
+    }
+    let about = startup.notice.unwrap_or("Ready to clip as soon as you sign in.");
+    row(ui, "Start with Windows", tr_ui(about), |ui| {
+        let mut on = startup.on.unwrap_or_default();
+        let ready = startup.on.is_some() && !startup.changing && !rewarp::scripted::alone();
+        if ui.add_enabled(ready, Toggle::new(&mut on, color::ACCENT_DEFAULT)).changed() {
+            startup.ask(ui.ctx(), Some(on));
         }
     });
+}
+
+#[test]
+fn startup_settings_open_only_when_enabling_did_not_take_effect() {
+    assert!(needs_windows(Some(true), false));
+    assert!(!needs_windows(Some(true), true));
+    assert!(!needs_windows(Some(false), false));
+    assert!(!needs_windows(None, false));
 }
 
 /// Language picker, used in Settings and in setup.

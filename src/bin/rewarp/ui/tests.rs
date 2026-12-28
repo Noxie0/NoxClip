@@ -6,6 +6,8 @@ use crate::ui::viewer::tests::clip;
 use eframe::egui::{Event, FullOutput, Modifiers, PointerButton, RawInput, Shape};
 use rewarp::ipc::{ClipChange, Request};
 
+mod rest;
+
 pub fn context() -> egui::Context {
     let ctx = egui::Context::default();
     ctx.set_fonts(rewarp::ui_kit::fonts::definitions());

@@ -8,20 +8,24 @@
 //! Everything here is plain logic with tests; the recorder's `auto_clips`
 //! loop does the waiting and the saving.
 
+#[cfg(feature = "auto-clips")]
 pub mod gsi;
+#[cfg(feature = "auto-clips")]
 pub mod gsi_files;
+#[cfg(feature = "auto-clips")]
 pub mod league;
+#[cfg(feature = "auto-clips")]
 pub mod live_client;
+#[cfg(feature = "auto-clips")]
 pub mod matches;
 pub mod montage;
+#[cfg(feature = "auto-clips")]
 pub mod words;
 
+#[cfg(feature = "auto-clips")]
 use crate::config::AutoMoments;
 
-/// Not tried in enough real matches yet: until this is true nobody gets to see
-/// it, and the recorder leaves it off whatever the settings say.
-pub const IS_OUT: bool = false;
-
+#[cfg(feature = "auto-clips")]
 /// A game that tells us about kills itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoGame {
@@ -30,6 +34,7 @@ pub enum AutoGame {
     Dota2,
 }
 
+#[cfg(feature = "auto-clips")]
 impl AutoGame {
     /// From the name the game detector gives the game in front.
     pub fn of(display_name: &str) -> Option<Self> {
@@ -122,6 +127,7 @@ impl Highlight {
         !matches!(self, Self::Death | Self::RoundWin)
     }
 
+    #[cfg(feature = "auto-clips")]
     /// Whether the settings ask for a clip of this.
     pub fn wanted(self, moments: &AutoMoments) -> bool {
         match self {
@@ -135,57 +141,65 @@ impl Highlight {
     }
 }
 
-/// Clips are saved once nothing happened for this long, so a multikill
-/// becomes one clip.
-pub const QUIET_MS: u64 = 4_000;
-/// A clip is saved at the latest this long after its first highlight, so the
-/// replay buffer still holds the start.
-pub const LONGEST_MS: u64 = 12_000;
+#[cfg(feature = "auto-clips")]
+mod combine {
+    use super::Highlight;
 
-/// Puts highlights that come close together into one clip.
-#[derive(Debug, Default)]
-pub struct Combiner {
-    group: Option<Group>,
-}
+    /// Clips are saved once nothing happened for this long, so a multikill
+    /// becomes one clip.
+    pub const QUIET_MS: u64 = 4_000;
+    /// A clip is saved at the latest this long after its first highlight, so the
+    /// replay buffer still holds the start.
+    pub const LONGEST_MS: u64 = 12_000;
 
-#[derive(Debug, Clone, Copy)]
-struct Group {
-    first_ms: u64,
-    last_ms: u64,
-    best: Highlight,
-}
+    /// Puts highlights that come close together into one clip.
+    #[derive(Debug, Default)]
+    pub struct Combiner {
+        group: Option<Group>,
+    }
 
-impl Combiner {
-    pub fn push(&mut self, h: Highlight, at_ms: u64) {
-        match &mut self.group {
-            Some(g) => {
-                g.last_ms = g.last_ms.max(at_ms);
-                if h.rank() >= g.best.rank() {
-                    g.best = h;
+    #[derive(Debug, Clone, Copy)]
+    struct Group {
+        first_ms: u64,
+        last_ms: u64,
+        best: Highlight,
+    }
+
+    impl Combiner {
+        pub fn push(&mut self, h: Highlight, at_ms: u64) {
+            match &mut self.group {
+                Some(g) => {
+                    g.last_ms = g.last_ms.max(at_ms);
+                    if h.rank() >= g.best.rank() {
+                        g.best = h;
+                    }
                 }
+                None => self.group = Some(Group { first_ms: at_ms, last_ms: at_ms, best: h }),
             }
-            None => self.group = Some(Group { first_ms: at_ms, last_ms: at_ms, best: h }),
+        }
+
+        /// The highlight to save a clip of now, if its time has come. `tail_ms`:
+        /// how long the user wants recorded after the moment.
+        pub fn due(&mut self, now_ms: u64, tail_ms: u64) -> Option<Highlight> {
+            let g = self.group?;
+            let quiet = now_ms >= g.last_ms + QUIET_MS.max(tail_ms);
+            let long = now_ms >= g.first_ms + LONGEST_MS.max(tail_ms);
+            (quiet || long).then(|| {
+                self.group = None;
+                g.best
+            })
+        }
+
+        pub fn clear(&mut self) {
+            self.group = None;
         }
     }
-
-    /// The highlight to save a clip of now, if its time has come. `tail_ms`:
-    /// how long the user wants recorded after the moment.
-    pub fn due(&mut self, now_ms: u64, tail_ms: u64) -> Option<Highlight> {
-        let g = self.group?;
-        let quiet = now_ms >= g.last_ms + QUIET_MS.max(tail_ms);
-        let long = now_ms >= g.first_ms + LONGEST_MS.max(tail_ms);
-        (quiet || long).then(|| {
-            self.group = None;
-            g.best
-        })
-    }
-
-    pub fn clear(&mut self) {
-        self.group = None;
-    }
 }
 
-#[cfg(test)]
+#[cfg(feature = "auto-clips")]
+pub use combine::*;
+
+#[cfg(all(test, feature = "auto-clips"))]
 mod tests {
     use super::*;
 

@@ -43,6 +43,7 @@ fn notice_id() -> Id {
     Id::new("zoom_notice")
 }
 
+#[cfg(any(debug_assertions, feature = "dev", test))]
 /// Shows the pill as if the zoom had just changed, for screenshots.
 pub(crate) fn hold_zoom_notice(ctx: &egui::Context) {
     let until = ctx.input(|i| i.time) + SHOW_SECS;

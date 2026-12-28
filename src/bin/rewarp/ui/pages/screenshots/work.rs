@@ -14,7 +14,6 @@ use super::{names, Shot, LARGE};
 /// What the thread of the page is told to do. It ends with the page.
 pub(super) enum Job {
     List(PathBuf),
-    Small(PathBuf),
     Large(PathBuf),
     Copy(PathBuf),
     Delete(Vec<PathBuf>),
@@ -29,7 +28,6 @@ pub(super) enum Job {
 pub(super) enum Done {
     List(Vec<Shot>),
     Deleted(Vec<Shot>),
-    Small(PathBuf, Option<ColorImage>),
     Large(PathBuf, Option<ColorImage>),
     /// From here to there.
     Moved(PathBuf, PathBuf),
@@ -69,10 +67,6 @@ fn run(job: Job) -> Done {
         Job::List(folder) => {
             rewarp::screenshot::small::tidy();
             Done::List(shots_in(&folder))
-        }
-        Job::Small(path) => {
-            let small = rewarp::screenshot::small::of(&path).map(|p| pixels(&p));
-            Done::Small(path, small)
         }
         Job::Large(path) => {
             let large = read(&path, LARGE);
@@ -133,11 +127,8 @@ fn read(path: &Path, most: u32) -> Option<ColorImage> {
     if picture.width() > most || picture.height() > most {
         picture = picture.thumbnail(most, most);
     }
-    Some(pixels(&picture.into_rgba8()))
-}
-
-fn pixels(rgba: &image::RgbaImage) -> ColorImage {
-    ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw())
+    let rgba = picture.into_rgba8();
+    Some(ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
 }
 
 fn copy(path: &Path) -> bool {

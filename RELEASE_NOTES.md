@@ -1,18 +1,24 @@
-Bug fixes for hotkeys, recording, exports and screenshots.
+Better sound, faster app window, new Setup and fewer false positives.
+
+### New
+- New Setup and uninstaller
+- Message when another app already uses your hotkey
 
 ### Improved
-- Hotkeys like F8 work while holding Shift or Ctrl in games
-- Win + Shift + S opens Rewarp only if it is your default app for screenshots in Windows
-- Windows shortcuts can no longer be chosen as hotkeys
-- Games from the Microsoft Store can be added in Games settings
-- Message in the player when Windows needs an extension for HEVC or AV1 clips
+- App window uses less memory, processor and graphics power
+- Background noise reduction for the microphone
+- Microphone and app tracks in better quality
+- Bitrate in kbps instead of MB per clip in Video settings
+- Hotkeys no longer read the keyboard
+- Win + Shift + S is now set up in Screenshots settings
 
 ### Fixed
-- Flickering frames in recordings when the PC is very busy
-- Exporting several clips overwriting clips with the same name
-- Replay and microphone switching back on after changing a setting
-- Close button in the photo editor doing nothing while replay is on
-- Smaller bugs in the timeline, sound edits, downloads and setup
+- False positives on VirusTotal
+- Crackling and missing sound while the PC is busy
+- Distorted sound in loud clips
+- Microphones heard on only one side
+- App window opening small instead of maximized or in full screen
+- Possible fix for the PC slowing down while the app window is open
 
 **To install or update:** run `Rewarp-Setup-x64.exe` below, or click the bell in the app. Your clips and settings stay.
 

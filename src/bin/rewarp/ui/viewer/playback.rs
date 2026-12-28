@@ -4,32 +4,47 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use rewarp::ui_kit::show_picture;
+
 use super::*;
 
 /// How long the bar stays where it was let go, at most, until playing gets
 /// there. Otherwise it would flick back for a few frames.
 const HOLD_SECS: f64 = 0.8;
 
+/// How often the window looks after a playing clip, and while it is minimized
+/// and the clip can only be heard.
+const PLAYING_STEP: Duration = Duration::from_millis(50);
+const HEARD_STEP: Duration = Duration::from_millis(250);
+
 /// Returns whether the clip is loaded.
 pub(super) fn update_player(state: &mut RewarpUiState, f: &ViewerFrame) -> bool {
     let ready = state.player.decoder.as_ref().is_none_or(|d| d.preload_progress().0);
     let scrubbing = end_scrub_on_release(state, f);
     scrub::update(state, f, scrubbing);
+    let (front, minimized) = f.ctx.input(|i| (i.focused, i.viewport().minimized == Some(true)));
+    // Neither seen nor heard, it rests, and goes on from there.
+    let rests = minimized && state.player.gain() <= 0.0;
     if let Some(decoder) = &state.player.decoder {
         decoder.set_audio_gain(state.player.gain());
-        decoder.set_unfocused(!f.ctx.input(|i| i.focused));
-        decoder.set_playing(state.player.playing && !scrubbing);
+        decoder.set_unfocused(!front);
+        decoder.set_unseen(minimized);
+        decoder.set_playing(state.player.playing && !scrubbing && !rests);
     }
     take_image(state, f);
     if ready && state.player.playing && f.dur > 0.2 {
         follow(state, f, scrubbing);
     }
     let failed = state.player.decoder.as_ref().is_none_or(|d| d.open_failed());
-    let waiting = !ready || (!state.player.has_picture() && !failed);
-    if scrubbing || waiting {
-        f.ctx.request_repaint_after(Duration::from_millis(16));
-    } else if state.player.playing {
-        f.ctx.request_repaint_after(Duration::from_millis(50));
+    let waiting = !failed && (!ready || !state.player.has_picture());
+    let again = match () {
+        _ if rests || failed => None,
+        _ if minimized => Some(HEARD_STEP).filter(|_| state.player.playing),
+        _ if scrubbing || waiting => Some(Duration::from_millis(16)),
+        _ => Some(PLAYING_STEP).filter(|_| state.player.playing),
+    };
+    if let Some(after) = again {
+        f.ctx.request_repaint_after(after);
     }
     ready
 }
@@ -57,18 +72,12 @@ fn take_image(state: &mut RewarpUiState, f: &ViewerFrame) {
     let player = &mut state.player;
     let Some(decoder) = &player.decoder else { return };
     let Some(image) = decoder.take_latest_frame(&mut player.frame_seq) else { return };
-    if let Some(old) = player.frame.take().and_then(|old| Arc::try_unwrap(old).ok()) {
-        decoder.recycle_frame_pixels(old.pixels);
-    }
     let image = Arc::new(image);
-    let data = egui::ImageData::Color(image.clone());
-    // On whole pixels this is as sharp as no smoothing at all.
-    let filter = TextureOptions::LINEAR;
-    match &mut player.texture {
-        Some(texture) if texture.size() == image.size => texture.set(data, filter),
-        texture => *texture = Some(f.ctx.load_texture(format!("player_frame_{}", f.clip.id), data, filter)),
+    if let Some(old) = player.frame.replace(image.clone()) {
+        rewarp::player::recycle(old);
     }
-    player.frame = Some(image);
+    // On whole pixels this is as sharp as no smoothing at all.
+    show_picture(f.ctx, &mut player.texture, "player", image, TextureOptions::LINEAR);
 }
 
 /// Moves the playhead along with the decoder, and starts over at the end of

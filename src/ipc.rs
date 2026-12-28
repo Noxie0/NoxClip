@@ -1,8 +1,5 @@
-//! What the window, the installer and the recorder say to each other over the
-//! named pipe: one line of JSON each way.
-//!
-//! The installer may be older or newer than the recorder it talks to, so
-//! `State` and `Quit` must keep their exact wire form.
+//! What the window and the recorder say to each other over the named pipe: one
+//! line of JSON each way.
 
 mod pipe;
 mod start;
@@ -19,7 +16,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, WindowSettings};
 use crate::library::ExternalClipSource;
 
 pub const RECORDER_EXE: &str = "rewarp-recorder.exe";
@@ -53,22 +50,20 @@ pub struct TrimEdit {
     pub track_volumes: Vec<(usize, f32)>,
 }
 
-/// Something the window or the installer wants from the recorder.
+/// Something the window wants from the recorder.
 // `Settings` is far bigger than the rest, but a request lives only for the
 // moment between reading and answering it.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", content = "payload")]
 pub enum Request {
-    // These two are also said to, and by, other versions.
-    #[serde(rename = "GetSnapshot")]
     State,
-    #[serde(rename = "ShutdownDaemon")]
-    Quit,
     /// The state without the clip lists if they are still at this version.
     StateSince(u64),
 
     Settings(AppConfig),
+    /// How the window is now. It is only saved.
+    Window(WindowSettings),
     MeasureEncoder,
     Replay(bool),
     Microphone(bool),
@@ -131,8 +126,7 @@ impl Request {
     }
 }
 
-/// What the recorder says to a request. Other versions rely on `ok` and
-/// `message`.
+/// What the recorder says to a request.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Reply {
@@ -141,9 +135,6 @@ pub struct Reply {
     pub state: Option<RecorderState>,
     /// Clips of other programs, when asked for.
     pub found: Option<Vec<ExternalClipSource>>,
-    /// Only read: how a recorder from before 2.2 describes itself.
-    #[serde(rename = "snapshot", skip_serializing)]
-    pub former: Option<FormerState>,
 }
 
 impl Reply {
@@ -162,11 +153,6 @@ impl Reply {
 
 pub fn send_request(request: &Request) -> Result<Reply, String> {
     pipe::ask(pipe_name(), request, request.patience())
-}
-
-/// Talks to a recorder from before the app was renamed.
-pub fn send_request_to_old(request: &Request) -> Result<Reply, String> {
-    pipe::ask(crate::old_name::PIPE_NAME, request, request.patience())
 }
 
 /// Gives the recorder the settings while the window closes. It saves them.
@@ -190,29 +176,11 @@ mod tests {
     }
 
     #[test]
-    fn what_other_versions_say_keeps_its_wire_form() {
-        assert_eq!(json(&Request::State), r#"{"cmd":"GetSnapshot"}"#);
-        assert_eq!(json(&Request::Quit), r#"{"cmd":"ShutdownDaemon"}"#);
+    fn a_request_comes_back_from_json() {
+        assert_eq!(json(&Request::State), r#"{"cmd":"State"}"#);
         assert!(serde_json::from_str::<Request>(r#"{"cmd":"NotYetInvented"}"#).is_err());
         let there_and_back = json(&Request::Clip { id: 4, change: ClipChange::Title("a".into()) });
         assert_eq!(json(&serde_json::from_str(&there_and_back).unwrap()), there_and_back);
-    }
-
-    #[test]
-    fn the_answer_of_an_older_recorder_can_be_read() {
-        let read: Reply = serde_json::from_str(r#"{"ok":true,"message":"hi","snapshot":null}"#).unwrap();
-        assert!(read.ok && read.state.is_none() && read.former.is_none());
-        assert_eq!(read.message.as_deref(), Some("hi"));
-        let old = |recording| {
-            format!(r#"{{"ok":true,"message":null,"snapshot":{{"daemon_version":"2.1.2","clips":[1],"replay_on":true,"ring_buffer_bytes":0,"recording_active":{recording}}}}}"#)
-        };
-        for recording in [true, false] {
-            let read: Reply = serde_json::from_str(&old(recording)).unwrap();
-            assert_eq!(read.former.unwrap().is_busy(), recording);
-        }
-        // And it finds nothing strange in ours.
-        let ours = serde_json::to_value(Reply::with_state(RecorderState::default(), None)).unwrap();
-        assert!(ours["ok"] == true && ours.get("snapshot").is_none());
     }
 
     #[test]

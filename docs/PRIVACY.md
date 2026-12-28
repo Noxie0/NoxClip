@@ -14,6 +14,10 @@ every website, both see your IP address then. See
 Unless you turn off "Show activity on Discord", Rewarp tells the Discord app on your PC
 which game you are playing. Discord shows it on your profile.
 
+Rewarp does not read your keyboard. It registers your hotkeys with Windows, and
+Windows tells it when one of them is pressed. Only if you turn on push to talk
+does it check whether that one key is held down, while the microphone is recorded.
+
 ## Reports
 
 When you press **Report a problem** (or agree after a crash), Rewarp sends what

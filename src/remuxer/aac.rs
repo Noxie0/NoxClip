@@ -9,15 +9,17 @@ use crate::mf::{transforms, MediaFoundation};
 
 /// One AAC packet's worth of input: 1024 stereo s16 samples.
 const PACKET_BYTES: usize = 4096;
+/// 192 kbit/s, the best that Windows' encoder has.
+pub(super) const BEST_BYTES_PER_SEC: u32 = 24_000;
 
 /// A whole sound at once: its packets and the decoder setup. `None` when it is
 /// shorter than a packet or Windows has no encoder.
-pub(super) fn encode_aac(pcm: &[u8], bytes_per_sec: u32) -> Option<(Vec<Vec<u8>>, Vec<u8>)> {
+pub(super) fn encode_aac(pcm: &[u8]) -> Option<(Vec<Vec<u8>>, Vec<u8>)> {
     if pcm.len() < PACKET_BYTES {
         return None;
     }
     let _mf = MediaFoundation::start().ok()?;
-    let mut encoder = AacEncoder::new(bytes_per_sec)?;
+    let mut encoder = AacEncoder::new(BEST_BYTES_PER_SEC)?;
     let mut packets = Vec::new();
     encoder.push(pcm, &mut packets);
     encoder.finish(&mut packets);
@@ -26,7 +28,7 @@ pub(super) fn encode_aac(pcm: &[u8], bytes_per_sec: u32) -> Option<(Vec<Vec<u8>>
 
 /// A packet that is silent wherever it is put.
 pub(super) fn silent_aac_packet() -> Option<Vec<u8>> {
-    encode_aac(&[0; PACKET_BYTES * 4], 24_000)?.0.pop()
+    encode_aac(&[0; PACKET_BYTES * 4])?.0.pop()
 }
 
 /// Encodes 48 kHz stereo s16 sound to AAC packets of 1024 samples, as it comes

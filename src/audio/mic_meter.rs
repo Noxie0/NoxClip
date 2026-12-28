@@ -92,8 +92,8 @@ fn listen(s: &Shared, device: &str) {
         if idle > IDLE_AFTER.as_millis() as u64 {
             break;
         }
-        let peak = stream
-            .read(1.0)
+        let (pcm, _) = stream.read(1.0);
+        let peak = pcm
             .chunks_exact(2)
             .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])).abs() / 32768.0)
             .fold(0.0_f32, f32::max);

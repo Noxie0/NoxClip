@@ -15,13 +15,13 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, ReleaseCapture, SendInput, SetCapture, INPUT, INPUT_MOUSE, VK_ESCAPE, VK_RETURN,
+    RegisterHotKey, ReleaseCapture, SetCapture, UnregisterHotKey, HOT_KEY_MODIFIERS, VK_ESCAPE, VK_RETURN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ClipCursor, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
     GetMessageW, LoadCursorW, PostQuitMessage, RegisterClassW, SetCursor, SetForegroundWindow, SetLayeredWindowAttributes, SetTimer,
     SetWindowDisplayAffinity, ShowWindow, IDC_ARROW, IDC_CROSS, LWA_ALPHA, MSG, SW_SHOW, SW_SHOWNOACTIVATE, WA_INACTIVE,
-    WDA_EXCLUDEFROMCAPTURE, WM_ACTIVATE, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_KEYDOWN,
+    WDA_EXCLUDEFROMCAPTURE, WM_ACTIVATE, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
     WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
@@ -285,6 +285,29 @@ impl Overlay {
 thread_local! {
     static OPEN: RefCell<Option<Overlay>> = const { RefCell::new(None) };
     static OVER: Cell<bool> = const { Cell::new(false) };
+    /// Esc and Enter are ours although another window is in front.
+    static KEYS_ARE_OURS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Windows does not always give us the keyboard. Then it sends us these two
+/// while the bar is open.
+fn ask_for_keys(hwnd: HWND) {
+    if !KEYS_ARE_OURS.replace(true) {
+        for key in [VK_ESCAPE, VK_RETURN] {
+            // SAFETY: the window belongs to this thread. A key that somebody
+            // else has stays theirs.
+            let _ = unsafe { RegisterHotKey(hwnd, i32::from(key.0), HOT_KEY_MODIFIERS(0), u32::from(key.0)) };
+        }
+    }
+}
+
+fn give_keys_back(hwnd: HWND) {
+    if KEYS_ARE_OURS.replace(false) {
+        for key in [VK_ESCAPE, VK_RETURN] {
+            // SAFETY: as above.
+            let _ = unsafe { UnregisterHotKey(hwnd, i32::from(key.0)) };
+        }
+    }
 }
 
 /// A game or a message that takes the front just after the bar opened does not
@@ -337,10 +360,6 @@ fn show(origin: POINT, size: RECT) -> windows::core::Result<()> {
         if !cfg!(test) {
             // A game may hold the mouse in its window.
             let _ = ClipCursor(None);
-            // Windows lets a program come to the front that has just made
-            // an input, here a mouse that does not move.
-            let still = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
-            SendInput(&[still], size_of::<INPUT>() as i32);
             let _ = SetForegroundWindow(hwnd);
         }
         SetTimer(hwnd, 1, 15, None);
@@ -348,6 +367,7 @@ fn show(origin: POINT, size: RECT) -> windows::core::Result<()> {
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             DispatchMessageW(&message);
         }
+        give_keys_back(hwnd);
         let _ = DestroyWindow(hwnd);
     }
     Ok(())
@@ -484,25 +504,17 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, l
                 interrupted("another window came to the front");
             }
         }
-        WM_KEYDOWN if wparam.0 == usize::from(VK_ESCAPE.0) => done(),
-        WM_KEYDOWN if wparam.0 == usize::from(VK_RETURN.0) => whole_screen(),
+        WM_KEYDOWN | WM_HOTKEY if wparam.0 == usize::from(VK_ESCAPE.0) => done(),
+        WM_KEYDOWN | WM_HOTKEY if wparam.0 == usize::from(VK_RETURN.0) => whole_screen(),
         WM_SETCURSOR => {
             let on_bar = OPEN.with_borrow(|open| open.as_ref().is_some_and(Overlay::on_bar));
             // SAFETY: both are part of Windows.
             unsafe { SetCursor(LoadCursorW(None, if on_bar { IDC_ARROW } else { IDC_CROSS }).unwrap_or_default()) };
             return LRESULT(1);
         }
-        // Windows does not always give us the keyboard.
-        // SAFETY: these only ask.
         WM_TIMER if fading(hwnd) => {}
-        WM_TIMER if !cfg!(test) && unsafe { GetForegroundWindow() } != hwnd => {
-            let down = |key| unsafe { GetAsyncKeyState(i32::from(key)) } < 0;
-            if down(VK_ESCAPE.0) {
-                done();
-            } else if down(VK_RETURN.0) {
-                whole_screen();
-            }
-        }
+        // SAFETY: only asks.
+        WM_TIMER if !cfg!(test) && unsafe { GetForegroundWindow() } != hwnd => ask_for_keys(hwnd),
         WM_TIMER => {}
         // SAFETY: passes on what we got.
         _ => return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },

@@ -117,14 +117,6 @@ fn move_backups(from: &Path, to: &Path) {
     let _ = from.parent().map(fs::remove_dir);
 }
 
-/// For an uninstall that forgets everything. Whatever else is in the folder stays.
-pub fn delete_all(clips_root: &Path) {
-    let dir = backup_dir(clips_root);
-    for backup in backups_in(&dir) {
-        let _ = fs::remove_file(backup.path);
-    }
-    let _ = fs::remove_dir(dir);
-}
 
 fn rel(clips_root: &Path, file: &str) -> String {
     Path::new(file)
@@ -474,9 +466,5 @@ mod tests {
         assert!(!root.join(".rewarp").exists());
         assert_eq!(clips_root_of(&new.join(name)).as_deref(), Some(&*root));
         assert_eq!(clips_root_of(&root.join("elsewhere").join(name)), None);
-
-        fs::write(new.join("clip.mp4"), "mine").unwrap();
-        delete_all(&root);
-        assert!(!new.join(name).exists() && new.join("clip.mp4").exists());
     }
 }
