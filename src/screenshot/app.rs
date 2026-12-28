@@ -73,6 +73,9 @@ pub fn is_chosen() -> bool {
 
 /// What Windows says about the app it opens now.
 fn current(what: ASSOCSTR) -> Option<String> {
+    // Without COM on this thread the answer may come from a part of Windows
+    // that another thread is just putting away.
+    let _com = crate::mf::Com::start();
     let mut text = [0_u16; 512];
     let mut length = text.len() as u32;
     // SAFETY: `length` is the room in `text`.

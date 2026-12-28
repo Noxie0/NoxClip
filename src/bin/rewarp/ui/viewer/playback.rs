@@ -38,7 +38,7 @@ pub(super) fn update_player(state: &mut RewarpUiState, f: &ViewerFrame) -> bool 
     let failed = state.player.decoder.as_ref().is_none_or(|d| d.open_failed());
     let waiting = !failed && (!ready || !state.player.has_picture());
     let again = match () {
-        _ if rests => None,
+        _ if rests || failed => None,
         _ if minimized => Some(HEARD_STEP).filter(|_| state.player.playing),
         _ if scrubbing || waiting => Some(Duration::from_millis(16)),
         _ => Some(PLAYING_STEP).filter(|_| state.player.playing),

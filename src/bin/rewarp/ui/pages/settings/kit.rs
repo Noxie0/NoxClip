@@ -461,7 +461,6 @@ pub(super) fn hotkey_field(ui: &mut Ui, combo: &str, rebinding: bool) -> Respons
             text::caption(),
             color::TEXT_DIM,
         );
-        ui.ctx().request_repaint();
     } else {
         if unset {
             ui.painter().text(

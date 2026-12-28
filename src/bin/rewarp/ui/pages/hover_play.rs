@@ -125,7 +125,6 @@ pub(super) fn frame_for(
         hp.scrubbing = true;
         dec.set_playing(false);
         hp.pics.get_or_insert_with(|| ScrubPictures::open(ctx, clip, (want_w, want_w))).ask(ctx, hp.pos);
-        ctx.request_repaint_after(Duration::from_millis(16));
     } else if hp.scrubbing {
         hp.scrubbing = false;
         hp.landing = true;
