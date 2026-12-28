@@ -168,11 +168,12 @@ pub fn goes_on_as_admin() -> bool {
 /// is in this Setup; it is downloaded and used instead. `progress` goes from 0
 /// to 100. When it fails, the recorder that was closed for it runs again.
 ///
+/// The recorder runs afterwards if it did before; `start`: in any case.
 /// `force`: a NoxClip that runs is ended without a question.
-pub fn install(to: &Target, newer: Option<&ReleaseInfo>, progress: &AtomicU32, open: bool, force: bool) -> Result<(), String> {
+pub fn install(to: &Target, newer: Option<&ReleaseInfo>, progress: &AtomicU32, start: bool, force: bool) -> Result<(), String> {
     let recorder = to.path().join(RECORDER_EXE);
     let ran = !self_update::running_from(&recorder).is_empty();
-    let result = put_everything(to, newer, progress, open, force);
+    let result = put_everything(to, newer, progress, start || ran, force);
     if let Err(why) = &result {
         rewarp::log::error("installer", why);
         if ran && recorder.exists() && self_update::running_from(&recorder).is_empty() {
@@ -180,6 +181,15 @@ pub fn install(to: &Target, newer: Option<&ReleaseInfo>, progress: &AtomicU32, o
         }
     }
     result
+}
+
+/// Opens the NoxClip that was just installed, for when Setup is closed.
+pub fn open(to: &Target) {
+    let recorder = to.path().join(RECORDER_EXE);
+    if self_update::running_from(&recorder).is_empty() {
+        start_recorder(&recorder);
+    }
+    start_normally(&to.path().join(APP_EXE));
 }
 
 /// The task that old versions left starts it as administrator once more, which
@@ -238,7 +248,7 @@ pub fn force_quit_asked() {
     }
 }
 
-fn put_everything(to: &Target, newer: Option<&ReleaseInfo>, progress: &AtomicU32, open: bool, force: bool) -> Result<(), String> {
+fn put_everything(to: &Target, newer: Option<&ReleaseInfo>, progress: &AtomicU32, start: bool, force: bool) -> Result<(), String> {
     let step = |p| progress.store(p, Ordering::Release);
     let dir = to.dir.trim().trim_end_matches(['\\', '/']);
     if dir.is_empty() {
@@ -295,9 +305,8 @@ fn put_everything(to: &Target, newer: Option<&ReleaseInfo>, progress: &AtomicU32
         let _ = keep_from_starting(&recorder);
     }
     step(90);
-    start_recorder(&recorder);
-    if open {
-        start_normally(&app);
+    if start {
+        start_recorder(&recorder);
     }
     rewarp::log::info("installer", &format!("NoxClip {version} is in {}", dir.display()));
     step(100);

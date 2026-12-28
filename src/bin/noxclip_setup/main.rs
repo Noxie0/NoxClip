@@ -14,7 +14,7 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::{
@@ -38,7 +38,7 @@ const BAR_H: f32 = 44.0;
 /// NoxClip usually closes within this time.
 const CLOSES_WITHIN: Duration = Duration::from_secs(3);
 const LOST: &str = "Unsaved edits and the current replay are lost";
-/// Setup closes itself this long after it is done.
+/// After uninstalling, Setup closes itself after this long.
 const STAY_SECS: f64 = 20.0;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -78,6 +78,10 @@ struct Setup {
     newest: Newest,
     /// When removing: settings and backups stay.
     keep: bool,
+    /// Opens NoxClip when Setup is closed after installing.
+    run: bool,
+    /// What to open once the window is gone.
+    opens: Arc<Mutex<Option<Target>>>,
     /// Where the clips are, to say that they stay.
     clips: Option<String>,
     target: Target,
@@ -90,7 +94,7 @@ struct Setup {
 }
 
 impl Setup {
-    fn new(ctx: &Context, job: Job) -> Self {
+    fn new(ctx: &Context, job: Job, opens: Arc<Mutex<Option<Target>>>) -> Self {
         ctx.set_fonts(rewarp::ui_kit::fonts::definitions());
         ctx.style_mut(|s| {
             s.visuals = egui::Visuals::dark();
@@ -109,6 +113,8 @@ impl Setup {
             task: Task::Install,
             newest,
             keep: true,
+            run: true,
+            opens,
             clips,
             target: with_options(install::find_target()),
             phase: Phase::Ready,
@@ -140,7 +146,7 @@ impl Setup {
             let (job, keep) = (self.job, self.keep);
             move || {
                 let _ = tx.send(match job {
-                    Job::Install => install::install(&target, newer.as_ref(), &progress, true, force).map(|()| None),
+                    Job::Install => install::install(&target, newer.as_ref(), &progress, false, force).map(|()| None),
                     Job::Remove => install::uninstall(keep, &progress, force),
                 });
                 ctx.request_repaint();
@@ -282,7 +288,13 @@ impl Setup {
         waits && bottom(ui, force_button)
     }
 
-    fn done(&self, ui: &mut Ui, note: Option<&str>) -> bool {
+    /// What is opened after the window: nothing before all is in place.
+    fn to_open(&self) -> Option<Target> {
+        let installed = self.job == Job::Install && matches!(self.phase, Phase::Done { .. });
+        (installed && self.run).then(|| self.target.clone())
+    }
+
+    fn done(&mut self, ui: &mut Ui, note: Option<&str>) -> bool {
         if self.job == Job::Remove {
             title(ui, "NoxClip is uninstalled", note.unwrap_or("Your clips are still there"));
             return bottom(ui, |ui| ui.add(Button::secondary("Close").full_width()).clicked());
@@ -293,7 +305,8 @@ impl Setup {
             Task::Repair => "NoxClip is repaired",
         };
         title(ui, heading, &format!("Version {}", self.version()));
-        bottom(ui, |ui| ui.add(Button::accent("Done").full_width()).clicked())
+        toggle_row(ui, "Run NoxClip", &mut self.run);
+        bottom(ui, |ui| ui.add(Button::accent("Close").full_width()).clicked())
     }
 }
 
@@ -409,8 +422,11 @@ impl eframe::App for Setup {
         }
         let (mut close, mut force, mut again) = (false, false, false);
         if let Phase::Done { at, .. } = self.phase {
-            close = now - at > STAY_SECS;
-            ctx.request_repaint_after(Duration::from_millis(500));
+            // After installing it waits, as closing it opens NoxClip.
+            if self.job == Job::Remove {
+                close = now - at > STAY_SECS;
+                ctx.request_repaint_after(Duration::from_millis(500));
+            }
         }
 
         let frame = egui::Frame::none().fill(color::BG).inner_margin(Margin::same(space::XXL));
@@ -434,7 +450,10 @@ impl eframe::App for Setup {
                     Phase::Ready if self.job == Job::Remove => self.ready_to_remove(ui),
                     Phase::Ready => self.ready(ui),
                     Phase::Working { progress, .. } => force = self.working(ui, progress, waits),
-                    Phase::Done { note, .. } => close |= self.done(ui, *note),
+                    Phase::Done { note, .. } => {
+                        let note = *note;
+                        close |= self.done(ui, note);
+                    }
                     Phase::Failed(why) => {
                         let what = match (self.job, self.task) {
                             (Job::Remove, _) => "NoxClip was not uninstalled",
@@ -454,6 +473,10 @@ impl eframe::App for Setup {
                 }
             });
         });
+        // However the window is closed, also with Alt+F4.
+        if let Ok(mut opens) = self.opens.lock() {
+            *opens = self.to_open();
+        }
         if force {
             if let Phase::Working { closing, .. } = &mut self.phase {
                 // The job waits for the programs to be gone, and then goes on.
@@ -498,7 +521,7 @@ fn main() -> eframe::Result<()> {
     if asked(&["--silent", "--quiet", "/S"]) {
         let progress = AtomicU32::new(0);
         let done = match job {
-            Job::Install => install::install(&with_options(install::find_target()), newest().as_ref(), &progress, false, force),
+            Job::Install => install::install(&with_options(install::find_target()), newest().as_ref(), &progress, true, force),
             Job::Remove => install::uninstall(true, &progress, force).map(drop),
         };
         if let Err(why) = done {
@@ -522,5 +545,31 @@ fn main() -> eframe::Result<()> {
         viewport = viewport.with_position(at).with_active(false).with_taskbar(false);
     }
     let options = eframe::NativeOptions { viewport, centered: at.is_none(), ..Default::default() };
-    eframe::run_native("NoxClip Setup", options, Box::new(move |cc| Ok(Box::new(Setup::new(&cc.egui_ctx, job)))))
+    let opens = Arc::new(Mutex::new(None));
+    let shared = opens.clone();
+    let result = eframe::run_native("NoxClip Setup", options, Box::new(move |cc| Ok(Box::new(Setup::new(&cc.egui_ctx, job, shared)))));
+    let target = opens.lock().ok().and_then(|mut opens| opens.take());
+    if let Some(target) = target {
+        install::open(&target);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn noxclip_is_opened_only_after_installing_and_when_wanted() {
+        let mut setup = Setup::new(&Context::default(), Job::Remove, Arc::default());
+        assert!(setup.to_open().is_none());
+        setup.phase = Phase::Done { at: 0.0, note: None };
+        assert!(setup.to_open().is_none(), "it was removed");
+        setup.job = Job::Install;
+        assert!(setup.to_open().is_some());
+        setup.run = false;
+        assert!(setup.to_open().is_none());
+        (setup.run, setup.phase) = (true, Phase::Failed(String::new()));
+        assert!(setup.to_open().is_none(), "nothing is there");
+    }
 }

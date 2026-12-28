@@ -52,6 +52,7 @@ sounds switched on in the settings if you play that way.
 
 1. Download `NoxClip-Setup-x64.exe` from the [latest release](../../releases/latest).
 2. Start it and click **Install**. It needs no admin rights.
+3. NoxClip opens when you close Setup. Switch **Run NoxClip** off if you do not want that.
 
 If NoxClip is running, Setup closes it first. If it does not close, or a recording is running, Setup
 offers to force quit it.
