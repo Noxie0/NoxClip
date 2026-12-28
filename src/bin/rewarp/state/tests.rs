@@ -318,6 +318,17 @@ fn waiting_settings_survive_a_snapshot() {
 }
 
 #[test]
+fn waiting_settings_do_not_undo_the_place_of_the_window() {
+    let (mut state, recorder) = test_state();
+    state.link.unsent = Some(state.snapshot.config.clone());
+    let window = rewarp::config::WindowSettings { maximized: Some(true), ..Default::default() };
+    state.dispatch_ipc(Request::Window(window.clone()), 0.0);
+    assert!(matches!(recorder.next().request, Request::Window(sent) if sent == window));
+    assert_eq!(state.snapshot.config.window, window);
+    assert_eq!(state.link.unsent.unwrap().window, window);
+}
+
+#[test]
 fn settings_are_sent_once_they_settle() {
     let (mut state, recorder) = test_state();
     let ctx = egui::Context::default();

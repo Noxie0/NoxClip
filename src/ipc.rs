@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, WindowSettings};
 use crate::library::ExternalClipSource;
 
 pub const RECORDER_EXE: &str = "rewarp-recorder.exe";
@@ -62,6 +62,8 @@ pub enum Request {
     StateSince(u64),
 
     Settings(AppConfig),
+    /// How the window is now. It is only saved.
+    Window(WindowSettings),
     MeasureEncoder,
     Replay(bool),
     Microphone(bool),

@@ -4,8 +4,6 @@
 //! knows it.
 
 use super::monitor_rect;
-use crate::config::AppConfig;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, TRUE};
@@ -14,8 +12,8 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWINDOWATTRIBUTE,
 };
 use windows::Win32::Graphics::Gdi::{
-    ClientToScreen, MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST,
-    MONITOR_DEFAULTTONULL,
+    ClientToScreen, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -28,9 +26,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const MAIN_TITLE: &str = "Rewarp";
-
-/// Exists while fullscreen is on, so the next start notices a crash in it.
-const FULLSCREEN_MARKER: &str = ".fullscreen_active";
 
 /// Stand-ins for "maximised" and "restored" in scripted checks.
 const SCRIPTED_MAXIMIZED: (i32, i32) = (1920, 1032);
@@ -170,6 +165,27 @@ pub fn own_client_size() -> Option<(i32, i32)> {
     client_size(find_shown_window()?)
 }
 
+/// Where our maximized window goes when it is restored, as `(left, top, width,
+/// height)` in screen pixels. `None` unless it is maximized.
+pub fn own_restored_rect() -> Option<(i32, i32, i32, i32)> {
+    let hwnd = find_shown_window()?;
+    let r = maximized_placement(hwnd)?.rcNormalPosition;
+    let mut info =
+        MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: Windows checks both handles; the struct is writable and carries
+    // its own size.
+    let known = unsafe {
+        GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool()
+    };
+    // Windows counts these from the corner of the free part of the screen,
+    // which is another one with the taskbar at the top or on the left.
+    let (x, y) = match known {
+        true => (info.rcWork.left - info.rcMonitor.left, info.rcWork.top - info.rcMonitor.top),
+        false => (0, 0),
+    };
+    Some((r.left + x, r.top + y, r.right - r.left, r.bottom - r.top))
+}
+
 /// Where the content's top left corner is on the screen.
 pub fn own_client_origin() -> Option<(i32, i32)> {
     let hwnd = find_own_main_hwnd()?;
@@ -246,29 +262,30 @@ const FULLSCREEN_FRAME: Frame = Frame {
     border: 0xFFFF_FFFE,
 };
 
-/// True if the corners could be set. Windows 10 knows neither attribute.
-fn apply_frame(hwnd: HWND, frame: Frame) -> bool {
+/// Windows 10 knows neither attribute, and says so. That is fine.
+fn apply_frame(hwnd: HWND, frame: Frame) {
     set_dwm_value(hwnd, DWMWA_BORDER_COLOR, frame.border);
-    set_dwm_value(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, frame.corners)
+    set_dwm_value(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, frame.corners);
 }
 
-fn set_dwm_value(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: u32) -> bool {
+fn set_dwm_value(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: u32) {
     let size = std::mem::size_of::<u32>() as u32;
     // SAFETY: every attribute used here is a 4 byte number, and `value`
     // outlives the call.
-    unsafe { DwmSetWindowAttribute(hwnd, attribute, (&value as *const u32).cast(), size) }.is_ok()
+    let _ = unsafe { DwmSetWindowAttribute(hwnd, attribute, (&value as *const u32).cast(), size) };
 }
 
 /// Gives our window the look of Windows 11, and Windows' own animation when it
 /// is minimised or maximised.
 ///
-/// False until the window exists and Windows accepted; call it again then.
+/// False until the window can be found; call it again then.
 pub fn apply_win11_rounded_corners_to_active_window() -> bool {
     let Some(hwnd) = find_own_main_hwnd() else {
         return false;
     };
     set_dwm_value(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, 0);
-    apply_frame(hwnd, WINDOWED_FRAME)
+    apply_frame(hwnd, WINDOWED_FRAME);
+    true
 }
 
 /// Pixels of the fullscreen window that lie outside the screen, as left, top,
@@ -287,12 +304,7 @@ pub fn set_active_window_borderless_fullscreen(fullscreen: bool) -> bool {
     }
 }
 
-fn marker_path() -> PathBuf {
-    AppConfig::app_data_dir().join(FULLSCREEN_MARKER)
-}
-
 fn enter_fullscreen() -> bool {
-    let _ = std::fs::write(marker_path(), "1");
     let Some(hwnd) = find_own_main_hwnd() else {
         return false;
     };
@@ -320,7 +332,6 @@ fn enter_fullscreen() -> bool {
 }
 
 fn leave_fullscreen() -> bool {
-    let _ = std::fs::remove_file(marker_path());
     *lock(&PAD) = NO_PAD;
     let Some(hwnd) = find_own_main_hwnd() else {
         return false;
@@ -503,6 +514,7 @@ mod tests {
     fn without_a_window_nothing_is_reported() {
         assert!(find_own_main_hwnd().is_none());
         assert_eq!(own_window_rect(), None);
+        assert_eq!(own_restored_rect(), None);
         assert_eq!(own_client_origin(), None);
         assert_eq!(own_client_size(), None);
         assert!(!apply_win11_rounded_corners_to_active_window());

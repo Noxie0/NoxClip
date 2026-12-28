@@ -6,12 +6,13 @@ mod pace;
 
 use crate::state::RewarpUiState;
 use crate::ui::pages::{send_logs::SendLogs, whats_new::WhatsNew};
-use crate::window_place::{self, PxRect, StartPlace};
+use crate::window_place::{self, Left, PxRect, Settled, StartPlace};
 use crate::{dev, ui, Role};
 use eframe::egui::{self, ViewportCommand};
 use idle::{Idle, IdleStep};
-use rewarp::config::AppConfig;
+use rewarp::config::{AppConfig, WindowSettings};
 use rewarp::health::{self, Frames};
+use rewarp::ipc::Request;
 use rewarp::{player, screen, win_ffi};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -21,8 +22,6 @@ pub const TITLE: &str = "Rewarp";
 pub const PHOTO_TITLE: &str = rewarp::photo::WINDOW_TITLE;
 const PHOTO_SIZE: [f32; 2] = [1320.0, 840.0];
 
-/// Left behind when the program ended badly in fullscreen.
-const FULLSCREEN_MARKER: &str = ".fullscreen_active";
 
 /// How long closing waits for the recorder to take the last changes.
 const LAST_CHANGES: Duration = Duration::from_secs(8);
@@ -31,13 +30,17 @@ const LAST_CHANGES: Duration = Duration::from_secs(8);
 /// checked during this many frames.
 const PLACING_FRAMES: u32 = 3;
 
+/// The first is drawn before eframe shows the window. The second is on the
+/// screen for sure.
+const UNSEEN_FRAMES: u32 = 2;
+
 const FRAME_MARKS: [&str; 4] =
     ["frame 1 begins", "frame 2 begins", "frame 3 begins", "frame 4 begins"];
 
 pub fn run(role: Role, scripted: bool, setup_step: Option<usize>) {
     let for_photo = matches!(role, Role::Photo(_));
     let place = match for_photo {
-        true if scripted => StartPlace { size: dev::window_size().unwrap_or(PHOTO_SIZE), exact: None },
+        true if scripted => StartPlace { size: dev::window_size().unwrap_or(PHOTO_SIZE), ..StartPlace::DEFAULT },
         true => StartPlace::in_the_middle(PHOTO_SIZE, win_ffi::pointer_place(), &window_place::present_monitors()),
         false => start_place(scripted),
     };
@@ -73,21 +76,16 @@ pub fn run(role: Role, scripted: bool, setup_step: Option<usize>) {
 }
 
 fn start_place(scripted: bool) -> StartPlace {
-    let data_dir = AppConfig::app_data_dir();
-    let ended_badly = std::fs::remove_file(data_dir.join(FULLSCREEN_MARKER)).is_ok();
-    let mut place = if ended_badly {
-        StartPlace::DEFAULT
-    } else {
-        let config = AppConfig::load_from_dir(&data_dir);
-        StartPlace::from_config(&config, &window_place::present_monitors())
-    };
-    if let Some(size) = dev::window_size() {
-        place = StartPlace { size, exact: None };
+    let config = AppConfig::load_from_dir(&AppConfig::app_data_dir());
+    let saved = StartPlace::from_config(&config, &window_place::present_monitors());
+    if !scripted && dev::window_size().is_none() && !dev::maximized() {
+        return saved;
     }
-    if scripted || dev::maximized() {
-        place.exact = None;
+    StartPlace {
+        size: dev::window_size().unwrap_or(saved.size),
+        maximized: dev::maximized(),
+        ..StartPlace::DEFAULT
     }
-    place
 }
 
 /// The smallest size is not set here: eframe would work it out with the scale
@@ -101,9 +99,6 @@ fn viewport(size: [f32; 2]) -> egui::ViewportBuilder {
         .with_inner_size(size);
     if let Some(pos) = dev::window_pos() {
         viewport = viewport.with_position(pos).with_active(false).with_taskbar(false);
-    }
-    if dev::maximized() {
-        viewport = viewport.with_maximized(true);
     }
     viewport
 }
@@ -120,9 +115,10 @@ struct App {
     dev_log: bool,
     frame: u32,
     start: Option<PxRect>,
-    /// The last place while neither maximized nor fullscreen.
-    normal_place: Option<PxRect>,
-    is_normal: bool,
+    /// Still being drawn where nobody sees it.
+    unseen: bool,
+    left: Left,
+    settled: Settled,
     corners_done: bool,
     /// The display scale the smallest size was last set for.
     min_size_scale: f32,
@@ -175,6 +171,16 @@ impl App {
             state.first_run.step = step;
         }
 
+        // What crashed in full screen may do so again.
+        let fullscreen = place.fullscreen && state.pages.send_logs.is_none();
+        let unseen = (place.maximized || fullscreen) && window_place::show_unseen(place.maximized);
+        // Full screen has another edge, so this one comes first.
+        let corners_done = unseen && win_ffi::apply_win11_rounded_corners_to_active_window();
+        if unseen && fullscreen {
+            state.frame.fullscreen = win_ffi::set_active_window_borderless_fullscreen(true);
+            state.frame.fullscreen_applied = state.frame.fullscreen;
+        }
+
         Self {
             state,
             for_photo: photo.is_some(),
@@ -184,10 +190,11 @@ impl App {
             was_front: false,
             dev_log: scripted && dev::logging(),
             frame: 0,
-            start: place.exact,
-            normal_place: None,
-            is_normal: false,
-            corners_done: false,
+            start: place.exact.filter(|_| !unseen),
+            unseen,
+            left: Left { maximized: place.maximized, ..Left::default() },
+            settled: Settled::default(),
+            corners_done,
             min_size_scale: 0.0,
             idle: Idle::default(),
             limit: Default::default(),
@@ -216,12 +223,46 @@ impl App {
                 self.start = None;
             }
         }
-        self.keep_min_size(ctx);
-
-        self.is_normal = is_normal(ctx, &self.state);
-        if self.is_normal {
-            self.normal_place = window_place::current().or(self.normal_place);
+        if self.unseen {
+            if self.frame <= UNSEEN_FRAMES {
+                ctx.request_repaint();
+            } else {
+                window_place::let_see();
+                self.unseen = false;
+            }
         }
+        self.keep_min_size(ctx);
+        self.keep_place(ctx.input(|i| i.time));
+    }
+
+    fn look_where_it_is(&mut self) {
+        let frame = &self.state.frame;
+        self.left.fullscreen = frame.fullscreen;
+        // The window may be anywhere between two sizes while it changes.
+        let full = frame.fullscreen || self.state.viewer.fullscreen || frame.fullscreen_applied;
+        if !full && frame.motion.is_none() {
+            self.left.look();
+        }
+    }
+
+    /// Saves the place while the window runs, too: when the PC is shut down
+    /// there is no `on_exit`.
+    fn keep_place(&mut self, now: f64) {
+        self.look_where_it_is();
+        let ours = self.script.is_none() && !self.for_photo && self.state.link.answered;
+        if ours && self.settled.is_new(self.left, now) {
+            let window = self.window_to_save(&self.state.snapshot.config.window);
+            if window != self.state.snapshot.config.window {
+                self.state.dispatch_ipc(Request::Window(window), now);
+            }
+        }
+    }
+
+    fn window_to_save(&self, saved: &WindowSettings) -> WindowSettings {
+        let mut window = saved.clone();
+        self.left.put_into(&mut window);
+        window.page = Some(self.state.browsing.page.as_str().to_owned());
+        window
     }
 
     /// Zoom does not count: it must not make the smallest window larger.
@@ -268,15 +309,6 @@ impl App {
     }
 }
 
-fn is_normal(ctx: &egui::Context, state: &RewarpUiState) -> bool {
-    let special = ctx.input(|i| {
-        let window = i.viewport();
-        [window.fullscreen, window.maximized, window.minimized].contains(&Some(true))
-    });
-    // The window may be anywhere between two sizes while it changes.
-    let changing = state.frame.fullscreen || state.viewer.fullscreen || state.frame.motion.is_some();
-    !special && !changing && !state.frame.fullscreen_applied
-}
 
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -332,16 +364,13 @@ impl eframe::App for App {
             return;
         }
         // The window may have moved since the last frame.
-        let now = if self.is_normal { window_place::current() } else { None };
+        self.look_where_it_is();
         // The recorder may be busy; nobody should have to look at that.
         rewarp::win_ffi::hide_own_window();
         ui::editor::keep_draft(&self.state);
         self.state.finish_sending(LAST_CHANGES);
         let mut config = self.config_to_save();
-        if let Some(place) = now.or(self.normal_place) {
-            window_place::remember(&mut config, place);
-        }
-        config.window.page = Some(self.state.browsing.page.as_str().to_owned());
+        config.window = self.window_to_save(&config.window);
         // The recorder has a copy of its own, and would save that over ours.
         if self.state.link.answered && rewarp::ipc::hand_over_settings(config.clone()) {
             return;

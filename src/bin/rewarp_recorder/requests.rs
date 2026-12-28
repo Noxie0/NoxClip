@@ -93,6 +93,13 @@ fn answer(request: Request, core: &Core) -> Answer {
             plain(&mut hold(core))
         }
         Request::Settings(config) => settings::update(core, config),
+        Request::Window(window) => {
+            let mut c = hold(core);
+            c.config.window = window;
+            c.save_settings();
+            // The window knows already, and all clips are a lot to say.
+            Ok(Reply { ok: true, ..Reply::default() })
+        }
         Request::MeasureEncoder => {
             if hold(core).recording_wanted() {
                 return Err(STOP_RECORDING_FIRST.into());
@@ -334,6 +341,16 @@ mod tests {
         core.wait_for_saves();
         let saved = core.saved_settings();
         assert_eq!((saved.video.quality, saved.replay.on), (27, false));
+    }
+
+    #[test]
+    fn the_place_of_the_window_is_saved_and_nothing_else_changes() {
+        let core = TestCore::new();
+        let before = core.hold().config.clone();
+        let window = rewarp::config::WindowSettings { x: Some(-1700), maximized: Some(true), ..Default::default() };
+        assert!(ask(&core, Request::Window(window.clone())).ok);
+        core.wait_for_saves();
+        assert_eq!(core.saved_settings(), AppConfig { window, ..before });
     }
 
     /// The window still has the settings from before a hotkey was pressed.

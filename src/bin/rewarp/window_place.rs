@@ -1,9 +1,11 @@
-//! Where the window opens. Saved numbers are physical pixels on the whole
-//! desktop: the size of the window's inside and its top left corner.
+//! The window opens the way it was left. Saved numbers are physical pixels on
+//! the whole desktop: the size of the window's inside and its top left corner.
 
+mod left;
 mod screens;
 
-pub use screens::{move_window_to, present_monitors};
+pub use left::{Left, Settled};
+pub use screens::{let_see, move_window_to, present_monitors, show_unseen};
 
 use rewarp::config::AppConfig;
 
@@ -16,8 +18,6 @@ const DEFAULT_SIZE: [f32; 2] = [1280.0, 800.0];
 const GRAB_HEIGHT: f32 = 46.0;
 const GRAB_WIDTH: f32 = 40.0;
 
-/// Smaller than any size the window can have, so it is not a real one.
-const PLAUSIBLE_CLIENT: (i32, i32) = (800, 520);
 
 /// A rectangle in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +35,10 @@ impl PxRect {
 
     pub fn bottom(self) -> i32 {
         self.top.saturating_add(self.height)
+    }
+
+    fn area(self) -> i64 {
+        i64::from(self.width) * i64::from(self.height)
     }
 
     /// Width and height of the shared part, 0 when there is none.
@@ -86,15 +90,32 @@ pub struct StartPlace {
     /// The exact place, when one was saved. eframe cannot be told about it: it
     /// does not know the scale of the screen the window will be on.
     pub exact: Option<PxRect>,
+    /// Then the place is where the window goes when it is restored.
+    pub maximized: bool,
+    pub fullscreen: bool,
 }
 
 impl StartPlace {
-    pub const DEFAULT: Self = Self { size: DEFAULT_SIZE, exact: None };
+    pub const DEFAULT: Self =
+        Self { size: DEFAULT_SIZE, exact: None, maximized: false, fullscreen: false };
 
     pub fn from_config(config: &AppConfig, monitors: &[Monitor]) -> Self {
-        let size = config.window.width.zip(config.window.height);
-        let corner = config.window.x.zip(config.window.y);
-        Self::restore(size, corner, monitors)
+        let window = &config.window;
+        let size = window.width.zip(window.height);
+        let corner = window.x.zip(window.y);
+        let place = match (window.maximized, size) {
+            // Older versions did not say so, and some saved the size of the
+            // maximized window.
+            (None, Some(size)) if fills_a_screen(size, corner, monitors) => {
+                let there = corner.map_or((0, 0), |(x, y)| (x + size.0 / 2, y + size.1 / 2));
+                Self { maximized: true, ..Self::in_the_middle(DEFAULT_SIZE, there, monitors) }
+            }
+            (maximized, _) => Self {
+                maximized: maximized == Some(true),
+                ..Self::restore(size, corner, monitors)
+            },
+        };
+        Self { fullscreen: window.fullscreen, ..place }
     }
 
     /// In the middle of the screen with this point, a little smaller where that
@@ -105,12 +126,13 @@ impl StartPlace {
             (b.left..b.right()).contains(&of.0) && (b.top..b.bottom()).contains(&of.1)
         };
         let main = monitors.iter().find(|m| m.primary).or(monitors.first());
-        let Some((home, main)) = monitors.iter().find(has).or(main).zip(main) else { return Self { size: points, exact: None } };
+        let Some((home, main)) = monitors.iter().find(has).or(main).zip(main) else { return Self { size: points, ..Self::DEFAULT } };
         let long = |points: f32, most: i32| ((points * home.scale) as i32).min(most * 9 / 10);
         let (width, height) = (long(points[0], home.work.width), long(points[1], home.work.height));
         let left = home.work.left + (home.work.width - width) / 2;
         let top = home.work.top + (home.work.height - height) / 2;
-        Self { size: [width as f32 / main.scale, height as f32 / main.scale], exact: Some(PxRect { left, top, width, height }) }
+        let exact = Some(PxRect { left, top, width, height });
+        Self { size: [width as f32 / main.scale, height as f32 / main.scale], exact, ..Self::DEFAULT }
     }
 
     fn restore(size: Option<(i32, i32)>, corner: Option<(i32, i32)>, monitors: &[Monitor]) -> Self {
@@ -123,26 +145,21 @@ impl StartPlace {
             let size = size.map_or(DEFAULT_SIZE, |(w, h)| {
                 [(w as f32).clamp(min_w, 3840.0), (h as f32).clamp(min_h, 2160.0)]
             });
-            return Self { size, exact: None };
+            return Self { size, ..Self::DEFAULT };
         };
 
-        let home = match (corner, size) {
-            (Some((left, top)), _) => {
-                let (width, height) = size.unwrap_or((1, 1));
-                home_of(PxRect { left, top, width, height }, monitors).unwrap_or(main)
-            }
-            (None, _) => main,
-        };
+        let home = home_of(size, corner, monitors).unwrap_or(main);
         let px = |points: f32| (points * home.scale).floor() as i32;
         let (width, height) = size.unwrap_or((px(DEFAULT_SIZE[0]), px(DEFAULT_SIZE[1])));
-        if size.is_some() && fills(width, height, home.bounds) {
-            return Self::DEFAULT;
-        }
         let (width, height) = (width.max(px(min_w)), height.max(px(min_h)));
 
         let exact = corner.map(|(left, top)| {
             let rect = PxRect { left, top, width, height };
-            if can_be_grabbed(rect, home.scale, monitors) {
+            // One that is larger than the screen could not be moved into full
+            // view by hand.
+            let too_large = width > home.work.width || height > home.work.height;
+            let fine = !too_large || is_all_seen(rect, monitors);
+            if fine && can_be_grabbed(rect, home.scale, monitors) {
                 rect
             } else {
                 rect.moved_inside(home.work)
@@ -152,22 +169,36 @@ impl StartPlace {
             Some(rect) => (rect.width, rect.height),
             None => (width.min(main.work.width), height.min(main.work.height)),
         };
-        Self { size: [width as f32 / main.scale, height as f32 / main.scale], exact }
+        Self { size: [width as f32 / main.scale, height as f32 / main.scale], exact, ..Self::DEFAULT }
     }
 }
 
-/// The size of a maximized window, which older versions saved as the normal one.
-fn fills(width: i32, height: i32, screen: PxRect) -> bool {
-    width >= screen.width.max(1280) - 40 && height >= screen.height.max(720) - 60
+/// Whether this is the size of a maximized window.
+fn fills_a_screen(size: (i32, i32), corner: Option<(i32, i32)>, monitors: &[Monitor]) -> bool {
+    home_of(Some(size), corner, monitors).is_some_and(|home| {
+        let screen = home.bounds;
+        size.0 >= screen.width.max(1280) - 40 && size.1 >= screen.height.max(720) - 60
+    })
 }
 
-/// The screen with most of the window on it, or else the nearest one.
-fn home_of(rect: PxRect, monitors: &[Monitor]) -> Option<&Monitor> {
-    monitors.iter().min_by_key(|m| {
-        let (width, height) = rect.overlap(m.bounds);
-        let shared = i64::from(width) * i64::from(height);
-        (-shared, rect.distance_squared(m.bounds))
-    })
+/// The screen with most of the window on it, or else the nearest one. Without a
+/// corner it is the main one.
+fn home_of(size: Option<(i32, i32)>, corner: Option<(i32, i32)>, monitors: &[Monitor]) -> Option<&Monitor> {
+    let Some((left, top)) = corner else {
+        return monitors.iter().find(|m| m.primary).or(monitors.first());
+    };
+    let (width, height) = size.unwrap_or((1, 1));
+    let rect = PxRect { left, top, width, height };
+    monitors.iter().min_by_key(|m| (-shared(rect, m.bounds), rect.distance_squared(m.bounds)))
+}
+
+fn shared(rect: PxRect, area: PxRect) -> i64 {
+    let (width, height) = rect.overlap(area);
+    i64::from(width) * i64::from(height)
+}
+
+fn is_all_seen(rect: PxRect, monitors: &[Monitor]) -> bool {
+    monitors.iter().map(|m| shared(rect, m.work)).sum::<i64>() >= rect.area()
 }
 
 fn can_be_grabbed(rect: PxRect, scale: f32, monitors: &[Monitor]) -> bool {
@@ -179,21 +210,6 @@ fn can_be_grabbed(rect: PxRect, scale: f32, monitors: &[Monitor]) -> bool {
     })
 }
 
-/// The place of the normal window (the caller knows that it is not maximized or
-/// fullscreen). `None` while it is minimized.
-pub fn current() -> Option<PxRect> {
-    let (width, height) = rewarp::win_ffi::own_client_size()?;
-    let (left, top, ..) = rewarp::win_ffi::own_window_rect()?;
-    let real = width >= PLAUSIBLE_CLIENT.0 && height >= PLAUSIBLE_CLIENT.1;
-    real.then_some(PxRect { left, top, width, height })
-}
-
-pub fn remember(config: &mut AppConfig, place: PxRect) {
-    config.window.width = Some(place.width.max(MIN_SIZE[0] as i32));
-    config.window.height = Some(place.height.max(MIN_SIZE[1] as i32));
-    config.window.x = Some(place.left);
-    config.window.y = Some(place.top);
-}
 
 #[cfg(test)]
 mod tests;

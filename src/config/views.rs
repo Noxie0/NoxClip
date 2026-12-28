@@ -109,6 +109,8 @@ mod tests {
                 height: Some(600),
                 x: Some(-5),
                 y: Some(7),
+                maximized: Some(true),
+                fullscreen: true,
                 page: Some("Library".into()),
             },
             speed: crate::config::EncoderSpeed { pixels_per_sec: 5, measured_on: "GPU".into(), h264_at_120: true },
