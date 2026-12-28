@@ -55,6 +55,10 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
+      - name: Get Inno Setup
+        shell: pwsh
+        run: ./tools/get-inno-setup.ps1
+
       # Setup has the programs inside, so they are signed before it is made, and
       # the checksums come last of all.
       - name: Build the programs and Setup

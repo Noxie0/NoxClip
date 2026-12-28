@@ -1,4 +1,4 @@
-; Rewarp Setup, made with Inno Setup 6.7 (https://jrsoftware.org/isinfo.php):
+; Rewarp Setup, made with Inno Setup 7 (https://jrsoftware.org/isinfo.php):
 ;   ISCC.exe /DVersion=2.5.6 installer\setup.iss
 ; Takes the two programs from dist and writes dist\Rewarp-Setup-x64.exe.
 ;
@@ -36,8 +36,8 @@ PrivilegesRequired=lowest
 ; It guards an administrator's Setup. Rewarp would have it too when Setup starts
 ; it, and not get into a clips folder behind a link.
 RedirectionGuard=no
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+; For 64-bit Windows like Rewarp.
+SetupArchitecture=x64
 MinVersion=10.0.19041
 
 DefaultDirName={code:ProgramFolder}
