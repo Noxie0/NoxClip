@@ -51,7 +51,7 @@ use helpers::{
 use rewarp::ipc::Request;
 use rewarp::library::ClipRecord;
 use rewarp::ui_kit::theme::color;
-use viewer::format_file_size;
+use viewer::{format_file_size, format_kbps};
 use window_buttons::{window_ctrl_button, WindowButton};
 
 use layers::Layers;

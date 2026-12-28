@@ -538,16 +538,14 @@ pub(super) struct ChoiceTile<'a> {
     pub title: &'a str,
     /// Second half of the title, in a quieter colour ("60 fps").
     pub detail: &'a str,
-    /// At the bottom, below "Recommended" or the warning.
-    pub size: &'a str,
-    /// Why the choice may not suit this PC.
+    /// Why the choice may not suit this PC. At the bottom, like "Recommended".
     pub warning: Option<&'a str>,
     pub recommended: bool,
     pub selected: bool,
 }
 
 impl ChoiceTile<'_> {
-    pub(super) const HEIGHT: f32 = 112.0;
+    pub(super) const HEIGHT: f32 = 96.0;
 
     /// Text wraps, never cut off. The selected tile is lighter, with a tick.
     pub(super) fn show(&self, ui: &mut Ui, width: f32) -> Response {
@@ -568,16 +566,13 @@ impl ChoiceTile<'_> {
         let y = rect.top() + space::MD;
         let t = p.text(Pos2::new(x, y), Align2::LEFT_TOP, self.title, text::heading(), fg);
         p.text(Pos2::new(x, t.bottom() + 1.0), Align2::LEFT_TOP, self.detail, text::label(), quiet);
-        let size = p.layout(self.size.to_owned(), text::caption(), color::TEXT_MUTED, wrap);
-        let bottom = rect.bottom() - space::MD - size.size().y;
-        p.galley(Pos2::new(x, bottom), size, color::TEXT_MUTED);
         let note = match self.warning {
             Some(w) => Some((w, color::WARNING)),
             None => self.recommended.then_some(("Recommended", color::ACCENT_DEFAULT)),
         };
         if let Some((note, colour)) = note {
             let note = p.layout(tr_ui(note).to_owned(), text::caption(), colour, wrap);
-            p.galley(Pos2::new(x, bottom - 1.0 - note.size().y), note, colour);
+            p.galley(Pos2::new(x, rect.bottom() - space::MD - note.size().y), note, colour);
         }
         resp.on_hover_cursor(CursorIcon::PointingHand)
     }

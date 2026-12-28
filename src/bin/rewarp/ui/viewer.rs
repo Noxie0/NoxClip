@@ -166,6 +166,14 @@ pub(in crate::ui) fn format_file_size(bytes: u64) -> String {
     }
 }
 
+/// "16,000 kbps", the way recording programs and stream sites write a bitrate.
+pub(in crate::ui) fn format_kbps(kbps: u32) -> String {
+    match (kbps / 1000, kbps % 1000) {
+        (0, rest) => format!("{rest} kbps"),
+        (thousands, rest) => format!("{thousands},{rest:03} kbps"),
+    }
+}
+
 /// The video fills the lower part of the card, so only its bottom is rounded.
 fn video_rounding(radius: f32) -> Rounding {
     Rounding { nw: 0.0, ne: 0.0, sw: radius, se: radius }

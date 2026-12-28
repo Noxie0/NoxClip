@@ -13,10 +13,12 @@ use super::kit::{self, card, divider, row};
 use super::{commit, commit_soon};
 use crate::ui::pages::screens::recorded_size;
 use crate::state::{RewarpUiState};
-use crate::ui::tr_ui;
+use crate::ui::{format_kbps, tr_ui};
 
 pub(super) const SLIDER_W: f32 = 220.0;
 const VALUE_W: f32 = 64.0;
+/// Room for "150,000 kbps".
+const KBPS_W: f32 = 96.0;
 const GPU_MENU_W: f32 = 320.0;
 pub(super) const DD_W: f32 = 168.0;
 pub(super) const DEVICE_DD_W: f32 = 240.0;
@@ -121,14 +123,12 @@ pub(super) fn encoding(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
             });
         });
         divider(ui);
-        let mb = state.snapshot.config.estimated_clip_mb(recorded_size(ui, state, now));
-        let size = format!("{mb} MB {}.", tr_ui("per clip"));
         if rc.by_quality() {
             let best = VideoSettings::default().quality;
             let desc = if state.snapshot.config.video.quality == best {
-                format!("{} {size}", tr_ui("Lower is better quality."))
+                tr_ui("Lower is better quality.").to_owned()
             } else {
-                format!("{}: {best}. {size}", tr_ui("Recommended"))
+                format!("{}: {best}.", tr_ui("Recommended"))
             };
             let mut v = state.snapshot.config.video.quality as f32;
             row(ui, "CQ level", &desc, |ui| {
@@ -140,8 +140,8 @@ pub(super) fn encoding(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
             });
         } else {
             let video = &state.snapshot.config.video;
-            let best = recommended_mbps(video.resolution, video.fps);
-            let desc = format!("{}: {best} Mbps. {size}", tr_ui("Recommended"));
+            let best = format_kbps(recommended_mbps(video.resolution, video.fps) * 1000);
+            let desc = format!("{}: {best}.", tr_ui("Recommended"));
             bitrate_row(ui, state, now, "Bitrate", &desc, |video| &mut video.mbps);
         }
         if rc == RateControl::Cqp {
@@ -187,7 +187,7 @@ fn bitrate_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64, name: &str, des
     let mut v = *of(&mut state.snapshot.config.video) as f32;
     let range = *MBPS_RANGE.start() as f32..=*MBPS_RANGE.end() as f32;
     row(ui, name, desc, |ui| {
-        kit::value_label(ui, &format!("{} Mbps", v.round()), VALUE_W + 8.0);
+        kit::value_label(ui, &format_kbps(v.round() as u32 * 1000), KBPS_W);
         if kit::slider(ui, name, &mut v, range, SLIDER_W) {
             let video = &mut state.snapshot.config.video;
             *of(video) = v.round() as u32;
@@ -265,7 +265,6 @@ pub(super) fn quality_tiles(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
             let tile = kit::ChoiceTile {
                 title,
                 detail,
-                size: &format!("{} MB {}", cfg.estimated_clip_mb_at(res, fps), tr_ui("per clip")),
                 warning: match fits {
                     true => None,
                     false if state.snapshot.hardware.has_encoder() => Some("Heavy for this GPU"),
