@@ -38,27 +38,26 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now_secs: f64) {
         .filter(|t| now_unix - t.deleted_at_unix < state.snapshot.config.trash_retention_secs())
         .cloned()
         .collect();
-    widgets::above_scroll(ui, |ui| ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(RichText::new(tr_ui("Trash")).font(text::heading()).color(color::TEXT));
-            ui.label(
-                RichText::new(tr_ui("Deleted clips and screenshots wait here for a while."))
-                    .font(text::body())
-                    .color(color::TEXT_MUTED),
-            );
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = space::SM;
-            if (total + pictures + projects.len() > 0 || !trashed_folders.is_empty()) && ui.add(Button::danger(tr_ui("Empty trash"))).clicked() {
-                state.pages.confirm_empty_trash = true;
-            }
-            trash_days_control(ui, state, now_secs);
-            if !state.snapshot.library.trash.is_empty() {
-                library::game_filter_button(ui, state);
-            }
-        });
-    }));
+    widgets::above_scroll(ui, |ui| {
+        let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::hover());
+        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(Layout::right_to_left(Align::Center)));
+        right.spacing_mut().item_spacing.x = space::SM;
+        if total + pictures + projects.len() > 0 || !trashed_folders.is_empty() {
+            state.pages.confirm_empty_trash |= right.add(Button::danger(tr_ui("Empty trash"))).clicked();
+            state.pages.confirm_restore_all |= right.add(Button::secondary(tr_ui("Restore all"))).clicked();
+        }
+        trash_days_control(&mut right, state, now_secs);
+        if !state.snapshot.library.trash.is_empty() {
+            library::game_filter_button(&mut right, state);
+        }
+        let p = ui.painter();
+        p.text(r.left_top(), Align2::LEFT_TOP, tr_ui("Trash"), text::heading(), color::TEXT);
+        // In a small window the buttons need the room.
+        let line = p.layout_no_wrap(tr_ui("Deleted clips and screenshots wait here for a while.").to_owned(), text::body(), color::TEXT_MUTED);
+        if r.left() + line.size().x + space::LG <= right.min_rect().left() {
+            p.galley(Pos2::new(r.left(), r.bottom() + 1.5 - line.size().y), line, color::TEXT_MUTED);
+        }
+    });
     ui.add_space(space::LG);
     let section = library::sections(ui, state, &[(Section::Folders, trashed_folders.len()), (Section::Clips, list.len()), (Section::Screenshots, pictures), (Section::Projects, projects.len())]);
     let some_projects = !projects.is_empty() && section.shows(Section::Projects);
@@ -117,6 +116,19 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now_secs: f64) {
 
     folder_menu(ui.ctx(), state, now_secs);
 
+    if state.pages.confirm_restore_all {
+        let ask = ConfirmDialog::new("page_restore_all", tr_ui("Restore everything?"), tr_ui("Everything in the Trash goes back to where it was."))
+            .confirm(tr_ui("Restore all"))
+            .cancel(tr_ui("Cancel"))
+            .show(ui.ctx());
+        if ask == DialogOutcome::Confirmed {
+            restore_all(state, &trashed_folders, now_secs);
+            for p in &projects {
+                state.pages.projects.take_deleted(&p.id, true);
+            }
+        }
+        state.pages.confirm_restore_all = ask == DialogOutcome::Open;
+    }
     if state.pages.confirm_empty_trash {
         let msg = if pictures + projects.len() > 0 {
             tr_ui("Everything in it will be deleted from your PC. This can't be undone.").to_owned()
@@ -324,6 +336,20 @@ pub(super) fn confirm(ctx: &egui::Context, state: &mut RewarpUiState, now_secs: 
     }
 }
 
+/// Folders come first: they take their clips with them.
+fn restore_all(state: &mut RewarpUiState, folders: &[rewarp::config::TrashedFolder], now_secs: f64) {
+    for folder in folders {
+        folders::restore(state, &folder.name, now_secs);
+    }
+    let clips = state.snapshot.library.trash.iter().map(|c| c.id).collect();
+    state.change_clips(clips, ClipChange::OutOfTrash, now_secs);
+    let pictures: Vec<_> = state.pages.screenshots.deleted().iter().map(screenshots::Shot::place).collect();
+    if !pictures.is_empty() {
+        state.pages.screenshots.restore(pictures);
+    }
+    state.banner = Some((tr_ui("Everything restored").to_owned(), now_secs));
+}
+
 /// Puts the clips that were deleted along with a folder back in the library.
 pub(super) fn restore_clips(state: &mut RewarpUiState, ids: &[i64], now_secs: f64) {
     let there = state.snapshot.library.trash.iter().map(|c| c.id).filter(|id| ids.contains(id)).collect();
@@ -373,5 +399,33 @@ fn trash_days_control(ui: &mut Ui, state: &mut RewarpUiState, now_secs: f64) {
     if let Some(d) = widgets::stepper(ui, Id::new("page_trash_days"), s, &label, next(false).is_some(), next(true).is_some()).and_then(next) {
         state.snapshot.config.library.trash_days = d;
         state.push_config_update(now_secs);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::viewer::tests::clip;
+    use rewarp::config::{TrashedFolder, TrashedSubfolder};
+
+    #[test]
+    fn everything_comes_back_to_where_it_was() {
+        let mut state = RewarpUiState::for_tests();
+        state.snapshot.config.library.folders = vec!["Old".into()];
+        state.snapshot.library.clips = vec![clip(1)];
+        state.snapshot.library.trash = (2..=5).map(clip).collect();
+        let folder = |name: &str, clip_ids: Vec<i64>, with_clips| TrashedFolder { name: name.into(), clip_ids, deleted_at_unix: 1, subfolders: vec![], with_clips };
+        let sub = TrashedSubfolder { path: "Aces".into(), clip_ids: vec![4] };
+        let folders = [TrashedFolder { subfolders: vec![sub], ..folder("Best", vec![2, 3], true) }, folder("Fun", vec![1], false)];
+        state.snapshot.config.library.trashed = folders.to_vec();
+
+        restore_all(&mut state, &folders, 0.0);
+        let library = &state.snapshot.library;
+        let mut places: Vec<_> = library.clips.iter().map(|c| (c.id, c.collection.as_deref())).collect();
+        places.sort();
+        assert_eq!(places, [(1, Some("Fun")), (2, Some("Best")), (3, Some("Best")), (4, Some("Best/Aces")), (5, None)]);
+        assert!(library.trash.is_empty() && state.snapshot.config.library.trashed.is_empty());
+        assert_eq!(state.snapshot.config.library.folders, ["Old", "Best", "Best/Aces", "Fun"]);
+        assert_eq!(state.banner.as_ref().map(|(words, _)| words.as_str()), Some("Everything restored"));
     }
 }

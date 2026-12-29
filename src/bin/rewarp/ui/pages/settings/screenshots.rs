@@ -21,13 +21,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     card(ui, "Capture", |ui| {
         default_app_row(ui, now);
         divider(ui);
-        // The window opens from the Start menu, where the Store allows one entry.
-        let (name, about) = if rewarp::store::is_store_app() {
-            ("Toolbar style", "The bar at the top while you take a screenshot.")
-        } else {
-            ("Snipping tool style", "For the toolbar and the Snipping Tool window.")
-        };
-        row(ui, name, tr_ui(about), |ui| {
+        row(ui, "Snipping tool style", tr_ui("The bar at the top while you take a screenshot."), |ui| {
             let options = SnipBar::ALL.map(|b| (b, b.label()));
             if let Some(chosen) = kit::segmented(ui, "snip_bar", &options, state.snapshot.config.screenshots.bar) {
                 state.snapshot.config.screenshots.bar = chosen;

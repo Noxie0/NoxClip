@@ -88,11 +88,11 @@ pub(super) fn render(ui: &mut Ui, state: &mut RewarpUiState) {
     if state.pages.projects.shown.is_empty() {
         if ready {
             ui.add_space(space::XXL * 4.0);
-            ui.vertical_centered(|ui| {
+            widgets::above_scroll(ui, |ui| ui.vertical_centered(|ui| {
                 ui.label(RichText::new(tr_ui("No projects yet")).font(text::title()).color(color::TEXT));
                 ui.add_space(space::XS);
                 ui.label(RichText::new(tr_ui("Open a clip in the editor and change something.")).font(text::body()).color(color::TEXT_MUTED));
-            });
+            }));
         }
     } else {
         widgets::page_scroll(ui, "page_projects", |ui| grid(ui, state));

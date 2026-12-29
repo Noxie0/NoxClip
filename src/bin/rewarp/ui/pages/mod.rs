@@ -93,6 +93,7 @@ pub struct PagesState {
     pub quality_open: bool,
     /// "Empty trash" waiting for confirmation.
     pub confirm_empty_trash: bool,
+    pub confirm_restore_all: bool,
     /// Inline "new folder" name being typed in the library panel.
     /// Folder being renamed: (current name, edit buffer).
     pub rename_folder: Option<(String, String)>,

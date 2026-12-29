@@ -77,6 +77,15 @@ pub(in crate::ui) fn fit(ui: &Ui, s: &str, font: FontId, max_w: f32) -> String {
     super::super::fit_text_width(ui.painter(), s, font, max_w)
 }
 
+/// Facts in a row with dots between them, as many as fit. The first `least` of
+/// them are always there, if need be cut.
+pub(in crate::ui) fn facts(ui: &Ui, facts: &[&str], least: usize, font: FontId, max_w: f32) -> String {
+    let line = |n: usize| facts[..n].join("  \u{b7}  ");
+    let fits = |n: &usize| ui.painter().layout_no_wrap(line(*n), font.clone(), color::TEXT).size().x <= max_w;
+    let n = (least + 1..=facts.len()).rev().find(fits).unwrap_or(least.min(facts.len()));
+    fit(ui, &line(n), font, max_w)
+}
+
 fn keycap_font() -> FontId {
     FontId::new(12.5, FontFamily::Name(rewarp::ui_kit::theme::SEMIBOLD.into()))
 }

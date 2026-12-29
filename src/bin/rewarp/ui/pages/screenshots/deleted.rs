@@ -26,11 +26,11 @@ impl Screenshots {
         self.ask(Job::Forever(paths));
     }
 
-    fn restore(&mut self, path: PathBuf) {
+    pub(in crate::ui::pages) fn restore(&mut self, paths: Vec<PathBuf>) {
         if let Some(list) = &mut self.deleted {
-            list.retain(|s| s.path != path);
+            list.retain(|s| !paths.contains(&s.path));
         }
-        self.ask(Job::Restore(path));
+        self.ask(Job::Restore(paths));
     }
 }
 
@@ -84,7 +84,7 @@ fn tile(ui: &mut Ui, state: &mut RewarpUiState, shot: &Shot, r: Rect, pic_h: f32
         tile::edge(ui, id, r, over);
     }
     match restore_or_delete(ui, Pos2::new(place.right() - 8.0, place.top() + 22.0), id.with("do"), over, true) {
-        Some(true) => state.pages.screenshots.restore(shot.path.clone()),
+        Some(true) => state.pages.screenshots.restore(vec![shot.path.clone()]),
         Some(false) => state.pages.forever = Some(Forever::Screenshot(shot.path.clone())),
         None if resp.clicked() || resp.secondary_clicked() => {
             if let Some(at) = resp.interact_pointer_pos() {
@@ -115,7 +115,7 @@ fn menu(ctx: &egui::Context, state: &mut RewarpUiState) {
     forget_menu(ctx, Id::new(MENU));
     page.menu = None;
     match act {
-        Some(true) => page.restore(path),
+        Some(true) => page.restore(vec![path]),
         Some(false) => state.pages.forever = Some(Forever::Screenshot(path)),
         None => {}
     }
