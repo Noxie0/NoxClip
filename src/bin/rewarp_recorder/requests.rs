@@ -272,8 +272,9 @@ pub(super) fn post_to_tray(message: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{one_at_a_time, TestCore};
+    use super::super::testing::{one_at_a_time, record_secs, TestCore};
     use super::*;
+    use rewarp::ipc::TrimEdit;
 
     fn ask(core: &TestCore, request: Request) -> Reply {
         handle_ipc_request(request, &core.arc())
@@ -323,6 +324,37 @@ mod tests {
         let snapshot = restored.state.unwrap();
         assert_eq!((snapshot.library.clips.len(), snapshot.library.undo), (1, None));
         assert_eq!(core.hold().pending_tags, [id]);
+    }
+
+    #[test]
+    fn an_edited_copy_gets_a_name_nothing_has() {
+        let _turn = one_at_a_time();
+        let core = TestCore::new();
+        toggle_recording(&core.arc()).unwrap();
+        record_secs(&core, 1080, 0, 4);
+        toggle_recording(&core.arc()).unwrap();
+        core.wait_for_saves();
+        let id = core.hold().snapshot().library.clips[0].id;
+        ask(&core, Request::Clip { id, change: ClipChange::Title("It failed again".into()) });
+        let edit = TrimEdit {
+            id,
+            start_secs: 0.0,
+            end_secs: 2.0,
+            overwrite: false,
+            muted_audio_tracks: vec![],
+            cut_ranges: vec![],
+            audio_mute_ranges: vec![],
+            track_volumes: vec![],
+        };
+        // Within a second.
+        for copies in 1..=3 {
+            let saved = ask(&core, Request::SaveEdit(edit.clone()));
+            assert_eq!(message(&saved), "Saved as a new clip", "a title can sound like an error");
+            let clips = saved.state.unwrap().library.clips;
+            assert_eq!(clips.len(), 1 + copies);
+            assert!(clips.iter().all(|clip| Path::new(&clip.file).is_file()));
+            assert_eq!(clips.iter().filter(|clip| clip.title == "It failed again (Trim)" && clip.secs == 2.0).count(), copies);
+        }
     }
 
     #[test]

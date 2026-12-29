@@ -5,9 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::edit::{edit_with, STILL_SAVING, TOO_SHORT};
+use super::edit::{STILL_SAVING, TOO_SHORT};
 use super::mp4_boxes::with_pasp;
-use super::tests::{files_in, frame_data, movie, recording, sample_data, save, tone, trim, video, CODECS, SEC};
+use super::tests::{edit_with, files_in, frame_data, movie, recording, sample_data, save, tone, trim, video, CODECS, SEC};
 use super::video_nals::{push_nal, strip_av1_delimiters};
 use super::*;
 use crate::capture::Again;
@@ -166,6 +166,22 @@ fn a_part_that_cannot_be_made_is_not_lost_unseen() {
     let maker = |_: &Again, _: Fits, _: Each| Err("no encoder".to_owned());
     assert_eq!(edit_with(&source, &source, &spec, &maker).unwrap_err(), TOO_SHORT);
     assert!(fs::read(&source).unwrap() == before);
+    assert_eq!(files_in(&dir), ["clip-H264.mp4", "edit.mp4"]);
+}
+
+#[test]
+fn an_edit_replaces_nothing_but_its_own_clip() {
+    let dir = TestDir::new("exact-meanwhile");
+    let (source, target) = (clip(&dir, VideoCodec::H264, "mp4"), dir.join("edit.mp4"));
+    let before = fs::read(&source).unwrap();
+    // Another file gets the name while the edit is being written.
+    let maker = |_: &Again, _: Fits, _: Each| {
+        fs::write(&target, b"theirs").unwrap();
+        Err("no encoder".to_owned())
+    };
+    let error = edit_with(&source, &target, &trim(0.7, 2.0), &maker).unwrap_err();
+    assert!(error.starts_with("replace clip: "), "{error}");
+    assert_eq!((fs::read(&target).unwrap(), fs::read(&source).unwrap() == before), (b"theirs".to_vec(), true));
     assert_eq!(files_in(&dir), ["clip-H264.mp4", "edit.mp4"]);
 }
 

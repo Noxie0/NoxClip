@@ -17,6 +17,19 @@ use crate::test_dir::TestDir;
 pub(super) const SEC: i64 = 10_000_000;
 pub(super) const CODECS: [VideoCodec; 3] = [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1];
 
+/// Without the file of the edit before, as only the clip itself is replaced.
+pub(super) fn edit_with(
+    src: &Path,
+    dst: &Path,
+    spec: &ClipEditSpec,
+    maker: super::edit::Maker<'_>,
+) -> Result<(Mp4Metadata, Vec<(f32, f32)>), String> {
+    if src != dst {
+        let _ = fs::remove_file(dst);
+    }
+    super::edit::edit_with(src, dst, spec, maker)
+}
+
 // ---- edits that begin at key frames, as made-up pictures cannot be made again ----
 
 fn edit_mp4_with_segments(
@@ -24,7 +37,7 @@ fn edit_mp4_with_segments(
     dst: &Path,
     spec: &ClipEditSpec,
 ) -> Result<(Mp4Metadata, Vec<(f32, f32)>), String> {
-    super::edit::edit_with(src, dst, spec, &|_, _, _| Err("made-up pictures".into()))
+    edit_with(src, dst, spec, &|_, _, _| Err("made-up pictures".into()))
 }
 
 fn edit_mp4_lossless(src: &Path, dst: &Path, spec: &ClipEditSpec) -> Result<Mp4Metadata, String> {
@@ -722,7 +735,7 @@ fn poke(dir: &TestDir, bytes: &[u8]) {
     let _ = probe_mp4_keyframe_times(&path);
     let _ = probe_mp4_frame_times(&path);
     let _ = edit_mp4_lossless(&path, &target, &trim(0.2, 3.0));
-    let _ = super::edit::edit_with(&path, &target, &trim(0.2, 3.0), &super::exact_tests::new_pictures(VideoCodec::H264));
+    let _ = edit_with(&path, &target, &trim(0.2, 3.0), &super::exact_tests::new_pictures(VideoCodec::H264));
     assert!(fs::read(&path).unwrap() == bytes);
     assert!(!dir.join("edit.mp4.trimtmp").exists());
 }

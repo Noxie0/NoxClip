@@ -99,7 +99,11 @@ pub(super) fn edit_with(
     let pieces = write_edit(src, source, source_len, &temp.path, spec, &wanted, maker)?;
     let meta = probe_mp4_metadata(&temp.path).map_err(|e| format!("verify trimmed mp4: {e}"))?;
     check_cancelled(spec)?;
-    put_in_place(temp, dst)?;
+    if src == dst {
+        put_in_place(temp, dst)?;
+    } else {
+        temp.rename_to(dst).map_err(|e| not_in_place(&e))?;
+    }
     Ok((meta, pieces.into_iter().map(|(a, b)| (a as f32, b as f32)).collect()))
 }
 
@@ -146,13 +150,15 @@ pub(super) fn check_cancelled(spec: &ClipEditSpec) -> Result<(), String> {
     }
 }
 
-/// Gives the finished file its name. A clip that has the name already steps aside first and
-/// is deleted last, so there is a whole clip on the disk at every moment.
+fn not_in_place(e: &std::io::Error) -> String {
+    crate::log::warn("remuxer", &format!("replace clip: {e}"));
+    if is_refusal(e) { REFUSED.to_owned() } else { format!("replace clip: {e}") }
+}
+
+/// Puts the finished file in the place of the clip it was made of. That one steps aside first
+/// and is deleted last, so there is a whole clip on the disk at every moment.
 pub(super) fn put_in_place(temp: TempFile, dst: &Path) -> Result<(), String> {
-    let failed = |e: std::io::Error| {
-        crate::log::warn("remuxer", &format!("replace clip: {e}"));
-        if is_refusal(&e) { REFUSED.to_owned() } else { format!("replace clip: {e}") }
-    };
+    let failed = |e: std::io::Error| not_in_place(&e);
     if !dst.exists() {
         return temp.rename_to(dst).map_err(failed);
     }

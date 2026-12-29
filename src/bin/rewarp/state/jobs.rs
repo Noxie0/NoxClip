@@ -291,6 +291,8 @@ impl CompressJob {
             ),
             Muting::CutFirst => {
                 let cut = out.with_extension("cut.mp4");
+                // One that was left behind is not replaced.
+                let _ = std::fs::remove_file(&cut);
                 let result = self
                     .cut_silent(&cut)
                     .and_then(|secs| self.encode(&cut, &out, None, secs, None));

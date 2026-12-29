@@ -168,6 +168,7 @@ mod export_checks {
                 track_volumes: &[],
                 cancel: None,
             };
+            let _ = std::fs::remove_file(&tmp);
             let meta = crate::remuxer::edit_mp4_lossless(src, &tmp, &spec).expect("cut");
             let (made, _) = crate::transcoder::compress(
                 &tmp,
