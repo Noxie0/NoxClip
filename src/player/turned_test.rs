@@ -119,8 +119,7 @@ fn check(open: fn(&Path) -> Result<VideoReader, String>, gpu: Option<&Gpu>) {
             let frame = source.next().unwrap().unwrap();
             let (data, w, h) = match source.pixels(&frame).unwrap() {
                 Pixels::Memory(data, w, h) => (data.to_vec(), w, h),
-                Pixels::Texture(texture, 0, see) => (gpu.unwrap().read_nv12(&texture, see.width, see.height).unwrap(), see.width, see.height),
-                Pixels::Texture(..) => return,
+                Pixels::Texture(texture, slice, see) => (gpu.unwrap().read_decoded(&texture, slice, &see), see.width, see.height),
             };
             assert_eq!((w, h), size);
             assert_eq!(corners_nv12(&data, size), shown, "in an export, {degrees}");

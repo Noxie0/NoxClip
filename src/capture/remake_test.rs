@@ -4,8 +4,6 @@
 use std::path::Path;
 use std::time::Instant;
 
-use windows::Win32::Graphics::Direct3D11::D3D11_BOX;
-
 use super::hardware::{open_recording_device, recording_cards};
 use crate::mf::MediaFoundation;
 use crate::remuxer::{edit_mp4_with_segments, probe_mp4_frame_times, ClipEditSpec};
@@ -31,15 +29,7 @@ impl<'a> Pictures<'a> {
         let frame = self.clip.next().unwrap()?;
         let (data, width, height) = match self.clip.pixels(&frame).unwrap() {
             Pixels::Memory(data, width, height) => (data.to_vec(), width, height),
-            Pixels::Texture(from, slice, see) => {
-                let gpu = self.gpu.unwrap();
-                let to = gpu.nv12_texture(see.width, see.height).unwrap();
-                let part =
-                    D3D11_BOX { left: see.x, top: see.y, front: 0, right: see.x + see.width, bottom: see.y + see.height, back: 1 };
-                // SAFETY: both textures are of this device, and the part lies within them.
-                unsafe { gpu.context.CopySubresourceRegion(&to, 0, 0, 0, 0, &from, slice, Some(&part)) };
-                (gpu.read_nv12(&to, see.width, see.height).unwrap(), see.width, see.height)
-            }
+            Pixels::Texture(from, slice, see) => (self.gpu.unwrap().read_decoded(&from, slice, &see), see.width, see.height),
         };
         let rows = data.chunks(width as usize).take(height as usize).step_by(ROWS);
         Some((frame.pts_100ns, rows.flatten().copied().collect()))

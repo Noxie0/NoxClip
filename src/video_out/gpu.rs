@@ -119,6 +119,17 @@ impl Gpu {
         }
         Ok(out)
     }
+
+    /// The same for the part one sees of a decoded picture, which can be one of
+    /// many in a texture.
+    #[cfg(test)]
+    pub fn read_decoded(&self, from: &ID3D11Texture2D, slice: u32, see: &PictureIn) -> Vec<u8> {
+        let to = self.nv12_texture(see.width, see.height).unwrap();
+        let part = D3D11_BOX { left: see.x, top: see.y, front: 0, right: see.x + see.width, bottom: see.y + see.height, back: 1 };
+        // SAFETY: both textures are of this device, and the part lies within them.
+        unsafe { self.context.CopySubresourceRegion(&to, 0, 0, 0, 0, from, slice, Some(&part)) };
+        self.read_nv12(&to, see.width, see.height).unwrap()
+    }
 }
 
 /// Scales and converts pictures with the GPU's video processor.
