@@ -87,12 +87,15 @@ pub(super) fn render(
     };
     let mut left = side("row_left", Layout::left_to_right(Align::Center));
     let mut right = side("row_right", Layout::right_to_left(Align::Center));
-    if f.trashed {
-        return trash_buttons(&mut left, &mut right, state, f);
-    }
-    let step = Widths::measured(ui).step(row.width());
-    let chosen = clip_buttons(&mut left, state, f, l, step);
-    chosen.or(edit_buttons(&mut right, state, f, l, step))
+    let chosen = if f.trashed {
+        trash_buttons(&mut left, &mut right, state, f)
+    } else {
+        let step = Widths::measured(ui).step(row.width());
+        let chosen = clip_buttons(&mut left, state, f, l, step);
+        chosen.or(edit_buttons(&mut right, state, f, l, step))
+    };
+    crate::ui::toast::keep_between(f.ctx, l.places.dock, l.places.row, &left, &right);
+    chosen
 }
 
 fn trash_buttons(left: &mut Ui, right: &mut Ui, state: &mut RewarpUiState, f: &ViewerFrame) -> Option<Action> {

@@ -6,6 +6,7 @@ use crate::ui::viewer::tests::clip;
 use eframe::egui::{Event, FullOutput, Modifiers, PointerButton, RawInput, Shape};
 use rewarp::ipc::{ClipChange, Request};
 
+mod choosing;
 mod cloud;
 mod fits;
 mod rest;
@@ -19,7 +20,9 @@ pub fn context() -> egui::Context {
 
 fn input(events: Vec<Event>) -> RawInput {
     let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
-    RawInput { screen_rect: Some(screen), events, ..Default::default() }
+    let held = |e: &Event| if let Event::Key { modifiers, .. } = e { Some(*modifiers) } else { None };
+    let modifiers = events.iter().find_map(held).unwrap_or_default();
+    RawInput { screen_rect: Some(screen), modifiers, events, ..Default::default() }
 }
 
 pub fn with_ui(test: impl FnMut(&mut Ui)) {
@@ -78,6 +81,12 @@ pub fn key(key: Key) -> Vec<Event> {
     let modifiers = Modifiers::NONE;
     let event = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
     vec![event(true), event(false)]
+}
+
+/// The same with Ctrl held.
+pub fn with_ctrl(key: Key) -> Vec<Event> {
+    let modifiers = Modifiers { ctrl: true, command: true, ..Default::default() };
+    [true, false].map(|pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }).to_vec()
 }
 
 fn commands(output: &FullOutput) -> Vec<ViewportCommand> {

@@ -91,7 +91,7 @@ pub(super) fn render_page(ui: &mut Ui, state: &mut RewarpUiState, now_secs: f64)
                 }
                 hit = screenshots::starred::section(ui, state, some_clips);
             }
-            ui.add_space(space::XXL);
+            ui.add_space(if some_clips || pictures > 0 { super::selection::bar::ROOM } else { space::XXL });
         });
 
     if page_bg.secondary_clicked() {
@@ -172,16 +172,15 @@ pub(super) fn clip_grid(
     if src == Source::Library && state.viewer.clip.is_none() && !typing && one_row.is_none() {
         if ui.input(|i| i.key_pressed(Key::Escape)) && selecting {
             state.marked.clear();
-        } else if ui.input(|i| i.modifiers.command && i.key_pressed(Key::A)) {
-            state.marked.ids = list.iter().map(|&i| state.snapshot.library.clips[i].id).collect();
+        } else if ui.input(|i| i.modifiers.command && i.key_pressed(Key::A)) && !state.pages.screenshots.some_picked() {
+            mark_all(state);
         } else if selecting && ui.input(|i| i.key_pressed(Key::Delete)) {
             // Delete: selected clips to the Trash.
             super::deleting::clips(state, state.marked.ids.clone(), now_secs);
         } else if selecting && ui.input(|i| i.key_pressed(Key::F) && !i.modifiers.any()) {
             // F: favourite the selection (or unfavourite if all already are).
             let ids = state.marked.ids.clone();
-            let all_fav = ids.iter().all(|id| state.snapshot.library.clips.iter().any(|c| c.id == *id && c.favorite));
-            star_clips(state, &ids, !all_fav, now_secs);
+            star_clips(state, &ids, !all_starred(state), now_secs);
         } else if state.marked.ids.len() == 1 && ui.input(|i| i.key_pressed(Key::Enter)) {
             // Enter: open the one selected clip.
             let id = state.marked.ids[0];
@@ -218,16 +217,8 @@ pub(super) fn clip_grid(
         }
     }
 
-    if selecting && !any_card_clicked && ui.input(|i| i.pointer.primary_clicked()) {
-        let over_bar = ui
-            .ctx()
-            .data(|d| d.get_temp::<Rect>(Id::new("bulk_bar_rect")))
-            .zip(ui.ctx().pointer_interact_pos())
-            .is_some_and(|(r, p)| r.contains(p));
-        let inside = ui.ctx().pointer_interact_pos().is_some_and(|p| ui.clip_rect().contains(p));
-        if inside && !over_bar {
-            state.marked.clear();
-        }
+    if selecting && !any_card_clicked && widgets::page_clicked(ui) {
+        state.marked.clear();
     }
 }
 

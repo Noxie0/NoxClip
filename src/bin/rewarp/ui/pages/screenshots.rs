@@ -411,12 +411,15 @@ pub(super) fn render(ui: &mut Ui, state: &mut RewarpUiState, now_secs: f64) {
     let shots = state.pages.screenshots.list.is_some().then(|| state.pages.screenshots.shown());
     let mut hit = false;
     let page = &mut state.pages.screenshots;
-    if let Some(shots) = shots.as_deref().filter(|_| page.large.is_none() && page.menu.is_none() && state.photo.is_none() && !ctx.wants_keyboard_input()) {
-        picked::keys(ui, page, shots);
+    if shots.is_some() && page.large.is_none() && page.menu.is_none() && state.photo.is_none() && !ctx.wants_keyboard_input() {
+        picked::keys(ui, page);
     }
     match shots {
         Some(shots) if shots.is_empty() => top::nothing(ui, state),
-        Some(shots) => widgets::page_scroll(ui, "page_screenshots", |ui| hit = grid(ui, state, &shots)),
+        Some(shots) => widgets::page_scroll(ui, "page_screenshots", |ui| {
+            hit = grid(ui, state, &shots);
+            ui.add_space(super::selection::bar::ROOM);
+        }),
         None => {}
     }
     finish(ui, state, hit, now_secs);
@@ -426,13 +429,11 @@ pub(super) fn render(ui: &mut Ui, state: &mut RewarpUiState, now_secs: f64) {
 /// of them was clicked.
 fn finish(ui: &Ui, state: &mut RewarpUiState, hit: bool, now_secs: f64) {
     let ctx = ui.ctx().clone();
-    let bar = picked::bar(&ctx, state);
     // A click beside everything lets go of them.
-    let at = ctx.input(|i| i.pointer.primary_clicked()).then(|| ctx.pointer_interact_pos()).flatten();
-    let page = &mut state.pages.screenshots;
-    if !hit && page.menu.is_none() && at.is_some_and(|at| ui.clip_rect().contains(at) && !bar.contains(at)) {
-        page.picked.clear();
+    if !hit && state.pages.screenshots.menu.is_none() && widgets::page_clicked(ui) {
+        state.pages.screenshots.picked.clear();
     }
+    picked::bar(&ctx, state);
     menu(&ctx, state);
     large(&ctx, state, now_secs);
     let gone = std::mem::take(&mut state.pages.screenshots.to_delete);
@@ -553,6 +554,7 @@ fn menu(ctx: &egui::Context, state: &mut RewarpUiState) {
     page.menu = None;
     match wish {
         Some(Wish::Favorite) if many => page.star_picked(),
+        Some(Wish::Copy) if many => page.copy_picked(),
         Some(Wish::Delete) if many => page.delete_picked(),
         // The name is typed where the picture is shown.
         Some(Wish::Rename) => {
@@ -577,7 +579,7 @@ fn fulfil(ctx: &egui::Context, state: &mut RewarpUiState, shot: &Shot, wish: Wis
                 page.open(next);
             }
         }
-        Wish::Copy => page.ask(Job::Copy(path)),
+        Wish::Copy => page.ask(Job::Copy(vec![path])),
         Wish::Delete => page.to_delete = vec![path],
         Wish::Reveal => reveal(path),
         Wish::Favorite => page.star(&path),

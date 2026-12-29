@@ -8,6 +8,7 @@ use rewarp::ui_kit::icons;
 
 use super::{folders, library, topbar, widgets, LibraryView};
 use crate::state::{NavTab, RewarpUiState, SettingsCategory};
+use crate::ui::toast;
 
 pub(super) const RAIL_W: f32 = 64.0;
 
@@ -68,6 +69,8 @@ pub(in crate::ui) fn render_shell(
         });
 
     render_rail(ctx, state);
+    // Before the page, which may have something else at the bottom.
+    toast::keep_to(ctx, toast::Place { middle: title_line(ctx).x, bottom: ctx.screen_rect().bottom() - space::XXL, gap: Rect::NOTHING });
 
     egui::CentralPanel::default()
         .frame(egui::Frame::none().fill(color::SIDE).inner_margin(Margin {

@@ -66,6 +66,12 @@ pub(super) fn rail_storage(ui: &mut Ui, used: f32, cap: f32, active: bool) -> Re
     resp.on_hover_text(tr_ui("Storage")).on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// A click on this page, and not on a bar, a menu or a message above it.
+pub(super) fn page_clicked(ui: &Ui) -> bool {
+    let at = ui.input(|i| i.pointer.primary_clicked().then(|| i.pointer.interact_pos()).flatten());
+    at.is_some_and(|at| ui.clip_rect().contains(at) && ui.ctx().layer_id_at(at) == Some(ui.layer_id()))
+}
+
 /// Truncates `s` with an ellipsis so it fits in `max_w`.
 pub(in crate::ui) fn fit(ui: &Ui, s: &str, font: FontId, max_w: f32) -> String {
     super::super::fit_text_width(ui.painter(), s, font, max_w)

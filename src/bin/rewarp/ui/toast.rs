@@ -1,8 +1,10 @@
 //! The message at the bottom of the window: what just happened, with Undo
 //! after a delete, or how far compressing is. One card, one line, everything
-//! on its middle line.
+//! on its middle line. It is always in the middle at the bottom; what a view
+//! has there tells it with [`keep_to`], so that it covers no button.
 
 use rewarp::ipc::ClipChange;
+use super::helpers::glide;
 use super::*;
 use rewarp::ui_kit::theme::{color, radius, space, text};
 use rewarp::ui_kit::{close_button_at, icons};
@@ -92,30 +94,89 @@ fn current(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) -> Option<T
 }
 
 const HIDDEN_UNDO: &str = "toast_hidden_undo";
+const PLACE: &str = "toast_place";
+
+/// Where the message may be.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::ui) struct Place {
+    pub middle: f32,
+    /// It ends here or higher.
+    pub bottom: f32,
+    /// Free room between buttons. It goes there when it fits.
+    pub gap: Rect,
+}
+
+/// Said by what is at the bottom of the window, in every frame it is there. The
+/// last one counts.
+pub(in crate::ui) fn keep_to(ctx: &egui::Context, place: Place) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(Id::new(PLACE), (pass, place)));
+}
+
+/// [`keep_to`] for something that begins at `top`.
+pub(in crate::ui) fn keep_above(ctx: &egui::Context, middle: f32, top: f32) {
+    keep_to(ctx, Place { middle, bottom: top - space::MD, gap: Rect::NOTHING });
+}
+
+/// [`keep_to`] for a bar with buttons at both ends of its `row`.
+pub(in crate::ui) fn keep_between(ctx: &egui::Context, bar: Rect, row: Rect, left: &Ui, right: &Ui) {
+    let gap = Rect::from_x_y_ranges(left.min_rect().right()..=right.min_rect().left(), row.y_range());
+    keep_to(ctx, Place { middle: row.center().x, bottom: bar.top() - space::MD, gap });
+}
+
+/// Middle and lower edge of a message this wide, in this frame.
+fn rest(ctx: &egui::Context, width: f32) -> Pos2 {
+    let screen = ctx.screen_rect();
+    let said = ctx.data(|d| d.get_temp::<(u64, Place)>(Id::new(PLACE)));
+    let place = match said {
+        Some((pass, place)) if pass == ctx.cumulative_pass_nr() => place,
+        _ => Place { middle: screen.center().x, bottom: screen.bottom() - space::XXL, gap: Rect::NOTHING },
+    };
+    let half = width / 2.0 + space::MD;
+    if place.gap.left() <= place.middle - half && place.middle + half <= place.gap.right() {
+        Pos2::new(place.middle, place.gap.center().y + H / 2.0)
+    } else {
+        Pos2::new(place.middle.clamp(screen.left() + half, (screen.right() - half).max(screen.left() + half)), place.bottom)
+    }
+}
+
+/// The card of messages and of the bar for what is chosen, full from the left
+/// up to `filled`.
+pub(in crate::ui) fn paint_card(p: &egui::Painter, card: Rect, filled: f32) {
+    let round = Rounding::same(radius::LG);
+    let shadow = Shadow { offset: Vec2::new(0.0, 8.0), blur: 28.0, spread: 0.0, color: Color32::from_black_alpha(140) };
+    p.add(shadow.as_shape(card, round));
+    p.rect_filled(card, round, color::MENU);
+    if filled > 0.0 {
+        let done = Rect::from_min_size(card.min, Vec2::new(card.width() * filled, card.height()));
+        p.with_clip_rect(done).rect_filled(card, round, color::ACCENT_SOFT);
+    }
+    p.rect_stroke(card, round, Stroke::new(1.0_f32, color::MENU_EDGE));
+}
 
 /// No Undo for this clip: it was deleted as one of many.
 pub(in crate::ui) fn hide_undo(ctx: &egui::Context, id: i64) {
     ctx.data_mut(|d| d.insert_temp(Id::new(HIDDEN_UNDO), id));
 }
 
-pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState, now: f64, modal_blocking: bool) {
+pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) {
     let last_id = Id::new("toast_last");
     let live = current(ctx, state, now);
     let shown = ctx.animate_bool_with_time(Id::new("toast_shown"), live.is_some(), 0.14);
-    if let Some(t) = &live {
-        ctx.data_mut(|d| d.insert_temp(last_id, t.clone()));
-    }
-    if shown <= 0.001 {
+    if shown <= 0.001 && live.is_none() {
+        ctx.data_mut(|d| d.remove::<Toast>(last_id));
         return;
     }
     // While it fades out, the last message stays readable.
-    let Some(toast) = live.clone().or_else(|| ctx.data(|d| d.get_temp::<Toast>(last_id))) else { return };
+    let before = ctx.data(|d| d.get_temp::<Toast>(last_id));
+    let fresh = before.is_none();
+    let Some(toast) = live.clone().or(before) else { return };
+    ctx.data_mut(|d| d.insert_temp(last_id, toast.clone()));
     if live.as_ref().is_some_and(|t| t.undo.is_some()) && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Z)) && !ctx.wants_keyboard_input() {
         undo(state, &toast, now);
     }
 
     let screen = ctx.screen_rect();
-    let rest = rest_y(ctx, state, screen, modal_blocking);
     let ease = 1.0 - (1.0 - shown) * (1.0 - shown);
     let label = ctx.fonts(|f| f.layout_no_wrap(toast.text.clone(), text::label(), color::TEXT));
     let action = match toast.kind {
@@ -137,32 +198,25 @@ pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState
     let close_w = if matches!(toast.kind, Kind::Working(_) | Kind::Saving(_) | Kind::Counting) { 0.0 } else { space::XS + BTN_H };
     let w = pad + ICON + space::SM + label.size().x + pct_room + action_w + close_w + if close_w > 0.0 || action_w > 0.0 { space::SM } else { space::LG };
     let w = w.min(screen.width() - space::XL * 2.0);
-    let mid_x = state.editor.as_ref().and_then(|_| ctx.data(|d| d.get_temp::<f32>(Id::new(MIDDLE_X)))).unwrap_or(screen.center().x);
+    // Measured from the window's edges, so it stays put while the window is
+    // made larger. A new one is there at once, others make way quickly.
+    let rest = rest(ctx, w);
+    let middle = screen.center().x + glide(ctx, Id::new("toast_middle"), rest.x - screen.center().x, fresh);
+    let bottom = screen.bottom() - glide(ctx, Id::new("toast_bottom"), screen.bottom() - rest.y, fresh);
     let rect = Rect::from_min_size(
-        Pos2::new((mid_x - w / 2.0).round(), (rest - H + (1.0 - ease) * 10.0).round()),
+        Pos2::new((middle - w / 2.0).round(), (bottom - H + (1.0 - ease) * 10.0).round()),
         Vec2::new(w, H),
     );
 
     let area = egui::Area::new(Id::new("status_toast")).order(Order::Tooltip).constrain(false).fixed_pos(rect.min);
     area.show(ctx, |ui| {
         ui.set_opacity(ease);
+        // Takes the clicks that would go to what is below it.
+        ui.allocate_rect(rect, Sense::click_and_drag());
         let mid = rect.center().y;
-        let round = Rounding::same(radius::LG);
         let p = ui.painter().clone();
-        let shadow = Shadow {
-            offset: Vec2::new(0.0, 8.0),
-            blur: 28.0,
-            spread: 0.0,
-            color: Color32::from_black_alpha(140),
-        };
-        p.add(shadow.as_shape(rect, round));
-        p.rect_filled(rect, round, color::MENU);
-        if let Kind::Working(pct) | Kind::Saving(pct) = toast.kind {
-            // The card fills up from the left as it gets there.
-            let done = Rect::from_min_size(rect.min, Vec2::new(rect.width() * pct as f32 / 100.0, H));
-            p.with_clip_rect(done).rect_filled(rect, round, color::ACCENT_SOFT);
-        }
-        p.rect_stroke(rect, round, Stroke::new(1.0_f32, color::MENU_EDGE));
+        let filled = if let Kind::Working(pct) | Kind::Saving(pct) = toast.kind { pct as f32 / 100.0 } else { 0.0 };
+        paint_card(&p, rect, filled);
 
         let (icon, fg) = match toast.kind {
             Kind::Done => (icons::CHECK, color::ACCENT_DEFAULT),
@@ -225,27 +279,30 @@ fn undo(state: &mut RewarpUiState, toast: &Toast, now: f64) {
     }
 }
 
-/// Bottom edge of the card at rest: near the window's edge, above the
-/// selection bar, or clear of the viewer's buttons.
-fn rest_y(ctx: &egui::Context, state: &RewarpUiState, screen: Rect, modal_blocking: bool) -> f32 {
-    let target = if state.viewer.clip.is_some() || state.editor.is_some() {
-        ctx.data(|d| d.get_temp::<f32>(Id::new(CLEAR_BOTTOM))).unwrap_or(screen.bottom() - space::XXL)
-    } else if state.should_show_bulk_action_bar(modal_blocking) {
-        screen.bottom() - space::XXL - 56.0 - space::MD
-    } else {
-        screen.bottom() - space::XXL
-    };
-    ctx.animate_value_with_time(Id::new("toast_rest_y"), target, 0.14)
-}
-
-/// Memory key: where the open viewer wants the message to end.
-pub(in crate::ui) const CLEAR_BOTTOM: &str = "toast_clear_bottom";
-/// Memory key: the middle of the editor's video.
-pub(in crate::ui) const MIDDLE_X: &str = "toast_middle_x";
-
 #[cfg(test)]
 mod tests {
-    use super::is_problem;
+    use super::*;
+
+    #[test]
+    fn it_goes_where_no_button_is() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
+        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        let row = Rect::from_min_max(Pos2::new(24.0, 750.0), Pos2::new(1256.0, 784.0));
+        let gap = Rect::from_x_y_ranges(320.0..=1160.0, row.y_range());
+        let _ = ctx.run(input.clone(), |ctx| {
+            assert_eq!(rest(ctx, 200.0), Pos2::new(640.0, 800.0 - space::XXL));
+            keep_above(ctx, 668.0, 700.0);
+            assert_eq!(rest(ctx, 200.0), Pos2::new(668.0, 700.0 - space::MD));
+            keep_to(ctx, Place { middle: 640.0, bottom: 640.0, gap });
+            assert_eq!(rest(ctx, 200.0), Pos2::new(640.0, row.center().y + H / 2.0));
+            assert_eq!(rest(ctx, 700.0), Pos2::new(640.0, 640.0), "it does not fit between the buttons");
+            keep_above(ctx, 20.0, 700.0);
+            assert_eq!(rest(ctx, 200.0).x, 100.0 + space::MD, "not beside the window");
+        });
+        // What was there in another frame does not count any more.
+        let _ = ctx.run(input, |ctx| assert_eq!(rest(ctx, 200.0).y, 800.0 - space::XXL));
+    }
 
     #[test]
     fn failures_are_told_from_successes() {

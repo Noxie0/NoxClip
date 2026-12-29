@@ -7,7 +7,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 use egui::ColorImage;
 use rewarp::screenshot::trash;
-use rewarp::win_ffi::copy_picture_to_clipboard;
+use rewarp::win_ffi::{copy_files_to_clipboard, copy_picture_to_clipboard};
 
 use super::{names, Shot, LARGE};
 
@@ -15,7 +15,8 @@ use super::{names, Shot, LARGE};
 pub(super) enum Job {
     List(PathBuf),
     Large(PathBuf),
-    Copy(PathBuf),
+    /// One as a picture, more of them as files.
+    Copy(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
     /// Those in the Trash of this folder.
     Deleted(PathBuf),
@@ -72,7 +73,15 @@ fn run(job: Job) -> Done {
             let large = read(&path, LARGE);
             Done::Large(path, large)
         }
-        Job::Copy(path) => Done::Say(if copy(&path) { "Copied" } else { "Couldn't copy the screenshot" }),
+        Job::Copy(paths) => {
+            let copied = if let [path] = &paths[..] { copy(path) } else { copy_files_to_clipboard(&paths) };
+            Done::Say(match (copied, paths.len()) {
+                (true, 1) => "Copied",
+                (true, _) => "Screenshots copied. Paste them anywhere with Ctrl+V",
+                (false, 1) => "Couldn't copy the screenshot",
+                (false, _) => "Couldn't copy the screenshots",
+            })
+        }
         Job::Favorite(path, on) => {
             match names::set_favorite(&path, on) {
                 Ok(()) => Done::Nothing,

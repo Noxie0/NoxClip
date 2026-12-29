@@ -99,7 +99,7 @@ pub fn render_photo_window(ctx: &egui::Context, state: &mut RewarpUiState) {
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
-    toast::render_toast(ctx, state, now, false);
+    toast::render_toast(ctx, state, now);
     window_edges::render(ctx, state);
 }
 
@@ -133,8 +133,7 @@ fn draw_on_top(ctx: &egui::Context, state: &mut RewarpUiState, now: f64, setup: 
     pages::cloud::render(ctx, state, now);
     modals::render_close_notice(ctx, state, now);
     editor::render_close_question(ctx, state);
-    let blocked = Layers::of(state).block_shell(state);
-    toast::render_toast(ctx, state, now, blocked);
+    toast::render_toast(ctx, state, now);
     modals::render_encoder_warning(ctx, &state.snapshot, now);
     start_overlay::render(ctx, state, now);
     import::render(ctx, state, now);

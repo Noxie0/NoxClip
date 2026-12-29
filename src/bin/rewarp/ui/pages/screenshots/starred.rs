@@ -31,8 +31,10 @@ pub(in crate::ui::pages) fn section(ui: &mut Ui, state: &mut RewarpUiState, belo
         return false;
     }
     let page = &mut state.pages.screenshots;
-    if !page.picked.is_empty() && page.large.is_none() && page.menu.is_none() && !ui.ctx().wants_keyboard_input() {
-        picked::keys(ui, page, &shots);
+    // Beside clips the keys are theirs until a screenshot is picked.
+    let has_keys = !below || !page.picked.is_empty();
+    if has_keys && page.large.is_none() && page.menu.is_none() && state.photo.is_none() && !ui.ctx().wants_keyboard_input() {
+        picked::keys(ui, page);
     }
     if below {
         ui.label(RichText::new(tr_ui("Screenshots")).font(text::title()).color(color::TEXT));

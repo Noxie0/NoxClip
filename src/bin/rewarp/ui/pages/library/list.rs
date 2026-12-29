@@ -55,6 +55,19 @@ pub(in crate::ui) fn visible_clips(state: &mut RewarpUiState) -> Rc<[usize]> {
     indices
 }
 
+/// Marks everything the page shows.
+pub(in crate::ui) fn mark_all(state: &mut RewarpUiState) {
+    let list = visible_clips(state);
+    state.marked.ids = list.iter().map(|&i| state.snapshot.library.clips[i].id).collect();
+}
+
+/// Whether every marked clip is a favorite already.
+pub(in crate::ui) fn all_starred(state: &RewarpUiState) -> bool {
+    let marked: std::collections::HashSet<i64> = state.marked.ids.iter().copied().collect();
+    let mut chosen = state.snapshot.library.clips.iter().filter(|c| marked.contains(&c.id)).peekable();
+    chosen.peek().is_some() && chosen.all(|c| c.favorite)
+}
+
 /// The one filter and order for clips: places in `clips` of those that fit.
 /// No `view` takes them from everywhere; `query` is in small letters; without
 /// `sort` they stay as they are.

@@ -129,8 +129,7 @@ pub(crate) fn show(
             let dock = places.dock.translate(slide);
             ui.painter().rect_filled(dock, 0.0, color::SURFACE);
             ui.painter().hline(dock.x_range(), dock.top(), Stroke::new(1.0_f32, color::LINE));
-            wish = wish.or(buttons(ui, places.row.translate(slide)));
-            ctx.data_mut(|d| d.insert_temp(Id::new(crate::ui::toast::CLEAR_BOTTOM), dock.top() - 12.0));
+            wish = wish.or(buttons(ui, dock, places.row.translate(slide)));
 
             if let Some(at) = widgets::right_click(ctx).filter(|p| !about.blocked && card.contains(*p)) {
                 widgets::forget_menu(ctx, Id::new(MENU));
@@ -219,7 +218,7 @@ fn name(ui: &mut Ui, still: &mut Still, about: &About, line: Rect) -> Option<Wis
     None
 }
 
-fn buttons(ui: &mut Ui, row: Rect) -> Option<Wish> {
+fn buttons(ui: &mut Ui, dock: Rect, row: Rect) -> Option<Wish> {
     let mut side = |name: &str, layout: Layout| {
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt(name).max_rect(row).layout(layout));
         child.spacing_mut().item_spacing.x = 8.0;
@@ -230,6 +229,7 @@ fn buttons(ui: &mut Ui, row: Rect) -> Option<Wish> {
     let copy = left.add(Button::secondary(tr_ui("Copy")).icon(icons::COPY)).on_hover_text(tr_ui("Copy the picture, ready to paste"));
     let edit = left.add(Button::secondary(tr_ui("Edit")).icon(icons::EDIT)).on_hover_text(tr_ui("Crop it, draw on it, add text"));
     let delete = right.add(Button::danger(tr_ui("Delete")).icon(icons::TRASH));
+    crate::ui::toast::keep_between(ui.ctx(), dock, row, &left, &right);
     if copy.clicked() {
         Some(Wish::Copy)
     } else if edit.clicked() {
@@ -266,10 +266,16 @@ pub(crate) fn menu_items(ui: &mut Ui, favorite: bool) -> Option<Wish> {
 /// The same for several at once.
 pub(crate) fn menu_for_many(ui: &mut Ui, count: usize, favorites: bool) -> Option<Wish> {
     widgets::menu_heading(ui, &format!("{count} {}", tr_ui("screenshots selected")));
+    let copy = widgets::menu_item(ui, "Copy to clipboard", ItemKind::Normal, None);
     let star = widgets::menu_star_item(ui, if favorites { "Unfavorite" } else { "Favorite" }, favorites);
     widgets::menu_divider(ui);
     let delete = widgets::menu_item(ui, "Delete", ItemKind::Danger, None);
-    if delete { Some(Wish::Delete) } else { star.then_some(Wish::Favorite) }
+    match (copy, star, delete) {
+        (true, ..) => Some(Wish::Copy),
+        (_, true, _) => Some(Wish::Favorite),
+        (.., true) => Some(Wish::Delete),
+        _ => None,
+    }
 }
 
 fn menu(ctx: &egui::Context, still: &mut Still, about: &About) -> Option<Wish> {

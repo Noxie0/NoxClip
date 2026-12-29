@@ -271,11 +271,18 @@ fn dropped_file(list: &[u8]) -> Option<PathBuf> {
 
 /// Puts the file on the clipboard, ready to paste in Explorer or Discord.
 pub fn copy_file_to_clipboard(file_path: &str) -> bool {
-    if !verbatim_path(Path::new(file_path)).exists() {
+    copy_files_to_clipboard(&[file_path])
+}
+
+/// The same for several. Those that are gone are left out; false when none is
+/// there.
+pub fn copy_files_to_clipboard(files: &[impl AsRef<Path>]) -> bool {
+    let there: Vec<&Path> = files.iter().map(AsRef::as_ref).filter(|f| verbatim_path(f).exists()).collect();
+    if there.is_empty() {
         return false;
     }
     // Made before opening, so the old content survives if memory runs out.
-    let Some(memory) = GlobalMemory::holding(&file_drop_bytes(file_path)) else {
+    let Some(memory) = GlobalMemory::holding(&file_drop_bytes(&there)) else {
         return false;
     };
     let Some(clipboard) = OpenedClipboard::open_patiently() else {
@@ -335,13 +342,13 @@ fn bitmap_bytes(width: u32, height: u32, bgra: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A `DROPFILES` header and a list with this one file.
-fn file_drop_bytes(file_path: &str) -> Vec<u8> {
+/// A `DROPFILES` header and a list with these files.
+fn file_drop_bytes(files: &[&Path]) -> Vec<u8> {
     // Offset of the list, drop point x and y, "point is outside the client
     // area", "text is UTF-16".
     let header: [u32; 5] = [DROPFILES_BYTES, 0, 0, 0, 1];
-    // One zero ends the path, the other one the list.
-    let list = file_path.encode_utf16().chain([0, 0]);
+    // A zero ends each path, and one more the list.
+    let list = files.iter().flat_map(|file| file.as_os_str().encode_wide().chain([0])).chain([0]);
     header
         .into_iter()
         .flat_map(u32::to_le_bytes)
@@ -447,8 +454,9 @@ mod tests {
 
     #[test]
     fn a_copied_file_is_found_again() {
-        let path = r"C:\Bilder\ä b.png";
-        assert_eq!(dropped_file(&file_drop_bytes(path)), Some(PathBuf::from(path)));
+        let path = Path::new(r"C:\Bilder\ä b.png");
+        assert_eq!(dropped_file(&file_drop_bytes(&[path])).as_deref(), Some(path));
+        assert_eq!(dropped_file(&file_drop_bytes(&[path, Path::new("b.png")])).as_deref(), Some(path));
         assert_eq!(dropped_file(&[1, 2, 3]), None);
     }
 
@@ -490,11 +498,13 @@ mod tests {
 
     #[test]
     fn clipboard_data_has_header_and_closing_zeros() {
-        let bytes = file_drop_bytes("C:");
+        let bytes = file_drop_bytes(&[Path::new("C:")]);
         assert_eq!(bytes.len(), 20 + 8);
         assert_eq!(bytes[..4], [20, 0, 0, 0]);
         assert_eq!(bytes[16..20], [1, 0, 0, 0]);
         assert_eq!(bytes[20..], [b'C', 0, b':', 0, 0, 0, 0, 0]);
+        let bytes = file_drop_bytes(&[Path::new("a"), Path::new("b")]);
+        assert_eq!(bytes[20..], [b'a', 0, 0, 0, b'b', 0, 0, 0, 0, 0]);
     }
 
     #[test]

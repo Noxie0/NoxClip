@@ -1,0 +1,117 @@
+//! Several clips at once: the bar for them, its keys, and what lies above it.
+
+use super::rest::with_clips;
+use super::*;
+use crate::state::NavTab;
+use pages::LibraryView;
+
+fn library() -> (egui::Context, RewarpUiState) {
+    let (ctx, mut state) = (context(), with_clips());
+    state.navigate(NavTab::AllClips);
+    frame(&ctx, &mut state, vec![]);
+    (ctx, state)
+}
+
+/// Where these words are after everything has come to rest.
+fn place_of(ctx: &egui::Context, state: &mut RewarpUiState, words: &str) -> Option<Pos2> {
+    let mut places = Vec::new();
+    for _ in 0..30 {
+        places = text_places(&frame(ctx, state, vec![]));
+    }
+    places.into_iter().rfind(|(t, _)| t == words).map(|(_, at)| at)
+}
+
+#[test]
+fn select_all_takes_what_the_page_shows() {
+    let (ctx, mut state) = library();
+    state.marked.flip(3, 0);
+    click(&ctx, &mut state, "Select all");
+    assert_eq!(state.marked.ids.len(), 40);
+    // There is nothing more to be chosen, so it does nothing.
+    click(&ctx, &mut state, "Select all");
+    assert_eq!(state.marked.ids.len(), 40);
+    frame(&ctx, &mut state, key(Key::Escape));
+    assert!(state.marked.ids.is_empty());
+
+    state.browsing.search = "no clip has this name".into();
+    frame(&ctx, &mut state, with_ctrl(Key::A));
+    assert!(state.marked.ids.is_empty());
+    state.browsing.search.clear();
+    frame(&ctx, &mut state, with_ctrl(Key::A));
+    assert_eq!(state.marked.ids.len(), 40);
+}
+
+#[test]
+fn a_message_makes_way_for_the_bar() {
+    let (ctx, mut state) = library();
+    let say = |state: &mut RewarpUiState| state.banner = Some(("Clip saved".into(), 1e9));
+    say(&mut state);
+    let alone = place_of(&ctx, &mut state, "Clip saved").unwrap();
+    state.marked.flip(3, 0);
+    let above = place_of(&ctx, &mut state, "Clip saved").unwrap();
+    let bar = place_of(&ctx, &mut state, "clip selected").unwrap();
+    assert_eq!(above.x, alone.x, "it only goes up");
+    assert!(above.y < alone.y && bar.y - above.y > 50.0, "{above:?} and {bar:?}");
+    state.marked.clear();
+    assert_eq!(place_of(&ctx, &mut state, "Clip saved"), Some(alone), "and back");
+    assert_eq!(place_of(&ctx, &mut state, "clip selected"), None);
+
+    // A new one does not come from where the last one was.
+    state.banner = None;
+    assert_eq!(place_of(&ctx, &mut state, "Clip saved"), None);
+    state.marked.flip(3, 0);
+    say(&mut state);
+    let first = text_places(&frame(&ctx, &mut state, vec![]));
+    let first = first.iter().rfind(|(t, _)| t == "Clip saved").unwrap().1;
+    assert!((first.y - above.y).abs() <= 11.0, "{first:?} at first, then {above:?}");
+}
+
+/// The click in the menu does not let go of the clips it is about.
+#[test]
+fn the_menu_is_about_all_that_are_chosen() {
+    let (ctx, mut state) = library();
+    (state.marked.ids, state.marked.anchor) = (vec![1, 2, 3], Some(0));
+    pages::open_clip_menu(&ctx, &mut state, 2, Pos2::new(500.0, 300.0));
+    click(&ctx, &mut state, "Delete clips");
+    assert!(state.pages.clip_menu.is_none() && state.marked.ids.is_empty());
+    let sent = state.sent();
+    assert!(
+        sent.iter().any(|r| matches!(r, Request::Clips { ids, change: ClipChange::ToTrash } if *ids == [1, 2, 3])),
+        "{sent:?}"
+    );
+}
+
+/// Only the page itself lets go of them.
+#[test]
+fn a_click_beside_the_clips_lets_go_of_them() {
+    let (ctx, mut state) = library();
+    let press = |ctx: &egui::Context, state: &mut RewarpUiState, pos: Pos2| {
+        let button = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        frame(ctx, state, vec![Event::PointerMoved(pos)]);
+        frame(ctx, state, vec![button(true)]);
+        frame(ctx, state, vec![button(false)]);
+    };
+    state.marked.flip(3, 0);
+    state.banner = Some(("Clip saved".into(), 1e9));
+    let words = place_of(&ctx, &mut state, "clip selected").unwrap();
+    press(&ctx, &mut state, words);
+    assert_eq!(state.marked.ids, [3], "on the bar");
+    let message = place_of(&ctx, &mut state, "Clip saved").unwrap();
+    press(&ctx, &mut state, message);
+    assert_eq!(state.marked.ids, [3], "on the message");
+    // Beside "New folder", where the page is empty.
+    press(&ctx, &mut state, Pos2::new(1000.0, 245.0));
+    assert!(state.marked.ids.is_empty());
+}
+
+#[test]
+fn another_page_has_none_of_them() {
+    let (ctx, mut state) = library();
+    state.marked.flip(3, 0);
+    state.navigate(NavTab::Settings);
+    assert_eq!(place_of(&ctx, &mut state, "clip selected"), None);
+    state.navigate(NavTab::AllClips);
+    frame(&ctx, &mut state, with_ctrl(Key::A));
+    state.pages.view = LibraryView::Trash;
+    assert_eq!(place_of(&ctx, &mut state, "clips selected"), None);
+}

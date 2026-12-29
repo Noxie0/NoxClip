@@ -752,7 +752,6 @@ pub(super) fn render(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) -
         }
     }
     if close {
-        ctx.data_mut(|d| d.remove::<f32>(Id::new(super::toast::CLEAR_BOTTOM)));
         // Its threads and files are let go of in the background.
         std::thread::spawn(move || drop(e));
     } else {
@@ -818,8 +817,7 @@ fn layout(ui: &mut Ui, e: &mut Editor, state: &mut RewarpUiState, all: Rect) -> 
     let mark = Rect::from_center_size(grip.center(), egui::Vec2::new(44.0 + 52.0 * near, 4.0));
     ui.painter().rect_filled(mark, Rounding::same(2.0), crate::ui::pages::widgets::lerp(color::GREY_BUTTON_HOVER, color::TEXT, near));
     // Messages sit over the video, above the play buttons.
-    ui.data_mut(|d| d.insert_temp(Id::new(super::toast::MIDDLE_X), middle.center().x));
-    ui.data_mut(|d| d.insert_temp(Id::new(super::toast::CLEAR_BOTTOM), y1 - GAP));
+    super::toast::keep_to(ui.ctx(), super::toast::Place { middle: middle.center().x, bottom: y1 - GAP, gap: Rect::NOTHING });
     close
 }
 

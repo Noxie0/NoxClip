@@ -43,7 +43,6 @@ fn contents(ui: &mut Ui, state: &mut RewarpUiState, f: &ViewerFrame, l: &ModalLa
     let mut dock_ui = part(ui, "dock", dock, settled);
     chosen = chosen.or(render_dock(&mut dock_ui, state, f, l, dock));
 
-    tell_toast(f, l);
     open_menu_on_video(ui, state, f, video);
 
     let free = !menus::click_is_taken(f.ctx) && f.now_secs - state.viewer.opened_at >= layout::OPEN_SECS;
@@ -89,16 +88,6 @@ fn render_dock(ui: &mut Ui, state: &mut RewarpUiState, f: &ViewerFrame, l: &Moda
         trim::render_quick_trim(ui, state, f, l, panel.translate(slide));
     }
     action_row::render(ui, state, f, l, l.places.row.translate(slide))
-}
-
-/// Tells the message pill where it covers no button.
-fn tell_toast(f: &ViewerFrame, l: &ModalLayout) {
-    let bottom = if f.has_unsaved_edits || l.places.dock.width() < 900.0 {
-        l.places.dock.top() - 12.0
-    } else {
-        l.places.row.bottom() + 7.0
-    };
-    f.ctx.data_mut(|d| d.insert_temp(Id::new(crate::ui::toast::CLEAR_BOTTOM), bottom));
 }
 
 fn open_menu_on_video(ui: &Ui, state: &mut RewarpUiState, f: &ViewerFrame, video: Rect) {
