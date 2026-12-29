@@ -225,8 +225,11 @@ impl Worker {
         if self.quality.constant && self.measured_at.elapsed() >= Duration::from_millis(500) {
             self.adjust_quality();
         }
-        let Ok(sample) = (unsafe { sample_of(job) }) else { return false };
-        if unsafe { self.encoder.mft.ProcessInput(0, &sample, 0) }.is_err() {
+        let tell = |e: &windows::core::Error| {
+            crate::log::warn_once("capture", &format!("the encoder did not take a picture: {e}"));
+        };
+        let Ok(sample) = (unsafe { sample_of(job) }).inspect_err(tell) else { return false };
+        if unsafe { self.encoder.mft.ProcessInput(0, &sample, 0) }.inspect_err(tell).is_err() {
             self.wants = 0;
             return false;
         }

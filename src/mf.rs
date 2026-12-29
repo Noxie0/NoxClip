@@ -64,7 +64,9 @@ pub fn keep_running() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     // SAFETY: never shut down, so anything may use it from here on.
     STARTED.call_once(|| unsafe {
-        let _ = MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET);
+        if let Err(e) = MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) {
+            crate::log::warn("video", &format!("Media Foundation did not start: {e}"));
+        }
     });
 }
 

@@ -242,13 +242,17 @@ impl Sources {
     unsafe fn go_to_copy(&mut self, now: i64, why: Why) {
         // The game may have moved to another screen since the start.
         let monitor = self.window.and_then(monitor_for_hwnd).or(self.monitor);
-        let Ok(copy) = ScreenCopy::open(&self.device, monitor, self.hdr) else {
-            // For example a laptop whose screen is on the other card.
-            self.no_copy_before = now + COPY_BAN;
-            if why == Why::FullScreen {
-                self.other_card = monitor.and_then(|m| other_card_showing(&self.device, m));
+        let copy = match ScreenCopy::open(&self.device, monitor, self.hdr) {
+            Ok(copy) => copy,
+            Err(e) => {
+                // For example a laptop whose screen is on the other card.
+                crate::log::warn_once("capture", &format!("the screen cannot be copied instead of the window: {e}"));
+                self.no_copy_before = now + COPY_BAN;
+                if why == Why::FullScreen {
+                    self.other_card = monitor.and_then(|m| other_card_showing(&self.device, m));
+                }
+                return;
             }
-            return;
         };
         match why {
             Why::FullScreen => {
@@ -346,7 +350,9 @@ impl FullScreen {
 
 /// How well window capture works.
 struct Health {
-    opened: i64,
+    /// When it was first asked for a picture. The start of the encoder comes
+    /// before that and can alone take longer than a window is given.
+    asked: Option<i64>,
     last_good: i64,
     any_picture: bool,
     full: bool,
@@ -356,10 +362,11 @@ struct Health {
 
 impl Health {
     fn new(now: i64) -> Self {
-        Self { opened: now, last_good: now, any_picture: false, full: false, black: false }
+        Self { asked: None, last_good: now, any_picture: false, full: false, black: false }
     }
 
     fn tick(&mut self, now: i64, full: bool) {
+        self.asked.get_or_insert(now);
         if full != self.full {
             // A menu may have stood still for minutes before: count from here.
             self.full = full;
@@ -372,7 +379,7 @@ impl Health {
     /// nothing about the capture.
     fn wait_for_window(&mut self, now: i64, in_front: bool) {
         if !in_front && !self.any_picture {
-            self.opened = now;
+            self.asked = Some(now);
         }
     }
 
@@ -386,7 +393,7 @@ impl Health {
     fn needs_copy(&self, now: i64, seen_any: bool) -> Option<Why> {
         if self.full && now - self.last_good >= BAD_WINDOW_AFTER {
             Some(Why::FullScreen)
-        } else if !seen_any && !self.any_picture && now - self.opened >= DEAD_WINDOW_AFTER {
+        } else if !seen_any && !self.any_picture && self.asked.is_some_and(|at| now - at >= DEAD_WINDOW_AFTER) {
             Some(Why::OnlyWay)
         } else {
             None
@@ -442,6 +449,8 @@ struct ScreenCopy {
     /// No good picture since the copy was opened.
     fresh: bool,
     retry: Retry,
+    /// Not in the log again before.
+    quiet_until: i64,
 }
 
 enum Look<T> {
@@ -465,6 +474,7 @@ impl ScreenCopy {
             size: None,
             fresh: true,
             retry: Retry::default(),
+            quiet_until: 0,
         }
     }
 
@@ -523,7 +533,10 @@ impl ScreenCopy {
         if picture.is_some() {
             self.retry = Retry::default();
         } else if let Some(error) = trouble {
-            if self.retry.failed(qpc_now_100ns()) {
+            let now = qpc_now_100ns();
+            // Good and bad ones can take turns many times a second.
+            if self.retry.failed(now) && now >= self.quiet_until {
+                self.quiet_until = now + 10_000 * MS;
                 crate::log::warn("capture", &format!("the screen cannot be copied now: {error}"));
             }
         }
@@ -673,6 +686,13 @@ mod tests {
     #[test]
     fn window_without_any_picture() {
         let mut health = Health::new(0);
+        // Opening the encoder took a while; that is not the window's fault.
+        assert_eq!(health.needs_copy(14_000 * MS, false), None);
+        health.tick(14_000 * MS, false);
+        assert_eq!(health.needs_copy(14_999 * MS, false), None);
+        assert_eq!(health.needs_copy(15_000 * MS, false), Some(Why::OnlyWay));
+        let mut health = Health::new(0);
+        health.tick(0, false);
         assert_eq!(health.needs_copy(999 * MS, false), None);
         assert_eq!(health.needs_copy(1000 * MS, false), Some(Why::OnlyWay));
         // Behind other windows nothing has to come.
@@ -682,6 +702,7 @@ mod tests {
         assert_eq!(health.needs_copy(1999 * MS, false), None);
         assert_eq!(health.needs_copy(2000 * MS, false), Some(Why::OnlyWay));
         health = Health::new(0);
+        health.tick(0, false);
         // A minimised game after full screen: there were pictures before.
         assert_eq!(health.needs_copy(1000 * MS, true), None);
         health.picture(10 * MS);

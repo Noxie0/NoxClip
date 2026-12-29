@@ -149,8 +149,11 @@ impl GpuCapturePipeline {
         // SAFETY: no pointers; fails harmlessly if the thread is set up already.
         let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
         crate::mf::keep_running();
-        let (device, context, card_name) = hardware::open_recording_device(&hw.gpu.name).ok()?;
-        let manager = gpu::share_with_media_foundation(&device).ok()?;
+        let opened = hardware::open_recording_device(&hw.gpu.name);
+        let ready = opened.and_then(|opened| Ok((gpu::share_with_media_foundation(&opened.0)?, opened)));
+        let (manager, (device, context, card_name)) = ready
+            .inspect_err(|e| crate::log::warn_once("capture", &format!("no graphics card can be used for recording: {e}")))
+            .ok()?;
 
         let monitor = chosen_monitor(cfg, source.window);
         let hdr = surface::is_hdr(&device, monitor);
@@ -269,6 +272,13 @@ impl GpuCapturePipeline {
     /// Whether an encoder is running, also Windows' software one.
     pub fn has_hardware_encoder(&self) -> bool {
         !matches!(self.encoding.state, EncoderState::Missing)
+    }
+
+    /// Why the graphics card cannot be used any more, if so: its driver was
+    /// updated or started again.
+    pub fn lost_card(&self) -> Option<String> {
+        // SAFETY: the device lives as long as this.
+        unsafe { self.stage.device.GetDeviceRemovedReason() }.err().map(|e| e.to_string())
     }
 
     /// The next picture becomes a key frame.

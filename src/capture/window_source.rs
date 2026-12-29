@@ -33,14 +33,19 @@ pub(super) struct WgcCapture {
     bordered: bool,
 }
 
+/// The capture, if there is one. A failure is in the log, once for each kind.
+fn told(made: Result<Option<WgcCapture>>) -> Option<WgcCapture> {
+    made.inspect_err(|e| crate::log::warn_once("capture", &format!("window capture does not start: {e}"))).ok()?
+}
+
 impl WgcCapture {
     pub(super) fn of_window(device: &ID3D11Device, hwnd: isize, cursor: bool) -> Option<Self> {
         if !supported() || !is_window_alive(hwnd) {
             return None;
         }
         // SAFETY: a window that closed meanwhile gives an error, nothing worse.
-        let item = unsafe { maker().ok()?.CreateForWindow(HWND(hwnd as *mut _)) };
-        Self::start(device, &item.ok()?, cursor).ok()?
+        let item = maker().and_then(|maker| unsafe { maker.CreateForWindow(HWND(hwnd as *mut _)) });
+        told(item.and_then(|item| Self::start(device, &item, cursor)))
     }
 
     /// `None` as monitor means the primary one.
@@ -50,8 +55,8 @@ impl WgcCapture {
             return None;
         }
         // SAFETY: an unplugged monitor gives an error, nothing worse.
-        let item = unsafe { maker().ok()?.CreateForMonitor(monitor) };
-        Self::start(device, &item.ok()?, cursor).ok()?
+        let item = maker().and_then(|maker| unsafe { maker.CreateForMonitor(monitor) });
+        told(item.and_then(|item| Self::start(device, &item, cursor)))
     }
 
     /// `Ok(None)` if the item has no usable size.

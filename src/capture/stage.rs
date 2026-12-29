@@ -173,7 +173,8 @@ impl Stage {
         let slot = self.slots.take(self.last.as_ref().map(|(_, index)| *index))?;
         match pool.fill(&self.context, tex, slot.index) {
             Ok(tex) => Some(self.remember(tex, slot)),
-            Err(_) => {
+            Err(e) => {
+                crate::log::warn_once("capture", &format!("a picture could not be made the right size: {e}"));
                 self.slots.give_back(slot);
                 None
             }

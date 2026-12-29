@@ -128,13 +128,16 @@ impl Output {
         let sample = ManuallyDrop::take(&mut buffer.pSample);
         drop(ManuallyDrop::take(&mut buffer.pEvents));
 
-        match result.map_err(|e| e.code()) {
-            Ok(()) => Pulled::Finished(sample),
-            Err(MF_E_TRANSFORM_NEED_MORE_INPUT) => Pulled::WantsInput,
-            Err(MF_E_TRANSFORM_STREAM_CHANGE) => Pulled::NewFormat,
-            Err(MF_E_BUFFERTOOSMALL) => Pulled::BufferTooSmall,
-            Err(E_UNEXPECTED) => Pulled::NotReady,
-            Err(_) => Pulled::Failed,
+        let Err(e) = result else { return Pulled::Finished(sample) };
+        match e.code() {
+            MF_E_TRANSFORM_NEED_MORE_INPUT => Pulled::WantsInput,
+            MF_E_TRANSFORM_STREAM_CHANGE => Pulled::NewFormat,
+            MF_E_BUFFERTOOSMALL => Pulled::BufferTooSmall,
+            E_UNEXPECTED => Pulled::NotReady,
+            _ => {
+                crate::log::warn_once("capture", &format!("the encoder failed: {e}"));
+                Pulled::Failed
+            }
         }
     }
 
