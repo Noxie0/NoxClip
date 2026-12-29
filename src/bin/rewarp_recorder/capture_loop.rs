@@ -389,11 +389,11 @@ impl Capture {
         self.follow_recording(live);
         let retry = !works && self.failed_at.is_none_or(|t| t.elapsed() >= self.retry_after);
         if changed {
-            self.resized_to = None;
             self.screens_card = None;
             self.retry_after = RETRY;
         }
         if changed || retry {
+            self.resized_to = None;
             self.open(live, None);
             self.opened_for = Some(wanted);
         }

@@ -16,10 +16,11 @@ pub(super) fn source_size(native: bool, source: &Source, own: Option<(u32, u32)>
     [hint, own].into_iter().flatten().find(|size| usable(*size))
 }
 
-/// The best guess when it cannot.
-pub(super) fn likely_size(native: bool, source: &Source, preset: (u32, u32)) -> (u32, u32) {
+/// The best guess when it cannot. `shown`: the size of what is seen for now,
+/// such as the screen when the game's window is gone.
+pub(super) fn likely_size(native: bool, source: &Source, shown: Option<(u32, u32)>, preset: (u32, u32)) -> (u32, u32) {
     let screen = source.window.filter(|_| native).and_then(monitor_size_of);
-    screen.filter(|size| usable(*size)).unwrap_or(preset)
+    [shown, screen].into_iter().flatten().find(|size| usable(*size)).unwrap_or(preset)
 }
 
 pub(super) fn video_size(native: bool, upscale: bool, preset: (u32, u32), source: (u32, u32)) -> (u32, u32) {

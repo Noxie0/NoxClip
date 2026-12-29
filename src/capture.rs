@@ -153,9 +153,9 @@ impl GpuCapturePipeline {
         let preset = cfg.video.resolution.resolved_dimensions((1920, 1080));
         // Without its window a game would have the size of the screen.
         let is_there = source.window.is_none_or(is_window_alive);
-        let own = sources.size().filter(|_| is_there);
-        let known = source.area.map(size_of_area).or_else(|| source_size(native, &source, own));
-        let from = known.unwrap_or_else(|| likely_size(native, &source, preset));
+        let shown = sources.size();
+        let known = source.area.map(size_of_area).or_else(|| source_size(native, &source, shown.filter(|_| is_there)));
+        let from = known.unwrap_or_else(|| likely_size(native, &source, shown, preset));
         let natural = match source.area {
             Some(_) => area_video_size(native, preset, from),
             None => video_size(native, source.upscale, preset, even(from)),
@@ -568,7 +568,12 @@ mod tests {
         assert_eq!(source_size(false, &source, Some((800, 600))), Some((800, 600)));
         assert_eq!(source_size(false, &source, Some((160, 28))), None);
         assert_eq!(source_size(true, &Source::default(), None), None);
-        assert_eq!(likely_size(true, &Source::default(), preset), preset);
+        let nothing = Source::default();
+        assert_eq!(likely_size(true, &nothing, None, preset), preset);
+        assert_eq!(likely_size(true, &nothing, Some((160, 28)), preset), preset);
+        // The game's window is gone, so the screen is seen.
+        assert_eq!(likely_size(true, &nothing, Some((2560, 1440)), preset), (2560, 1440));
+        assert_eq!(likely_size(false, &nothing, Some((2560, 1600)), preset), (2560, 1600));
     }
 
     #[test]
