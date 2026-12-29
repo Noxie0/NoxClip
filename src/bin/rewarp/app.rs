@@ -153,6 +153,7 @@ impl App {
         setup_step: Option<usize>,
     ) -> Self {
         dev::boot_mark("window and OpenGL");
+        win_ffi::stop_raw_input();
         ctx.set_fonts(rewarp::ui_kit::fonts::definitions());
         ui::install_style(ctx);
         player::prewarm_device();

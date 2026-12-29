@@ -13,6 +13,7 @@ Cloud storage, custom frame rates and a snipping tool.
 ### Improved
 - Trims start exactly where you set them
 - Smoother recordings while your GPU is busy
+- Lower CPU usage while the Rewarp window is open
 - Move, minimize and maximize the window while a clip is open
 - Move the toolbar when you take a screenshot
 - UI improvements in Library, Screenshots, Trash and Setup
@@ -28,6 +29,7 @@ Cloud storage, custom frame rates and a snipping tool.
 - Desktop recorded for 15 seconds after the game closes
 - Clips lost when Windows shuts down while they are saved
 - Instant replay turning itself back on after a restart
+- Hotkeys triggering while you change them in Settings
 - Crash when you crop a screenshot
 - Desktop notifications in the wrong place
 - Phone videos shown sideways
