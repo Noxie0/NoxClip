@@ -76,7 +76,7 @@ fn secs_of(clip: &ClipRecord) -> f32 {
 }
 
 /// Whether the open clip has changes that would be lost now.
-pub(in crate::ui) fn has_unsaved_edits(state: &RewarpUiState) -> bool {
+pub(crate) fn has_unsaved_edits(state: &RewarpUiState) -> bool {
     let clip = state.viewer.clip.and_then(|id| state.any_clip(id));
     clip.is_some_and(|clip| is_trimmed(state, secs_of(clip)) || !state.viewer.muted_tracks.is_empty())
 }

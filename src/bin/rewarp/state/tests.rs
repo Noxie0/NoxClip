@@ -782,6 +782,13 @@ fn an_install_waits_for_the_editor() {
     state.snapshot.recording.on = true;
     assert!(!state.start_ready_update() && state.update_waits_for().is_some());
     state.snapshot.recording.on = false;
+    let open = clip(1, 1, 8.0);
+    state.snapshot.library.clips = vec![open.clone()];
+    state.reset_viewer_for(&open, 0.0);
+    assert!(state.update_waits_for().is_none(), "it was only looked at");
+    state.viewer.trim.from = 3.0;
+    assert!(!state.start_ready_update() && state.update_waits_for().is_some());
+    state.viewer.clip = None;
     // Nor while the recorder has not heard everything.
     state.dispatch_ipc(Request::Microphone(true), 0.0);
     assert!(!state.start_ready_update());
