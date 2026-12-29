@@ -215,10 +215,15 @@ pub fn put_spool_aside(spool: &Path, why: &str) {
 
 /// What is left when Rewarp ended right after a recording became a clip.
 fn remove_lone_sound(folder: &Path) {
-    for file in fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
-        // An older recording may share the details.
-        let has_recording = [LIVE, "rec.unreadable", "spool", "spool.unreadable"].iter().any(|e| file.with_extension(e).exists());
-        if is_named_by_us(&file, "sound") && !has_recording {
+    let files: Vec<_> = fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+    for file in &files {
+        // One that was put aside, too, and an older one that may share the details.
+        let is_recording = |other: &PathBuf| {
+            let name = other.to_string_lossy();
+            [LIVE, "spool"].iter().any(|e| name.starts_with(&*file.with_extension(e).to_string_lossy()))
+        };
+        let has_recording = files.iter().any(is_recording);
+        if is_named_by_us(file, "sound") && !has_recording {
             remove_spool(&file.with_extension(LIVE));
         }
     }

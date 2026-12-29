@@ -76,8 +76,9 @@ fn save_spool(
         separate_audio: details.separate_audio.then(|| details.app_names.clone()),
         marks,
     };
-    let ready = details.ready.take();
-    if let Some(ready) = &ready {
+    // Stays in the details: it says how much there must be.
+    let ready = details.ready.clone();
+    if let Some(ready) = ready.as_ref().filter(|_| details.parts_saved == 0) {
         match move_in(core, &job, spool, ready, details.started_unix) {
             Ok(clip) => {
                 remove_spool(spool);
@@ -94,7 +95,7 @@ fn save_spool(
     }
     let found: i64 = parts.iter().map(|part| part.end_100ns - part.start_100ns).sum();
     let was = ready.map_or(0, |ready| ready.end_100ns - ready.start_100ns);
-    let is_damaged = found < was - TICKS_PER_SEC / 2;
+    let is_damaged = found < was;
     let began = parts.first().map_or(0, |part| part.start_100ns);
     let mut first = None;
     let mut new_clips = Vec::new();
@@ -252,6 +253,23 @@ mod tests {
         assert_eq!(std::fs::read(spool.with_extension("rec.unreadable")).unwrap(), bytes);
         assert!(spool.with_extension("sound").exists() && read_spool_meta(&spool).is_some());
         assert!(leftover_spools(&core.clips_folder()).is_empty(), "not tried again at every start");
+    }
+
+    #[test]
+    fn a_ready_recording_that_cannot_be_moved_is_saved_once() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let core = TestCore::new();
+        let spool = make_ready(&core);
+        // Others may read it, but not take it away.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&spool).unwrap();
+        recover(&core);
+        drop(held);
+        assert_eq!(read_spool_meta(&spool).unwrap().parts_saved, 1);
+        recover(&core);
+        let clips = core.hold().snapshot().library.clips;
+        assert_eq!((clips.len(), clips[0].secs), (1, 60.0));
+        assert!(leftover_spools(&core.clips_folder()).is_empty());
+        assert!(!spool.with_extension("rec.unreadable").exists());
     }
 
     #[test]

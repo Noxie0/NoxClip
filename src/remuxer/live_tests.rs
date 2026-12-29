@@ -345,6 +345,10 @@ fn only_files_of_recordings_are_cleaned_up() {
     put_aside_spools_without_details(&dir);
     assert_eq!(fs::read_to_string(lost.with_extension("rec.unreadable")).unwrap(), "first");
     assert_eq!(fs::read_to_string(lost.with_extension("rec.2.unreadable")).unwrap(), "second");
+    fs::write(lost.with_extension("sound"), "its sound").unwrap();
+    fs::remove_file(lost.with_extension("rec.unreadable")).unwrap();
+    put_aside_spools_without_details(&dir);
+    assert!(lost.with_extension("sound").exists());
 }
 
 #[test]
