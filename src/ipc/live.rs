@@ -55,8 +55,12 @@ fn records_and_saves() {
     }
     secs(4);
     ask(&Request::Record);
-    let all = wait_for("the clips of every size", |s| !s.recording.on && s.library.clips.len() >= 5);
+    // It keeps its size; only another frame rate begins a new clip.
+    let all = wait_for("a clip of every frame rate", |s| !s.recording.on && s.library.clips.len() >= 4);
     tell(&all);
+    let clips = &all.library.clips;
+    assert_eq!(clips.len(), 4);
+    assert!(clips.iter().all(|c| (c.width, c.height) == (clips[0].width, clips[0].height)));
 }
 
 fn tell(state: &RecorderState) {
