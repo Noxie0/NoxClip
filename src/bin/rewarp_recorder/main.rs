@@ -52,7 +52,7 @@ use rewarp::config::{AppConfig, VideoCodec};
 use rewarp::discord_rpc::DiscordRpcClient;
 use rewarp::game_detector::is_window_alive;
 use rewarp::ipc::Reply;
-use rewarp::library::{import_external_clips, total_disk_usage_bytes, ClipLibrary};
+use rewarp::library::{import_external_clips, ClipLibrary};
 use rewarp::pace::Pacer;
 use rewarp::recorder::RecordingSpooler;
 use rewarp::screenshot::app;

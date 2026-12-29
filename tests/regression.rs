@@ -488,8 +488,15 @@ fn only_clips_count_for_the_storage_limit() {
         .register_clip(&file, &root, "clip", "Hades", &metadata(640), 1)
         .unwrap();
     std::fs::write(root.join("holiday.iso"), vec![1u8; 5000]).unwrap();
+    // From before another clips folder was chosen.
+    let elsewhere = folder.join("elsewhere.mp4");
+    std::fs::write(&elsewhere, vec![1u8; 5000]).unwrap();
+    library
+        .register_clip(&elsewhere, &root, "elsewhere", "Hades", &metadata(640), 1)
+        .unwrap();
+    assert_eq!(library.used_bytes(&root), 400);
     assert_eq!(library.enforce_quota(&root, 500, true, None), Ok(0));
-    assert!(file.exists());
+    assert!(file.exists() && elsewhere.exists());
 }
 
 #[test]

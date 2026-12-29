@@ -1,5 +1,6 @@
 //! The recorder's state as the window sees it.
 
+use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use rewarp::ipc::{AboutRecorder, CaptureState, LibraryState, News, RecorderState, RecordingState, SoundState};
@@ -89,7 +90,8 @@ impl DaemonCore {
         });
         match lists {
             Ok((active, deleted)) => {
-                self.disk_usage_bytes = active.iter().map(|clip| clip.bytes).sum();
+                let root = Path::new(&self.config.library.folder);
+                self.disk_usage_bytes = rewarp::library::counted_bytes(root, active.iter().chain(&deleted));
                 self.clips = active;
                 self.trashed_clips = deleted;
                 self.clips_rev += 1;
@@ -124,6 +126,20 @@ mod tests {
         let changed = c.snapshot_since(first.library.rev);
         assert_eq!(changed.library.rev, first.library.rev + 1);
         assert!(!changed.library.omitted);
+    }
+
+    /// Its file is still there, and the limit counts it.
+    #[test]
+    fn a_clip_in_the_trash_still_takes_room() {
+        let core = TestCore::new();
+        let id = core.add_clip("a", 7);
+        core.add_clip("b", 5);
+        let mut c = core.hold();
+        assert_eq!(c.snapshot().library.used_bytes, 12);
+        c.library.soft_delete_clip(id, 1).unwrap();
+        c.clips_dirty = true;
+        let after = c.snapshot().library;
+        assert_eq!((after.clips.len(), after.used_bytes), (1, 12));
     }
 
     #[test]

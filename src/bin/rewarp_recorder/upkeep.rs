@@ -11,7 +11,6 @@ use super::*;
 const TICK: Duration = Duration::from_secs(5);
 const LOOK_FOR_MISSING: Duration = Duration::from_secs(60);
 const LOOK_FOR_ROOM: Duration = Duration::from_secs(30);
-const COUNT_DISK_USE: Duration = Duration::from_secs(600);
 /// Between two checks of every clip's details.
 const CHECK_TAGS: Duration = Duration::from_secs(3600);
 /// Clips checked per tick: a few small reads each.
@@ -43,8 +42,7 @@ pub(super) fn run_upkeep(core: &Arc<Mutex<DaemonCore>>, stop: &AtomicBool) {
     let mut backups = Backups::default();
     let mut look_for_changes = Every::new(Duration::from_secs(15));
     let mut seen_missing = std::collections::HashSet::new();
-    let (mut missing, mut disk_use, mut tags) =
-        (Every::new(LOOK_FOR_MISSING), Every::new(COUNT_DISK_USE), Every::new(CHECK_TAGS));
+    let (mut missing, mut tags) = (Every::new(LOOK_FOR_MISSING), Every::new(CHECK_TAGS));
     let mut to_check: Vec<i64> = Vec::new();
     let (mut room, mut warned) = (Every::new(LOOK_FOR_ROOM), std::collections::HashSet::new());
     let mut health = rewarp::health::Health::default();
@@ -55,12 +53,8 @@ pub(super) fn run_upkeep(core: &Arc<Mutex<DaemonCore>>, stop: &AtomicBool) {
             if missing.is_due() {
                 remove_missing(core, &lib, &root, &mut seen_missing);
             }
-            if disk_use.is_due() {
-                let bytes = total_disk_usage_bytes(&root);
-                let _ = core.lock().map(|mut g| g.disk_usage_bytes = bytes);
-            }
             if room.is_due() {
-                warn_of_no_room(core, &cfg, &mut warned);
+                warn_of_no_room(core, &lib, &cfg, &mut warned);
             }
             if to_check.is_empty() && tags.is_due() {
                 to_check = lib.list_active_clips().unwrap_or_default().iter().map(|c| c.id).collect();
@@ -84,10 +78,16 @@ pub(super) fn run_upkeep(core: &Arc<Mutex<DaemonCore>>, stop: &AtomicBool) {
 
 /// Each thing is said once by Windows; the window shows it for as long as it
 /// is true.
-fn warn_of_no_room(core: &Core, cfg: &AppConfig, warned: &mut std::collections::HashSet<StorageWarning>) {
-    let used = hold(core).disk_usage_bytes;
+fn warn_of_no_room(
+    core: &Core,
+    lib: &ClipLibrary,
+    cfg: &AppConfig,
+    warned: &mut std::collections::HashSet<StorageWarning>,
+) {
+    let folder = Path::new(&cfg.library.folder);
     let limit = u64::from(cfg.library.limit_gb) << 30;
-    let warning = StorageWarning::look(Path::new(&cfg.library.folder), limit, cfg.library.delete_oldest, used);
+    let used = if limit > 0 { lib.used_bytes(folder) } else { 0 };
+    let warning = StorageWarning::look(folder, limit, cfg.library.delete_oldest, used);
     hold(core).storage_warning = warning;
     if let Some(what) = warning.filter(|w| !warned.contains(w)) {
         if tray::notify(what.title(), what.advice()) {
