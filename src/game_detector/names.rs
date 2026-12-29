@@ -1,7 +1,7 @@
 //! The rules that tell a game from other windows, by title, class and program
 //! name. Nothing here asks Windows, so all of it can be tested.
 
-use crate::game_detector::known;
+use crate::game_detector::{apps, known};
 
 const MAX_NAME_CHARS: usize = 36;
 
@@ -129,6 +129,9 @@ pub(super) fn judge_program(
     if custom.iter().any(|entry| entry_matches(entry, exe)) {
         return Some(program(readable_name(exe)));
     }
+    // Steam's windows look like a game's. One the user has added is one.
+    let is_added = |look: &Look| custom.iter().any(|entry| normalize_game_entry(entry) == look.exe_name);
+    let by_look = by_look.filter(|look| !apps::is_never_a_game(exe) || is_added(look));
     let roblox = is_roblox(exe)
         && !ignored.iter().any(|entry| entry.to_ascii_lowercase().contains("roblox"));
     by_look.or_else(|| roblox.then(|| program("Roblox".to_owned())))
@@ -292,6 +295,23 @@ mod tests {
         assert_eq!(custom.display_name, "My Tool");
         assert_eq!(custom.exe_name, "My_Tool-Win64.exe");
         assert_eq!(decide(&Verdict::No, Some("other.exe"), &["my_tool"], &[]), None);
+    }
+
+    #[test]
+    fn the_windows_of_steam_are_no_games() {
+        const STEAM: Option<&str> = Some("SteamWebHelper.exe");
+        for (title, fullscreen) in [("Sign in to Steam", false), ("Friends List", false), ("Steam Big Picture Mode", true)] {
+            let look = judge_look(title, "SDL_app", fullscreen, &[], &[]);
+            assert!(matches!(look, Verdict::Game(_)), "{title}");
+            assert_eq!(judge_program(look.clone(), STEAM, &[], &[]), None, "{title}");
+            assert!(judge_program(look, Some("hollow_knight.exe"), &[], &[]).is_some());
+        }
+        // Unless the user says so, by the program or by the title.
+        for added in ["steamwebhelper.exe", "Big Picture"] {
+            let added = list(&[added]);
+            let look = judge_look("Steam Big Picture Mode", "SDL_app", true, &added, &[]);
+            assert!(judge_program(look, STEAM, &added, &[]).is_some(), "{added:?}");
+        }
     }
 
     #[test]
