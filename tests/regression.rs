@@ -615,6 +615,8 @@ fn a_single_track_is_the_mix_and_stays_on() {
     assert_eq!(probe_mp4_audio_track_names(&out), [MIX_TRACK_NAME]);
 }
 
+/// One group of alternatives with one of them on, as Apple asks for: with the mix
+/// outside of it an iPhone plays the mix and a separate track at once.
 #[test]
 fn separate_tracks_stay_off_behind_the_mix() {
     let folder = TestDir::new("separate");
@@ -627,13 +629,12 @@ fn separate_tracks_stay_off_behind_the_mix() {
     save_mp4(&with_sound(&kinds), &clip);
     let out = folder.join("out.mp4");
     trim(&clip, &out, 0.5, 1.5);
-    let tracks = sound_tracks(&out);
-    assert_eq!(tracks.len(), 4, "{tracks:?}");
-    assert!(is_mix_track_name(&tracks[0].name));
-    assert!(tracks[0].on);
-    assert_eq!(tracks[0].group, 0);
-    for track in &tracks[1..] {
-        assert!(!track.on, "{track:?}");
-        assert_eq!(track.group, 1, "{track:?}");
+    for file in [&clip, &out] {
+        let tracks = sound_tracks(file);
+        assert_eq!(tracks.len(), 4, "{tracks:?}");
+        assert!(is_mix_track_name(&tracks[0].name));
+        assert!(tracks[0].on);
+        assert!(tracks[1..].iter().all(|track| !track.on), "{tracks:?}");
+        assert!(tracks.iter().all(|track| track.group == 1), "{tracks:?}");
     }
 }
