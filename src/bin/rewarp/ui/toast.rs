@@ -28,6 +28,8 @@ enum Kind {
     Counting,
     /// Clips are on their way into the cloud storage.
     Uploading,
+    /// Clips are copied into a folder.
+    Copying,
 }
 
 #[derive(Clone, PartialEq)]
@@ -90,7 +92,10 @@ fn current(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) -> Option<T
         }
         state.banner = None;
     }
-    undo.map(|id| Toast { undo: Some(id), ..Toast::new(tr_ui("Clip deleted"), Kind::Deleted) })
+    if let Some(id) = undo {
+        return Some(Toast { undo: Some(id), ..Toast::new(tr_ui("Clip deleted"), Kind::Deleted) });
+    }
+    state.waiting.export.as_ref().map(|_| Toast::new(tr_ui("Copying clips to folder"), Kind::Copying))
 }
 
 const HIDDEN_UNDO: &str = "toast_hidden_undo";
@@ -195,7 +200,7 @@ pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState
     let pct_room = if matches!(toast.kind, Kind::Working(_) | Kind::Saving(_)) { space::SM + pct_w } else { 0.0 };
     let action_w = action_g.as_ref().map_or(0.0, |g| space::MD + 1.0 + space::SM + g.size().x + space::MD * 2.0);
     let pad = space::LG;
-    let close_w = if matches!(toast.kind, Kind::Working(_) | Kind::Saving(_) | Kind::Counting) { 0.0 } else { space::XS + BTN_H };
+    let close_w = if matches!(toast.kind, Kind::Working(_) | Kind::Saving(_) | Kind::Counting | Kind::Copying) { 0.0 } else { space::XS + BTN_H };
     let w = pad + ICON + space::SM + label.size().x + pct_room + action_w + close_w + if close_w > 0.0 || action_w > 0.0 { space::SM } else { space::LG };
     let w = w.min(screen.width() - space::XL * 2.0);
     // Measured from the window's edges, so it stays put while the window is
@@ -226,6 +231,7 @@ pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState
             Kind::Saving(_) => (icons::CLIPS, color::ACCENT_DEFAULT),
             Kind::Working(_) => (icons::COMPRESS, color::ACCENT_DEFAULT),
             Kind::Uploading => (icons::CLOUD_UP, color::TEXT_MUTED),
+            Kind::Copying => (icons::COPY, color::TEXT_MUTED),
         };
         icons::paint(&p, Pos2::new(rect.left() + pad + ICON / 2.0, mid), icon, ICON, fg);
         let x = rect.left() + pad + ICON + space::SM;

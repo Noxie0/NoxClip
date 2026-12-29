@@ -1,5 +1,5 @@
 use super::button_row;
-use crate::state::RewarpUiState;
+use crate::state::{RewarpUiState, Unfinished};
 use crate::ui::{closing, tr_ui};
 use eframe::egui::{self, Id, RichText, Ui};
 use rewarp::ui_kit::theme::{color, space, text};
@@ -15,8 +15,8 @@ pub fn render(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) {
     if !state.frame.close_notice {
         return;
     }
-    if state.frame.about_upload {
-        about_upload(ctx, state);
+    if let Some(what) = state.frame.unfinished {
+        about_unfinished(ctx, state, what);
         return;
     }
     let recording = state.snapshot.recording.on;
@@ -42,8 +42,18 @@ pub fn render(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) {
     }
 }
 
-fn about_upload(ctx: &egui::Context, state: &mut RewarpUiState) {
-    let answer = ConfirmDialog::new("close_upload", tr_ui("Close Rewarp while it uploads?"), tr_ui("The upload starts over when you open Rewarp again."))
+fn about_unfinished(ctx: &egui::Context, state: &mut RewarpUiState, what: Unfinished) {
+    let (title, body) = match what {
+        Unfinished::Upload => ("Close Rewarp while it uploads?", "The upload starts over when you open Rewarp again."),
+        Unfinished::Export => ("Close Rewarp while it copies your clips?", "The clips that are not copied yet will be missing in the folder."),
+        Unfinished::Compress => ("Close Rewarp while it compresses your clip?", "The smaller copy will not be saved."),
+    };
+    // It got done while the question was open.
+    if state.unfinished().is_none() {
+        state.frame.close_notice = false;
+        return;
+    }
+    let answer = ConfirmDialog::new("close_unfinished", tr_ui(title), tr_ui(body))
         .confirm(tr_ui("Close window"))
         .cancel(tr_ui("Cancel"))
         .show(ctx);

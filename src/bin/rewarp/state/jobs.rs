@@ -12,7 +12,7 @@ use rewarp::remuxer::ClipEditSpec;
 use rewarp::transcoder::CompressOptions;
 use rewarp::updater::ReleaseInfo;
 
-use super::{RewarpUiState, UpdateStatus};
+use super::{RewarpUiState, Unfinished, UpdateStatus};
 
 const LOOK_FOR_UPDATES_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 
@@ -156,6 +156,18 @@ impl RewarpUiState {
     fn update_failed(&mut self, info: ReleaseInfo, error: String) {
         if matches!(&self.settings.update, UpdateStatus::Downloading(current) if *current == info) {
             self.settings.update = UpdateStatus::Error(info, error);
+        }
+    }
+
+    /// What would be broken off if the window closed now. What cannot go on
+    /// the next time comes first.
+    pub fn unfinished(&self) -> Option<Unfinished> {
+        if self.waiting.export.is_some() {
+            Some(Unfinished::Export)
+        } else if self.waiting.compress.is_some() {
+            Some(Unfinished::Compress)
+        } else {
+            (self.uploads.asked_for() > 0).then_some(Unfinished::Upload)
         }
     }
 

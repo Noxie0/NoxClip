@@ -113,17 +113,31 @@ fn export_selected(state: &mut RewarpUiState) {
     let (tx, rx) = std::sync::mpsc::channel();
     state.waiting.export = Some(rx);
     std::thread::spawn(move || {
-        let copied = files.iter().filter(|file| copy_into(Path::new(file), Path::new(&dest))).count();
-        let _ = tx.send((copied, files.len() - copied));
+        let copy = |file: &String| copy_into(Path::new(file), Path::new(&dest));
+        let failed: Vec<_> = files.iter().filter_map(|file| copy(file).err()).collect();
+        if let Some(why) = failed.first() {
+            rewarp::log::warn("export", &format!("{} of {} clips not copied: {why}", failed.len(), files.len()));
+        }
+        let _ = tx.send((files.len() - failed.len(), failed.len()));
     });
 }
 
 /// Under another name if there is a file with this one: clips of two games can
 /// have the same.
-fn copy_into(file: &Path, folder: &Path) -> bool {
-    let (Some(stem), Some(ending)) = (file.file_stem(), file.extension()) else { return false };
-    let to = rewarp::library::unique_path(folder, &stem.to_string_lossy(), &ending.to_string_lossy(), Path::new(""));
-    !to.exists() && std::fs::copy(file, to).is_ok()
+fn copy_into(file: &Path, folder: &Path) -> std::io::Result<()> {
+    let text = |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, ending) = (text(file.file_stem()), text(file.extension()));
+    let free = |ending: &str| rewarp::library::unique_path(folder, &stem, ending, Path::new(""));
+    // Half a copy must never look like a whole clip.
+    let half = free(&format!("{ending}.part"));
+    let copied = std::fs::copy(file, &half).and_then(|_| {
+        let to = free(&ending);
+        if to.exists() {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        rewarp::library::rights::when_free(|| std::fs::rename(&half, &to))
+    });
+    copied.inspect_err(|_| drop(std::fs::remove_file(&half)))
 }
 
 #[cfg(test)]
@@ -139,11 +153,12 @@ mod tests {
             std::fs::write(dir.join(folder).join("Win.mp4"), folder).unwrap();
         }
         for folder in ["a", "b"] {
-            assert!(copy_into(&dir.join(folder).join("Win.mp4"), &dir.join("out")));
+            copy_into(&dir.join(folder).join("Win.mp4"), &dir.join("out")).unwrap();
         }
         let read = |name| std::fs::read_to_string(dir.join("out").join(name)).unwrap();
         assert_eq!([read("Win.mp4"), read("Win_2.mp4"), read("Win_3.mp4")], ["out", "a", "b"]);
-        assert!(!copy_into(&dir.join("gone.mp4"), &dir.join("out")));
+        assert!(copy_into(&dir.join("gone.mp4"), &dir.join("out")).is_err());
+        assert_eq!(std::fs::read_dir(dir.join("out")).unwrap().count(), 3, "nothing half done stays");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

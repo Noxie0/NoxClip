@@ -79,6 +79,15 @@ impl Marked {
     }
 }
 
+/// Work of the window that ends with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unfinished {
+    Upload,
+    /// Clips are copied into a folder.
+    Export,
+    Compress,
+}
+
 /// The window itself.
 #[derive(Default)]
 pub struct Frame {
@@ -92,8 +101,8 @@ pub struct Frame {
     pub cover: crate::ui::Cover,
     /// Explains that a recording goes on without the window.
     pub close_notice: bool,
-    /// It asks about a running upload instead.
-    pub about_upload: bool,
+    /// It asks about what this would break off instead.
+    pub unfinished: Option<Unfinished>,
     pub may_close: bool,
     pub close_now: bool,
     /// "Quit Rewarp" was chosen in the tray.
