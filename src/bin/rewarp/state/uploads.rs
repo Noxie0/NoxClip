@@ -231,7 +231,7 @@ impl Shared {
             match &result {
                 Ok(_) => rewarp::log::info("cloud", &format!("{:.1} MB there after {:.0} s", job.bytes as f64 / 1e6, began.elapsed().as_secs_f32())),
                 Err(Problem::Stopped) => {}
-                Err(why) => rewarp::log::warn("cloud", &format!("not uploaded: {}", why.for_log(&cloud))),
+                Err(why) => rewarp::log::warn("cloud", &format!("not uploaded: {}", why.for_log())),
             }
             self.finish(job, result, place);
             self.save();

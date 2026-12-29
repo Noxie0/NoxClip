@@ -47,7 +47,7 @@ impl Storage {
                 Size::Nothing | Size::Secret => return Ok(Name::Free(name)),
             }
         }
-        Err(Problem::Said("Too many files with this name".into()))
+        Err(Problem::ManyNames)
     }
 
     /// Replaces what has this name. Takes as long as it takes.

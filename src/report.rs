@@ -51,11 +51,12 @@ pub fn prepare() -> Prepared {
             whole.push_str(&String::from_utf8_lossy(&bytes));
         }
     }
-    let private = private::words();
-    let log = private::scrub(tail(&whole, MOST_LOG), &private);
+    let config = crate::config::AppConfig::load_from_dir(&crate::config::AppConfig::app_data_dir());
+    let private = private::Private::of(&whole, &config);
+    let log = private.scrub(tail(&whole, MOST_LOG));
     let graphics = graphics_in(&log);
     let windows = crate::log::windows_name();
-    let head = private::scrub(&summary(&windows, &graphics, &log), &private);
+    let head = private.scrub(&summary(&config, &windows, &graphics, &log));
     Prepared { log: format!("{head}\n{log}"), windows, graphics }
 }
 
@@ -73,8 +74,7 @@ fn is_crash(line: &str) -> bool {
 
 /// What a report starts with: this PC, the settings, the clips, and which
 /// days the log covers.
-fn summary(windows: &str, graphics: &str, log: &str) -> String {
-    let config = crate::config::AppConfig::load_from_dir(&crate::config::AppConfig::app_data_dir());
+fn summary(config: &crate::config::AppConfig, windows: &str, graphics: &str, log: &str) -> String {
     let clips = Path::new(&config.library.folder);
     let free = crate::library::free_disk_space_bytes(clips).map_or("unknown".to_owned(), |b| format!("{:.0} GB", b as f64 / 1e9));
     let drive = config.library.folder.chars().take(2).collect::<String>();
@@ -96,14 +96,14 @@ fn summary(windows: &str, graphics: &str, log: &str) -> String {
         format!("Clips folder: on {drive}, {free} free"),
         format!("Log: {first} to {last}, {problems} warnings or errors, {crashes} crashes"),
         format!("Last crash: {}", log.lines().rev().find(|l| is_crash(l)).unwrap_or("none")),
-        format!("Settings: {}", settings(&config)),
+        format!("Settings: {}", settings(config)),
         "-".repeat(72),
     ]
     .join("\n")
 }
 
-/// The settings as one line, without folders, device names and other things
-/// that say who somebody is.
+/// The settings as one line, without folders, device names, titles of windows
+/// and other things that say who somebody is.
 pub fn settings(config: &crate::config::AppConfig) -> String {
     let Ok(mut all) = serde_json::to_value(config) else { return String::new() };
     // Named one by one, so say here when a new setting is private.
@@ -121,6 +121,15 @@ pub fn settings(config: &crate::config::AppConfig) -> String {
     // Which sounds were replaced, but not with which files.
     if let Some(own) = all.pointer_mut("/app/own_sounds").and_then(serde_json::Value::as_array_mut) {
         own.iter_mut().for_each(|sound| *sound = sound["sound"].take());
+    }
+    // Games we do not know are called what their window says.
+    for list in ["/games/added", "/games/ignored", "/games/profiles"] {
+        for entry in all.pointer_mut(list).and_then(serde_json::Value::as_array_mut).into_iter().flatten() {
+            let name = if entry.is_object() { &mut entry["game"] } else { entry };
+            if name.as_str().is_some_and(|name| !private::can_be_told(name)) {
+                *name = private::TITLE.into();
+            }
+        }
     }
     if let Some(all) = all.as_object_mut() {
         all.remove("window");

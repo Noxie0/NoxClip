@@ -1,6 +1,5 @@
 //! Asks the storage for things, and understands what it says.
 
-use crate::config::CloudSettings;
 use crate::https::{Answer, Ask, Fail, Line};
 use crate::win_ffi::{hex, sha256, unix_now_secs};
 
@@ -36,6 +35,8 @@ pub enum Problem {
     WrongClock,
     Full,
     Busy,
+    /// Files with this name and all numbers that are tried.
+    ManyNames,
     /// Not everybody can open files at the public address.
     NotPublic,
     /// The file on this PC.
@@ -62,6 +63,7 @@ impl Problem {
             Self::WrongClock => "The clock of your PC is wrong. Set the time in Windows.",
             Self::Full => "Your cloud storage is full.",
             Self::Busy => "Your storage doesn't answer right now. Try again later.",
+            Self::ManyNames => "Too many files with this name",
             Self::NotPublic => "Files from your bucket don't open at this address yet. It can take a few minutes.",
             Self::NoFile => "The clip can't be read.",
             Self::Stopped => "Stopped",
@@ -69,10 +71,13 @@ impl Problem {
         }
     }
 
-    /// For the log, which must not say where the storage is.
-    pub fn for_log(&self, cloud: &CloudSettings) -> String {
-        let private = [&cloud.address, &cloud.public_address, &cloud.bucket, &cloud.key_id];
-        private.iter().filter(|word| !word.is_empty()).fold(format!("{self:?}"), |text, word| text.replace(word.as_str(), "…"))
+    /// For the log. The words of the storage can have names in them that say
+    /// whose it is; the code of its answer is in the log, see `send_once`.
+    pub fn for_log(&self) -> String {
+        match self {
+            Self::Said(_) => "another reason, which was shown in the window".to_owned(),
+            known => format!("{known:?}"),
+        }
     }
 
     /// Whether it may work a moment later.
@@ -307,6 +312,13 @@ mod tests {
         assert_eq!(said(405, "<html>Nothing here</html>"), Problem::NotStorage);
         assert_eq!(said(502, "<html>Bad gateway</html>"), Problem::Busy);
         assert_eq!(said(400, "<Error><Code>Odd</Code></Error>"), Problem::Said("Odd".into()));
+    }
+
+    #[test]
+    fn the_log_has_nothing_the_storage_said() {
+        assert_eq!(said(404, &error("NoSuchBucket")).for_log(), "NoBucket");
+        let named = "<Error><Code>Odd</Code><Message>Marlo's bucket is asleep</Message></Error>";
+        assert!(!said(400, named).for_log().contains("Marlo"));
     }
 
     #[test]

@@ -317,14 +317,7 @@ fn take_answer(state: &mut RewarpUiState, now: f64) {
     let found = match result {
         Ok(found) => found,
         Err(why) => {
-            let entered = CloudSettings {
-                address: form.endpoint.trim().to_owned(),
-                bucket: form.bucket.trim().to_owned(),
-                key_id: form.key_id.trim().to_owned(),
-                public_address: form.public.trim().to_owned(),
-                ..CloudSettings::default()
-            };
-            rewarp::log::warn("cloud", &format!("not connected: {}", why.for_log(&entered)));
+            rewarp::log::warn("cloud", &format!("not connected: {}", why.for_log()));
             form.problem = Some(why);
             return;
         }

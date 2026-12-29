@@ -1,6 +1,9 @@
 //! What a report leaves out: the user name, what clips, screenshots and the
 //! folders they are in are called, and the titles of windows.
 
+use std::ops::Range;
+
+use crate::config::AppConfig;
 use crate::game_detector::is_our_name;
 
 /// What comes after these is the name of a clip, a screenshot or a folder.
@@ -16,14 +19,107 @@ const NAMED: [&str; 9] = [
     "clips moved to ",
 ];
 
+/// Where a line has the name of a game: what is before it, and what after it.
+const GAMES: [(&str, &str); 7] = [
+    ("[game] closed ", ""),
+    ("[event] Recording started: ", ""),
+    ("[event] Stopping recording (", ")..."),
+    ("[sound] ", ": default speakers, "),
+    ("[sound] ", ": chosen speakers, "),
+    // Before 2.6.
+    ("[sound] ", ": device '"),
+    ("[game] ", " is gone, so it is not pinned any more"),
+];
+const FOUND: &str = "[game] found ";
+/// What a clip or recording of no game is of.
+const DESKTOP: &str = "Desktop";
+/// In place of the name of a game we do not know. That is what its window says,
+/// and anything can stand in there.
+pub(super) const TITLE: &str = "<title>";
+
 /// Endings of files that people name. Their names and folders are left out
 /// wherever they stand.
 const FILES: [&str; 10] = [".mp4", ".mkv", ".mov", ".webm", ".avi", ".png", ".jpg", ".jpeg", ".mp3", ".wav"];
 
 const HOME: &str = "%USERPROFILE%";
 
+/// What this report leaves out wherever it stands.
+pub(super) struct Private {
+    /// The user folder and the user name.
+    words: Vec<(String, &'static str)>,
+    /// Every game with what it is called in the report, the longest first: one
+    /// title can be the beginning of another.
+    games: Vec<(String, String)>,
+}
+
+impl Private {
+    /// `log`: all there is, as a game may have been found long before the part
+    /// that is sent.
+    pub(super) fn of(log: &str, config: &AppConfig) -> Self {
+        let mut games = found_games(log);
+        let listed = config.games.added.iter().chain(&config.games.ignored).chain(config.games.profiles.iter().map(|own| &own.game));
+        for name in listed.filter(|name| !can_be_told(name)) {
+            // As it is, and as it stands in the settings.
+            let quoted = serde_json::to_string(name).unwrap_or_default();
+            for name in [name, quoted.trim_matches('"')] {
+                if !games.iter().any(|(game, _)| game == name) {
+                    games.push((name.to_owned(), TITLE.to_owned()));
+                }
+            }
+        }
+        games.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
+        Self { words: words(), games }
+    }
+
+    /// What the report calls a game.
+    fn called<'a>(&'a self, name: &'a str) -> &'a str {
+        if name == DESKTOP || can_be_told(name) {
+            return name;
+        }
+        self.games.iter().find(|(game, _)| game == name).map_or(TITLE, |(_, instead)| instead)
+    }
+
+    /// Takes it all out of a text, and with it the names of clips and files.
+    pub(super) fn scrub(&self, log: &str) -> String {
+        // The user name goes last: "Edi" is also in "Saved edits to", and the rest
+        // is found by such words.
+        let (homes, names): (Vec<_>, Vec<_>) = self.words.iter().partition(|(_, instead)| *instead == HOME);
+        let replaced = |line: String, words: &[&(String, &str)]| words.iter().fold(line, |line, (word, instead)| replace_ignoring_case(&line, word, instead));
+        // A very short title would also hit ordinary words. It is only left out
+        // where a line names the game.
+        let titles: Vec<_> = self.games.iter().filter(|(name, instead)| name != instead && name.chars().count() > 3).collect();
+        let mut out = String::with_capacity(log.len());
+        for whole in log.split_inclusive('\n') {
+            let mut line = whole.trim_end_matches(['\r', '\n']).to_owned();
+            let ending = &whole[line.len()..];
+            if let Some(start) = name_in(&line) {
+                line.truncate(start);
+                line.push_str("<name>");
+            }
+            if let Some((place, _)) = game_in(&line) {
+                let called = self.called(&line[place.clone()]).to_owned();
+                line.replace_range(place, &called);
+            }
+            for (title, instead) in &titles {
+                if line.contains(title) {
+                    line = line.replace(title, instead);
+                }
+            }
+            line = without_files(&replaced(without_device(line), &homes));
+            out.push_str(&replaced(line, &names));
+            out.push_str(ending);
+        }
+        out
+    }
+}
+
+/// Whether a game with this name can be named: it is one we know, or a program.
+pub(super) fn can_be_told(name: &str) -> bool {
+    is_our_name(name, "") || name.to_ascii_lowercase().ends_with(".exe")
+}
+
 /// The user folder and the Windows user name of this PC.
-pub(super) fn words() -> Vec<(String, &'static str)> {
+fn words() -> Vec<(String, &'static str)> {
     let mut words = Vec::new();
     if let Some(home) = std::env::var_os("USERPROFILE").map(|h| h.to_string_lossy().into_owned()) {
         words.push((home.replace('/', "\\"), HOME));
@@ -48,50 +144,42 @@ pub fn without_name(message: &str) -> &str {
     name_in(message).map_or(message, |at| message[..at].trim_end())
 }
 
-/// Takes out these words, clip names and everything else that is private.
-pub(super) fn scrub(log: &str, private: &[(String, &str)]) -> String {
-    let titles = titles(log);
-    // The user name goes last: "Edi" is also in "Saved edits to", and the rest
-    // is found by such words.
-    let (homes, names): (Vec<_>, Vec<_>) = private.iter().partition(|(_, instead)| *instead == HOME);
-    let replaced = |line: String, words: &[&(String, &str)]| words.iter().fold(line, |line, (word, instead)| replace_ignoring_case(&line, word, instead));
-    let mut out = String::with_capacity(log.len());
-    for whole in log.split_inclusive('\n') {
-        let mut line = whole.trim_end_matches(['\r', '\n']).to_owned();
-        let ending = &whole[line.len()..];
-        if let Some(start) = name_in(&line) {
-            line.truncate(start);
-            line.push_str("<name>");
-        }
-        for (title, instead) in &titles {
-            if line.contains(title) {
-                line = line.replace(title, instead);
-            }
-        }
-        line = without_files(&replaced(without_device(line), &homes));
-        out.push_str(&replaced(line, &names));
-        out.push_str(ending);
+/// Where the name of a game is in a line, and what follows it if the game was
+/// found there: its program, or before 2.6 only the class of its window.
+fn game_in(line: &str) -> Option<(Range<usize>, Option<&str>)> {
+    const WINDOW: [&str; 2] = [" (full screen, window class ", " (in a window, window class "];
+    if let Some(from) = line.find(FOUND).map(|at| at + FOUND.len()) {
+        let found = &line[from..];
+        let known = WINDOW.iter().find_map(|about| found.split_once(about)).and_then(|(game, _)| game.rsplit_once(": "));
+        let older = || found.rsplit_once(" (").map(|(name, class)| (name, class.trim_end_matches(')')));
+        return known.or_else(older).map(|(name, program)| (from..from + name.len(), Some(program)));
     }
-    out
+    GAMES.iter().find_map(|(before, after)| {
+        let from = line.find(before)? + before.len();
+        let len = if after.is_empty() { line.len() - from } else { line[from..].rfind(after)? };
+        Some((from..from + len, None))
+    })
 }
 
-/// Games we do not know are called what their window says, and anything can
-/// stand in there. With what is shown instead: the program.
-fn titles(log: &str) -> Vec<(String, String)> {
-    const WINDOW: [&str; 2] = [" (full screen, window class ", " (in a window, window class "];
-    let mut titles = Vec::new();
-    for (_, found) in log.lines().filter_map(|line| line.split_once("[game] found ")) {
-        let known = WINDOW.iter().find_map(|about| found.split_once(about)).and_then(|(game, _)| game.rsplit_once(": "));
-        // Before 2.6 only with the class of the window.
-        let Some((name, program)) = known.or_else(|| found.rsplit_once(" (").map(|(name, class)| (name, class.trim_end_matches(')')))) else { continue };
-        let instead = if program.to_ascii_lowercase().ends_with(".exe") { program } else { "<title>" };
-        if name.chars().count() > 3 && !is_our_name(name, program) && !titles.iter().any(|(title, _)| title == name) {
-            titles.push((name.to_owned(), instead.to_owned()));
+/// Every game that was found, with what a report calls it: its name if that is
+/// from us or from its program, else the program.
+fn found_games(log: &str) -> Vec<(String, String)> {
+    let mut games: Vec<(String, String)> = Vec::new();
+    for line in log.lines() {
+        let Some((place, Some(program))) = game_in(line) else { continue };
+        let name = &line[place];
+        let called = match program {
+            _ if is_our_name(name, program) => name,
+            _ if can_be_told(program) => program,
+            _ => TITLE,
+        };
+        match games.iter_mut().find(|(game, _)| game == name) {
+            Some((_, known)) if known == TITLE => called.clone_into(known),
+            Some(_) => {}
+            None => games.push((name.to_owned(), called.to_owned())),
         }
     }
-    // One title can be the beginning of another.
-    titles.sort_by_key(|(title, _)| std::cmp::Reverse(title.len()));
-    titles
+    games
 }
 
 /// Versions before 2.6 wrote down which speakers were chosen, and headphones
@@ -174,6 +262,10 @@ fn replace_ignoring_case(text: &str, word: &str, instead: &str) -> String {
 mod tests {
     use super::*;
 
+    fn scrub(log: &str, words: &[(String, &'static str)]) -> String {
+        Private { words: words.to_vec(), games: found_games(log) }.scrub(log)
+    }
+
     #[test]
     fn private_words_and_clip_names_are_taken_out() {
         let private = vec![(r"C:\Users\Marlo".to_owned(), HOME), ("marlo".to_owned(), "<user>")];
@@ -195,7 +287,7 @@ mod tests {
         for (user, line, clean) in [
             ("Edi", "[event] Saved edits to Edi and Alice", "[event] Saved <user>ts to <name>"),
             ("Ren", "[event] Renamed clip to ace of Alice", "[event] <user>amed clip to <name>"),
-            ("Dev", "[sound] Quake: device 'Alice's AirPods', separate tracks true", "[sound] Quake: <user>ice 'chosen', separate tracks true"),
+            ("Dev", "[sound] Valorant: device 'Alice's AirPods', separate tracks true", "[sound] Valorant: <user>ice 'chosen', separate tracks true"),
             ("User", r"[x] C:\Users\User\Videos\ace.mp4 is gone", r"[x] %<user>PROFILE%\…\<name>.mp4 is gone"),
         ] {
             let private = [(format!(r"C:\Users\{user}"), HOME), (user.to_owned(), "<user>")];
@@ -229,6 +321,52 @@ mod tests {
         assert_eq!(scrub(log, &[]), clean);
     }
 
+    /// The part that is sent may begin after it was found, and some titles are
+    /// so short that they are in other words as well.
+    #[test]
+    fn titles_are_left_out_wherever_a_line_names_the_game() {
+        let found = "a [game] found Ann: chat.exe (in a window, window class x)\n\
+                     a [game] found Quake: Quake.exe (in a window, window class x)\n\
+                     a [game] found Diary of Alice (Writer)\n";
+        let rest = |ann: &str, alice: &str, bob: &str| {
+            format!(
+                "a [event] Recording started: {ann}\n\
+                 a [sound] {ann}: default speakers, separate tracks true\n\
+                 a [event] Stopping recording ({ann})...\n\
+                 a [game] closed {ann}\n\
+                 a [sound] {alice}: chosen speakers, separate tracks true\n\
+                 a [capture] {alice} is another size now\n\
+                 a [game] {bob} is gone, so it is not pinned any more\n\
+                 a [game] closed {bob}\n\
+                 a [event] Announcement\n\
+                 a [game] closed Quake\n\
+                 a [event] Recording started: Desktop\n\
+                 a [sound] Valorant: default speakers, separate tracks true\n"
+            )
+        };
+        let log = rest("Ann", "Diary of Alice", "Bob");
+        let private = Private::of(&format!("{found}{log}"), &AppConfig::default());
+        // Nobody knows any more what Bob was.
+        assert_eq!(private.scrub(&log), rest("chat.exe", TITLE, TITLE));
+    }
+
+    #[test]
+    fn titles_in_the_settings_are_left_out_too() {
+        use crate::config::{GameProfile, GameSettings};
+        let profile = |game: &str| GameProfile { game: game.into(), ..Default::default() };
+        let games = GameSettings {
+            added: vec!["my_game.exe".into(), "Alice's tool".into()],
+            profiles: vec![profile("Valorant"), profile(r#"Letter to "Alice" - Writer"#)],
+            ..Default::default()
+        };
+        let config = AppConfig { games, ..Default::default() };
+        let line = |a: &str, b: &str| format!(r#"[settings] "added":["my_game.exe","{a}"],"profiles":[{{"game":"Valorant"}},{{"game":"{b}"}}]"#);
+        let log = line("Alice's tool", r#"Letter to \"Alice\" - Writer"#);
+        assert_eq!(Private::of(&log, &config).scrub(&log), line(TITLE, TITLE));
+        let sent = crate::report::settings(&config);
+        assert!(!sent.contains("Alice") && sent.contains("my_game.exe") && sent.contains("Valorant"), "{sent}");
+    }
+
     #[test]
     fn files_lose_their_names_and_folders() {
         for (line, clean) in [
@@ -251,7 +389,7 @@ mod tests {
 
     #[test]
     fn the_chosen_speakers_are_left_out() {
-        let line = |name: &str| format!("[sound] Quake: device '{name}', separate tracks true, 1920x1080");
+        let line = |name: &str| format!("[sound] Valorant: device '{name}', separate tracks true, 1920x1080");
         assert_eq!(scrub(&line("Marlo's AirPods"), &[]), line("chosen"));
         assert_eq!(scrub(&line("default"), &[]), line("default"));
     }
