@@ -42,9 +42,8 @@ pub(crate) fn begin_file(w: &mut BufWriter<File>) -> io::Result<u64> {
 }
 
 /// How many bytes at the start of a file are not its packets.
-pub(crate) fn head_len(file: &[u8]) -> Option<u64> {
-    let kind = box_bytes(*b"ftyp", &file_type());
-    file.starts_with(&kind).then_some(kind.len() as u64 + MDAT_START)
+pub(crate) fn head_len() -> u64 {
+    box_bytes(*b"ftyp", &file_type()).len() as u64 + MDAT_START
 }
 
 /// Encoded sound that has to be written in one piece.
@@ -58,7 +57,6 @@ pub(crate) struct Batch {
 enum Owner {
     Mix,
     Track(PacketTrack),
-    Silence,
     /// The newest picture, when it lies in the file in another form.
     Picture,
 }
@@ -66,7 +64,8 @@ enum Owner {
 /// An encoder and where its packets went.
 struct Encoded {
     aac: AacEncoder,
-    /// Packets of silence before the first one.
+    /// Packets of silence still to come before the first one. Each lies in the
+    /// file by itself: Windows plays nothing when they share one place.
     late: usize,
     samples: Vec<MuxedSample>,
 }
@@ -79,6 +78,10 @@ impl Encoded {
 
     fn push(&mut self, owner: Owner, pcm: &[u8], last: bool, out: &mut Vec<Batch>) -> Given<()> {
         let mut packets = Vec::new();
+        if self.late > 0 {
+            let silence = silent_aac_packet().ok_or("Windows has no AAC encoder")?;
+            packets = vec![silence; std::mem::take(&mut self.late)];
+        }
         self.aac.push(pcm, &mut packets);
         if last {
             self.aac.finish(&mut packets);
@@ -102,6 +105,8 @@ struct Source {
     /// What is still to be encoded, by its first sample.
     waiting: Vec<(i64, PacketData)>,
     end: i64,
+    /// The first sample that is not from before the clip.
+    first: i64,
     heard: bool,
     own: Option<Encoded>,
 }
@@ -155,7 +160,6 @@ pub(crate) struct LiveClip {
     sources: Vec<Source>,
     mix: Option<Encoded>,
     limiter: Limiter,
-    silence: Option<MuxedSample>,
     /// Samples that are encoded.
     done: usize,
     /// Goes last: the encoders need it.
@@ -167,7 +171,8 @@ pub(crate) struct Finished {
     pub format: StreamFormat,
     pub start_100ns: i64,
     pub end_100ns: i64,
-    moov: Vec<u8>,
+    pub tracks: usize,
+    pub moov: Vec<u8>,
 }
 
 impl LiveClip {
@@ -184,7 +189,6 @@ impl LiveClip {
             sources: Vec::new(),
             mix: None,
             limiter: Limiter { gain: 1.0, waiting: None },
-            silence: None,
             done: 0,
             _session: MediaFoundation::start().ok()?,
         })
@@ -256,6 +260,10 @@ impl LiveClip {
         if self.pictures.is_empty() {
             return Err("sound came before the first picture");
         }
+        if is_pause(self.video_end, packet.pts_100ns) {
+            // It would pile up until the next picture.
+            return Err("the pictures stopped");
+        }
         let own = place_in(packet.pts_100ns, self.start());
         let index = match self.sources.iter().position(|s| s.kind == packet.track) {
             Some(index) => index,
@@ -264,7 +272,7 @@ impl LiveClip {
                 if self.mix.is_none() {
                     self.mix = Some(Encoded::new(self.done)?);
                 }
-                self.sources.push(Source { kind: packet.track, waiting: Vec::new(), end: i64::MIN, heard: false, own });
+                self.sources.push(Source { kind: packet.track, waiting: Vec::new(), end: i64::MIN, first: i64::MAX, heard: false, own });
                 self.sources.len() - 1
             }
         };
@@ -276,6 +284,9 @@ impl LiveClip {
             return Err("sound came too late");
         }
         source.end = end;
+        if end > 0 {
+            source.first = source.first.min(begin);
+        }
         let at = source.waiting.partition_point(|(other, _)| *other <= begin);
         source.waiting.insert(at, (begin, packet.data.clone()));
         Ok(())
@@ -336,7 +347,6 @@ impl LiveClip {
         let samples: Vec<_> = samples.collect();
         match batch.owner {
             Owner::Picture => {}
-            Owner::Silence => self.silence = samples.last().cloned(),
             Owner::Mix => self.mix.iter_mut().for_each(|mix| mix.samples.extend_from_slice(&samples)),
             Owner::Track(kind) => {
                 let own = self.sources.iter_mut().find(|s| s.kind == kind).and_then(|s| s.own.as_mut());
@@ -350,7 +360,10 @@ impl LiveClip {
         let length = self.video_end.saturating_sub(self.start()).max(SHORTEST_SPAN);
         let total = frames_in(length).max(SHORTEST_SOUND) as usize;
         let mut out = Vec::new();
+        // What only came after the last picture is not in the clip.
+        self.sources.retain(|source| source.first < total as i64);
         if self.sources.is_empty() {
+            self.mix = None;
             return Ok(out);
         }
         while self.done + BLOCK < total {
@@ -358,11 +371,6 @@ impl LiveClip {
         }
         // Never empty: what is done lies two seconds back.
         self.block(total.checked_sub(self.done).ok_or("the sound is longer than the video")?, true, &mut out)?;
-        let is_late = |encoded: &Encoded| encoded.late > 0;
-        if self.mix.iter().chain(self.sources.iter().filter_map(|s| s.own.as_ref())).any(is_late) {
-            let silence = silent_aac_packet().ok_or("Windows has no AAC encoder")?;
-            out.extend(batch(Owner::Silence, &[silence]));
-        }
         Ok(out)
     }
 
@@ -382,14 +390,11 @@ impl LiveClip {
             stsd: build_video_stsd(format.codec, format.width, format.height, &self.params),
             samples: self.samples,
         }];
-        let silence = self.silence;
-        let track = |name: &str, on: bool, sound: Encoded| -> Option<ClipTrack> {
-            let mut samples = if sound.late > 0 { vec![silence.clone()?; sound.late] } else { Vec::new() };
-            samples.extend(sound.samples);
-            Some(ClipTrack::sound(name, on, SOUND_RATE, build_aac_stsd(&sound.aac.config), samples))
+        let track = |name: &str, on: bool, sound: Encoded| {
+            ClipTrack::sound(name, on, SOUND_RATE, build_aac_stsd(&sound.aac.config), sound.samples)
         };
         if let Some(mix) = self.mix {
-            tracks.push(track(MIX_TRACK_NAME, true, mix)?);
+            tracks.push(track(MIX_TRACK_NAME, true, mix));
         }
         if self.sources.len() > 1 {
             // As in the slow way: nobody needs a track of nothing.
@@ -403,20 +408,16 @@ impl LiveClip {
         });
         if let Some(names) = &self.separate {
             for source in self.sources {
-                tracks.push(track(name_of(source.kind, names), false, source.own?)?);
+                tracks.push(track(name_of(source.kind, names), false, source.own?));
             }
         }
         let tracks: Vec<_> = tracks.iter().map(ClipTrack::described).collect();
         let moov = box_bytes(*b"moov", &build_moov(&tracks, false));
-        Some(Finished { format, start_100ns: start, end_100ns: self.video_end, moov })
+        Some(Finished { tracks: tracks.len(), format, start_100ns: start, end_100ns: self.video_end, moov })
     }
 }
 
 impl Finished {
-    pub fn tables_len(&self) -> usize {
-        self.moov.len()
-    }
-
     /// Behind everything else in the file, which began with [`begin_file`].
     pub fn write_tables(&self, w: &mut BufWriter<File>, mdat: u64) -> Result<(), String> {
         finish_mdat(w, mdat)?;

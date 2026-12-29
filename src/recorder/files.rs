@@ -6,8 +6,9 @@ use crate::ring_buffer::StreamFormat;
 use crate::{log, win_ffi};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// What has to be known to finish a recording after a crash. The key names are
 /// a file format: older and newer versions read each other's files.
@@ -39,12 +40,46 @@ pub struct ReadyClip {
     pub format: StreamFormat,
     pub start_100ns: i64,
     pub end_100ns: i64,
+    pub tracks: usize,
+    pub bytes: u64,
+    /// The tables at the end of the file, and their sum.
+    pub tables: u64,
+    pub tables_sum: u64,
+}
+
+impl ReadyClip {
+    /// Whether the file is as it was finished, as far as one can tell without
+    /// reading all of it.
+    pub fn is_whole(&self, file: &Path) -> io::Result<bool> {
+        let mut file = File::open(file)?;
+        if file.metadata()?.len() != self.bytes || self.tables > self.bytes {
+            return Ok(false);
+        }
+        let mut kind = [0; 8];
+        file.read_exact(&mut kind)?;
+        file.seek(SeekFrom::Start(self.bytes - self.tables))?;
+        let mut tables = Vec::new();
+        file.read_to_end(&mut tables)?;
+        Ok(kind.ends_with(b"ftyp") && sum_of(&tables) == self.tables_sum)
+    }
+}
+
+/// FNV-1a: the same in every version, as it is written into a file.
+pub(super) fn sum_of(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |sum, b| (sum ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3))
+}
+
+pub(super) fn is_live(spool: &Path) -> bool {
+    spool.extension().is_some_and(|ending| ending == LIVE)
 }
 
 /// The sound as it came, beside a recording that is an MP4.
 pub(super) fn sound_path(spool: &Path) -> PathBuf {
     spool.with_extension("sound")
 }
+
+const RETRIES: u32 = 20;
+const RETRY_PAUSE: Duration = Duration::from_millis(25);
 
 fn no_names(names: &AppNames) -> bool {
     names.iter().all(String::is_empty)
@@ -94,17 +129,23 @@ fn replace_file(draft: &Path, target: &Path, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(draft, target).or_else(|_| {
-        // Something else has the old file open. Writing into it may still work.
-        fs::write(target, bytes)?;
+    // Something else may have the old file open for a moment. Never written into:
+    // half of it would be worth less than the old one.
+    for _ in 0..RETRIES {
+        if fs::rename(draft, target).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(RETRY_PAUSE);
+    }
+    fs::rename(draft, target).inspect_err(|_| {
         let _ = fs::remove_file(draft);
-        Ok(())
     })
 }
 
 pub fn remove_spool(spool: &Path) {
     // The details go last: a spool left without them could not be recovered.
-    for path in [spool.to_path_buf(), sound_path(spool), draft_path(spool), meta_path(spool)] {
+    let sound = is_live(spool).then(|| sound_path(spool));
+    for path in [Some(spool.to_path_buf()), sound, Some(draft_path(spool)), Some(meta_path(spool))].into_iter().flatten() {
         match fs::remove_file(&path) {
             Err(e) if e.kind() != ErrorKind::NotFound => {
                 log::warn(LOG, &format!("could not remove {}: {e}", path.display()));
@@ -158,11 +199,16 @@ pub fn put_aside_spools_without_details(clips_root: &Path) {
             remove_spool(&spool);
             continue;
         }
-        let ending = spool.extension().unwrap_or_default().to_string_lossy();
-        let aside = spool.with_extension(format!("{ending}.unreadable"));
-        let moved = fs::rename(&spool, &aside);
-        log::warn(LOG, &format!("{} has no details; kept as {} ({moved:?})", spool.display(), aside.display()));
+        put_spool_aside(&spool, "has no details");
     }
+}
+
+/// So that it is not tried at every start, and nothing is lost either.
+pub fn put_spool_aside(spool: &Path, why: &str) {
+    let ending = spool.extension().unwrap_or_default().to_string_lossy();
+    let aside = spool.with_extension(format!("{ending}.unreadable"));
+    let moved = fs::rename(spool, &aside);
+    log::warn(LOG, &format!("{} {why}; kept as {} ({moved:?})", spool.display(), aside.display()));
 }
 
 /// What is left when Rewarp ended right after a recording became a clip.
@@ -170,7 +216,8 @@ fn remove_lone_sound(folder: &Path) {
     for file in fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
         let recording = file.with_extension(LIVE);
         let aside = file.with_extension(format!("{LIVE}.unreadable"));
-        if file.extension().is_some_and(|e| e == "sound") && !recording.exists() && !aside.exists() {
+        let is_ours = file.file_name().is_some_and(|name| name.to_string_lossy().starts_with(".recording_"));
+        if is_ours && file.extension().is_some_and(|e| e == "sound") && !recording.exists() && !aside.exists() {
             remove_spool(&recording);
         }
     }

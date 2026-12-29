@@ -1,12 +1,12 @@
 //! Reads a spool back. The file may end anywhere: that is what a crash leaves.
 
-use super::files::sound_path;
+use super::files::{is_live, sound_path};
 use super::{SpoolMeta, HEADER_LEN, KINDS, KIND_ENCODED, KIND_END, KIND_FORMAT, KIND_PICTURE, LOG, MOST_DATA, SHORTEST};
 use crate::log;
 use crate::remuxer::live::head_len;
 use crate::ring_buffer::{useful_parts, EncodedPacket, Footage, FootagePart, PacketData, PacketTrack};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufReader, Read};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -31,7 +31,7 @@ fn read_footage(path: &Path, meta: &SpoolMeta) -> Result<Footage, String> {
     footage.begin_stream(meta.format());
     read_records(path, &mut footage)?;
     let sound = sound_path(path);
-    if sound.exists() {
+    if is_live(path) && sound.exists() {
         read_records(&sound, &mut footage)?;
     }
     Ok(footage)
@@ -43,8 +43,8 @@ fn read_records(path: &Path, footage: &mut Footage) -> Result<(), String> {
     let stat = file.metadata();
     let file_len = stat.map_err(|e| format!("stat spool failed: {e}"))?.len();
     let mut walk = BufReader::with_capacity(WALK_BUFFER, file);
-    let head = walk.fill_buf().map_err(read_failed)?;
-    let mut offset = head_len(head).unwrap_or(0).min(file_len);
+    // Not asked from the file, whose beginning may be damaged.
+    let mut offset = if is_live(path) { head_len().min(file_len) } else { 0 };
     walk.seek_relative(offset as i64).map_err(read_failed)?;
     // A handle of its own: on Windows, reading packet data moves the position
     // of the handle it goes through.

@@ -4,7 +4,7 @@
 //! MP4 cannot be finished, or after a crash, nothing is missing to save the
 //! recording from its packets.
 
-use super::files::{sound_path, write_spool_meta};
+use super::files::{sound_path, sum_of, write_spool_meta};
 use super::writer::put_record;
 use super::{ReadyClip, SpoolMeta, HEADER_LEN, KIND_ENCODED, KIND_END, KIND_PICTURE, LOG, SHORTEST};
 use crate::log;
@@ -38,13 +38,13 @@ pub(super) struct LiveFile {
     mdat: u64,
     /// `None` once it was given up. Lives only on the writer's thread.
     clip: Option<LiveClip>,
-    has_begun: bool,
+    sound_written: u64,
 }
 
 impl From<NewLive> for LiveFile {
     fn from(NewLive { path, meta, sound }: NewLive) -> Self {
         let sound = BufWriter::with_capacity(SOUND_BUFFER, sound);
-        Self { path, format: meta.format(), meta, sound, mdat: 0, clip: None, has_begun: false }
+        Self { path, format: meta.format(), meta, sound, mdat: 0, clip: None, sound_written: 0 }
     }
 }
 
@@ -54,12 +54,11 @@ impl LiveFile {
         self.mdat = begin_file(file).map_err(|e| format!("write spool failed: {e}"))?;
         let separate = self.meta.separate_audio.then(|| self.meta.app_names.clone());
         self.clip = LiveClip::new(self.format, separate);
-        self.has_begun = true;
         Ok(self.mdat + crate::remuxer::live::GAP)
     }
 
-    pub fn will_be_ready(&self) -> bool {
-        self.clip.is_some() || !self.has_begun
+    pub fn sound_written(&self) -> u64 {
+        self.sound_written
     }
 
     /// Hands the clip on. It is given up at the first thing that does not fit.
@@ -90,7 +89,7 @@ impl LiveFile {
     ) -> Result<u64, String> {
         let times = [packet.pts_100ns, packet.dts_100ns, packet.duration_100ns];
         if !packet.is_video() {
-            put_record(&mut self.sound, kind, times, packet.is_idr_keyframe, data)?;
+            self.sound_written += put_record(&mut self.sound, kind, times, packet.is_idr_keyframe, data)?;
             self.with(|clip| clip.sound(packet));
             return Ok(at);
         }
@@ -141,11 +140,19 @@ impl LiveFile {
         file.write_all(&header).map_err(|e| format!("write spool failed: {e}"))?;
         done.write_tables(file, self.mdat)?;
         file.flush().and_then(|()| file.get_ref().sync_all()).map_err(|e| format!("save spool failed: {e}"))?;
-        let whole = at + HEADER_LEN as u64 + done.tables_len() as u64;
+        let whole = at + HEADER_LEN as u64 + done.moov.len() as u64;
         if file.get_ref().metadata().map(|m| m.len()).ok() != Some(whole) {
             return Err("the finished recording has the wrong length".into());
         }
-        self.meta.ready = Some(ReadyClip { format: done.format, start_100ns: done.start_100ns, end_100ns: done.end_100ns });
+        self.meta.ready = Some(ReadyClip {
+            format: done.format,
+            start_100ns: done.start_100ns,
+            end_100ns: done.end_100ns,
+            tracks: done.tracks,
+            bytes: whole,
+            tables: done.moov.len() as u64,
+            tables_sum: sum_of(&done.moov),
+        });
         write_spool_meta(&self.path, &self.meta).map_err(|e| format!("write details failed: {e}"))
     }
 }

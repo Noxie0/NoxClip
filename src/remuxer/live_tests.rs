@@ -264,3 +264,114 @@ fn sound_left_alone_is_removed() {
     put_aside_spools_without_details(&dir);
     assert_eq!(fs::read_dir(spool_dir(&dir)).unwrap().count(), 0);
 }
+
+#[test]
+fn a_damaged_beginning_loses_nothing() {
+    let dir = TestDir::new("live-head");
+    let details = details(VideoCodec::H264, true);
+    let spooler = start(&dir, &details);
+    push(&spooler, video(details.codec, 90, 30, 15));
+    let spool = spooler.finish();
+    let mut bytes = fs::read(&spool).unwrap();
+    bytes.truncate(bytes.len() - 40);
+    bytes[..32].fill(0);
+    fs::write(&spool, bytes).unwrap();
+    assert_eq!(read_spool_parts(&spool, &details).unwrap()[0].packets.len(), 90);
+}
+
+#[test]
+fn damaged_tables_are_noticed() {
+    let dir = TestDir::new("live-tables");
+    let details = details(VideoCodec::H264, true);
+    let spooler = start(&dir, &details);
+    push(&spooler, [video(details.codec, 180, 30, 15), sound()].concat());
+    let spool = spooler.finish();
+    let ready = read_spool_meta(&spool).unwrap().ready.unwrap();
+    assert_eq!((ready.tracks, ready.is_whole(&spool).unwrap()), (4, true));
+    let mut bytes = fs::read(&spool).unwrap();
+    // The video can still be read, the sound not.
+    let sound = bytes.windows(4).enumerate().filter(|(_, w)| *w == b"trak").nth(1).unwrap().0;
+    bytes[sound - 4..].fill(0);
+    fs::write(&spool, bytes).unwrap();
+    assert!(!ready.is_whole(&spool).unwrap());
+    assert_eq!(read_spool_parts(&spool, &details).unwrap()[0].packets.len(), 1380);
+}
+
+#[test]
+fn sound_after_the_last_picture_makes_no_track() {
+    let dir = TestDir::new("live-after");
+    let details = details(VideoCodec::H264, true);
+    let spooler = start(&dir, &details);
+    push(&spooler, video(details.codec, 90, 30, 15));
+    spooler.push(packet(PacketTrack::MicAudio, 10 * SEC, SEC / 100, true, vec![9; 1920]));
+    let spool = spooler.finish();
+    assert_eq!(read_spool_meta(&spool).unwrap().ready.unwrap().tracks, 1);
+    let [live, slow] = both(&dir, &spool, &details);
+    assert_eq!(movie(&live).tracks.len(), movie(&slow).tracks.len());
+}
+
+#[test]
+fn sound_does_not_pile_up_without_pictures() {
+    let details = details(VideoCodec::H264, true);
+    let mut clip = live::LiveClip::new(details.format(), None).unwrap();
+    let picture = video(details.codec, 1, 30, 15).remove(0);
+    clip.picture(&picture, &to_lengths(&picture.data.read().unwrap()), 100).unwrap();
+    let mut sound = packet(PacketTrack::GameAudio, 7 * SEC, SEC / 100, true, vec![9; 1920]);
+    let taken = (0..60_000).take_while(|_| {
+        sound.pts_100ns += SEC / 100;
+        clip.sound(&sound).is_ok()
+    });
+    assert!(taken.count() < 1100);
+}
+
+#[test]
+fn only_files_of_recordings_are_cleaned_up() {
+    let dir = TestDir::new("live-clean");
+    let folder = spool_dir(&dir);
+    for name in ["foo.sound", "foo.json", "foo.json.tmp"] {
+        fs::write(folder.join(name), "something else").unwrap();
+    }
+    put_aside_spools_without_details(&dir);
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 3);
+}
+
+#[test]
+fn a_late_microphone_can_be_heard_on_its_own_track() {
+    for with_game in [false, true] {
+        let dir = TestDir::new(&format!("live-mic-{with_game}"));
+        let details = details(VideoCodec::H264, true);
+        let spooler = start(&dir, &details);
+        let mut packets = video(details.codec, 240, 30, 15);
+        if with_game {
+            packets.extend(tone(PacketTrack::GameAudio, 440.0, 8));
+        }
+        packets.extend(tone(PacketTrack::MicAudio, 1000.0, 8).into_iter().filter(|p| p.pts_100ns >= 12 * SEC));
+        push(&spooler, packets);
+        let spool = spooler.finish();
+        assert!(read_spool_meta(&spool).unwrap().ready.is_some());
+        for file in both(&dir, &spool, &details) {
+            let tracks = crate::player::decode_audio_tracks_for_export(&file, 10.0);
+            let mic = &tracks.last().unwrap().1;
+            assert!(mic.len() >= 7 * 192_000, "{with_game} {file:?}: {}", mic.len());
+            assert!((loudness(mic, 1000.0, 5.1, 7.9) - 1.0).abs() < 0.05);
+            assert!(loudness(mic, 1000.0, 1.0, 4.9) < 0.02);
+            assert!((loudness(&decoded_mix(&file), 1000.0, 5.1, 7.9) - 1.0).abs() < 0.05);
+        }
+    }
+}
+
+#[test]
+fn details_that_cannot_be_replaced_stay_as_they_were() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = TestDir::new("live-details");
+    let details = details(VideoCodec::H264, true);
+    let spooler = start(&dir, &details);
+    push(&spooler, video(details.codec, 90, 30, 15));
+    let file = spool_dir(&dir).join(".recording_1700000000_1.json");
+    // Others may read and write it, but not take it away.
+    let held = fs::OpenOptions::new().read(true).share_mode(3).open(&file).unwrap();
+    let spool = spooler.finish();
+    drop(held);
+    assert_eq!(read_spool_meta(&spool).unwrap().ready, None);
+    assert_eq!(read_spool_parts(&spool, &details).unwrap()[0].packets.len(), 90);
+}

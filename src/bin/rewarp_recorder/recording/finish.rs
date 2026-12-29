@@ -8,10 +8,9 @@ use rewarp::library::remove_unfinished_files;
 use rewarp::log;
 use rewarp::win_ffi::copy_file_to_clipboard;
 use rewarp::recorder::{
-    check_recording_packets, clips_root_of, read_spool_meta, read_spool_parts, remove_spool,
-    update_spool_meta, ReadyClip, RecordingCheck, RECORDING_TOO_SHORT_MSG,
+    check_recording_packets, clips_root_of, read_spool_meta, put_spool_aside, read_spool_parts, remove_spool,
+    update_spool_meta, RecordingCheck, RECORDING_TOO_SHORT_MSG,
 };
-use rewarp::ring_buffer::FootagePart;
 
 use crate::core::{hold, Bookmark, Core, TICKS_PER_SEC};
 use crate::lifecycle::{catching, go_on_in_background, stopped};
@@ -20,6 +19,9 @@ use crate::saving::{enforce_quota, move_in, write_part, ClipJob, Kind, Written};
 use super::Stopped;
 
 const RECOVERED_TITLE: &str = "Recovered recording";
+
+/// A longer recording must hold something, so it is kept even if it cannot be read.
+const MOST_WITHOUT_PICTURES: u64 = 1 << 20;
 
 fn failed(e: &str) -> String {
     format!("Recording failed: {e}. It is kept, and saved when Rewarp starts next")
@@ -75,9 +77,7 @@ fn save_spool(
         marks,
     };
     if let Some(ready) = details.ready.take() {
-        let ReadyClip { format, start_100ns, end_100ns } = ready;
-        let part = FootagePart { format, packets: Vec::new(), gaps: Default::default(), start_100ns, end_100ns };
-        match move_in(core, &job, spool, &part, details.started_unix) {
+        match move_in(core, &job, spool, &ready, details.started_unix) {
             Ok(clip) => {
                 remove_spool(spool);
                 enforce_quota(core, clip.id.as_slice());
@@ -87,6 +87,10 @@ fn save_spool(
         }
     }
     let parts = read_spool_parts(spool, &details)?;
+    if parts.is_empty() && std::fs::metadata(spool).is_ok_and(|m| m.len() > MOST_WITHOUT_PICTURES) {
+        put_spool_aside(spool, "has no part that can be read");
+        return Err("it cannot be read".into());
+    }
     let began = parts.first().map_or(0, |part| part.start_100ns);
     let mut first = None;
     let mut new_clips = Vec::new();

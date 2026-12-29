@@ -10,6 +10,7 @@ use rewarp::config::{AppNames, ContainerFormat};
 use rewarp::library::rights::when_free;
 use rewarp::library::{ensure_thumbnail, free_disk_space_bytes, thumb_path_for, Layout, Mark};
 use rewarp::log;
+use rewarp::recorder::ReadyClip;
 use rewarp::remuxer::{can_be_heard, probe_mp4_metadata, save_packets, Mp4Metadata};
 use rewarp::ring_buffer::{FootagePart, PacketTrack, StreamFormat};
 use rewarp::win_ffi::rename_new;
@@ -77,18 +78,24 @@ pub(crate) fn write_part(
     Ok(enter(core, job, part, path, &meta, created_unix))
 }
 
-/// Takes over a file that is a whole clip already. `part` says what is in it
-/// and has no packets. The file stays where it is when this fails.
+/// Takes over a file that is a whole clip already. `ready` says what is in it. The file stays where it is when this fails.
 pub(crate) fn move_in(
     core: &Core,
     job: &ClipJob,
     file: &Path,
-    part: &FootagePart,
+    ready: &ReadyClip,
     created_unix: i64,
 ) -> Result<Written, String> {
     let began = Instant::now();
+    let &ReadyClip { format, start_100ns, end_100ns, tracks, .. } = ready;
+    let part = &FootagePart { format, packets: Vec::new(), gaps: Default::default(), start_100ns, end_100ns };
+    if !ready.is_whole(file).map_err(|e| format!("read recording: {e}"))? {
+        return Err("it is not as it was finished".into());
+    }
     let mut meta = probe_mp4_metadata(file)?;
-    let has_sound = meta.track_count > 0;
+    if meta.track_count != tracks {
+        return Err(format!("it has {} tracks, not {tracks}", meta.track_count));
+    }
     if (f64::from(meta.duration_secs) - part.secs()).abs() > MOST_OFF_SECS {
         return Err(format!("it is {:.1} s long, not {:.1} s", meta.duration_secs, part.secs()));
     }
@@ -101,7 +108,7 @@ pub(crate) fn move_in(
         |path| when_free(|| rename_new(file, path)).map_err(|e| format!("rename recording: {e}")),
     )?;
     let took = began.elapsed().as_millis();
-    log::info("save", &format!("recording moved in {took} ms, {:.1} s, has sound: {has_sound}", part.secs()));
+    log::info("save", &format!("recording moved in {took} ms, {:.1} s, {tracks} tracks", part.secs()));
     Ok(enter(core, job, part, path, &meta, created_unix))
 }
 
