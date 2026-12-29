@@ -294,41 +294,60 @@ impl VideoReader {
         begin as f64 / 1e7 + length > f64::from(secs) + CLOSE.min(usual / 4.0)
     }
 
-    /// The frame that is on the screen at `secs`, which is also the one a trim
-    /// from there begins with; after 0.45 s of decoding, as close as it got.
+    /// Jumps to the frame that is on the screen at `secs`, which is also the one
+    /// a trim from there begins with. For `at_most` that long, see `land`.
     /// `newest`: gives up when this is no longer the newest seek.
     pub(super) fn seek_and_land(
         &mut self,
         secs: f32,
+        at_most: Duration,
         pool: &FrameBufferPool,
         cancel: &AtomicBool,
         newest: Option<(&AtomicU64, u64)>,
-    ) -> Option<(f32, ColorImage)> {
+    ) -> Option<Landed> {
         self.seek(secs);
-        let deadline = Instant::now() + Duration::from_millis(450);
+        self.land(secs, at_most, pool, || {
+            cancel.load(Ordering::Acquire) || newest.is_some_and(|(seq, mine)| seq.load(Ordering::Acquire) != mine)
+        })
+    }
+
+    /// Reads on to the frame that is on the screen at `secs`. When time is up it
+    /// is the one it got to, and the next call goes on from there.
+    pub(super) fn land(&mut self, secs: f32, at_most: Duration, pool: &FrameBufferPool, stop: impl Fn() -> bool) -> Option<Landed> {
+        let deadline = Instant::now() + at_most;
         let mut closest: Option<(f32, IMFSample)> = None;
-        let mut empty = 0;
-        while empty < MOST_EMPTY && (closest.is_none() || Instant::now() < deadline) {
-            if cancel.load(Ordering::Acquire) || newest.is_some_and(|(seq, mine)| seq.load(Ordering::Acquire) != mine) {
+        let (mut empty, mut late) = (0, false);
+        while empty < MOST_EMPTY && !late {
+            if stop() {
                 return None;
             }
             match self.read() {
                 Read::Frame(pts, frame) => {
                     if self.lasts_until(secs, &frame) {
                         if let Some(picture) = self.picture(&frame, pool, true) {
-                            return Some((pts, picture));
+                            return Some(Landed { pts, picture, there: true });
                         }
                         empty += 1;
                     }
                     closest = Some((pts, frame));
+                    late = Instant::now() >= deadline;
                 }
                 Read::Nothing => empty += 1,
                 Read::End | Read::Failed => break,
             }
         }
+        // Where nothing more comes, the last one is the right one.
         let (pts, frame) = closest?;
-        Some((pts, self.picture(&frame, pool, true)?))
+        Some(Landed { pts, picture: self.picture(&frame, pool, true)?, there: !late })
     }
+}
+
+/// Where a jump got to.
+pub(super) struct Landed {
+    pub(super) pts: f32,
+    pub(super) picture: ColorImage,
+    /// It is the frame it was looking for.
+    pub(super) there: bool,
 }
 
 /// The size of a picture made smaller by `scale`. Where the wanted size is
@@ -437,13 +456,37 @@ mod tests {
                     let next = times.get(n + 1).copied().unwrap_or(times[n] + 0.01);
                     let at = [times[n], times[n] * 0.4 + next * 0.6, next - 0.004][i % 3].max(times[n]);
                     let began = Instant::now();
-                    let (found, _) = reader.seek_and_land(at as f32, &pool, &AtomicBool::new(false), None).unwrap();
+                    let found = reader.seek_and_land(at as f32, Duration::from_secs(9), &pool, &AtomicBool::new(false), None).unwrap().pts;
                     took.push(began.elapsed().as_millis());
                     assert!((f64::from(found) - times[n]).abs() < 0.001, "{at} s shows {found} s, not {} s", times[n]);
                 }
                 took.sort_unstable();
                 println!("{}: {} ms, at most {} ms", path.display(), took[took.len() / 2], took[took.len() - 1]);
             }
+        }
+    }
+
+    /// On a PC that needs long for every picture.
+    #[test]
+    fn a_jump_that_takes_too_long_goes_on_to_the_right_picture() {
+        let dir = crate::test_dir::TestDir::new("slow-jump");
+        let clip = dir.join("a.mp4");
+        if super::super::turned_test::film(&clip).is_none() {
+            return;
+        }
+        let times = crate::remuxer::probe_mp4_frame_times(&clip);
+        let (pool, go_on) = (FrameBufferPool::new(), AtomicBool::new(false));
+        let mut reader = VideoReader::open_cpu(&clip).unwrap();
+        let end = times[times.len() - 1] + 1.0;
+        for (at, right) in [(times[12] + 0.01, 12), (times[5], 5), (end, times.len() - 1)] {
+            let mut landed = reader.seek_and_land(at as f32, Duration::ZERO, &pool, &go_on, None).unwrap();
+            let mut steps = 1;
+            while !landed.there {
+                assert!(f64::from(landed.pts) < at && steps < 60, "{} after {steps} steps to {at}", landed.pts);
+                let Some(next) = reader.land(at as f32, Duration::ZERO, &pool, || false) else { break };
+                (landed, steps) = (next, steps + 1);
+            }
+            assert!(steps > 3 && (f64::from(landed.pts) - times[right]).abs() < 0.001, "{} s for {at} s", landed.pts);
         }
     }
 

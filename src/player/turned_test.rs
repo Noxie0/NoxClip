@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use egui::Color32;
 
@@ -21,7 +22,7 @@ const BLUE: Color32 = Color32::from_rgb(0, 0, 255);
 const WHITE: Color32 = Color32::WHITE;
 
 /// Red and green above blue and white. `None` where Windows has no encoder.
-fn film(path: &Path) -> Option<()> {
+pub(super) fn film(path: &Path) -> Option<()> {
     let (w, h) = SIZE;
     let _mf = MediaFoundation::start().ok()?;
     let settings = Settings {
@@ -107,7 +108,7 @@ fn check(open: fn(&Path) -> Result<VideoReader, String>, gpu: Option<&Gpu>) {
             let wanted = (size.0 / part, size.1 / part);
             reader.set_target_dims(wanted.0, wanted.1);
             assert_eq!(reader.effective_out_dims(), wanted);
-            let (_, picture) = reader.seek_and_land(0.2, &pool, &stop, None).unwrap();
+            let picture = reader.seek_and_land(0.2, Duration::from_secs(9), &pool, &stop, None).unwrap().picture;
             assert_eq!(picture.size, [wanted.0 as usize, wanted.1 as usize]);
             assert_eq!(corners(picture.size, |x, y| picture[(x, y)]), shown, "in the viewer, {degrees}");
         }
