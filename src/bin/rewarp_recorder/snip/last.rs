@@ -1,5 +1,5 @@
-//! The buttons that were chosen last. The bar opens with them again, also after
-//! a restart.
+//! The buttons that were chosen last. The bar opens with the same area, window or
+//! screen again, also after a restart, but always on Photo.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -19,7 +19,12 @@ fn file() -> PathBuf {
 
 pub(super) fn chosen() -> Chosen {
     let known = LAST.lock().ok().and_then(|last| *last);
-    known.or_else(|| read(&file())).unwrap_or((Take::Photo, Shape::Area))
+    opens_with(known.or_else(|| read(&file())))
+}
+
+/// The key is for screenshots: a video or text is chosen anew each time.
+fn opens_with(last: Option<Chosen>) -> Chosen {
+    (Take::Photo, last.map_or(Shape::Area, |(_, shape)| shape))
 }
 
 pub(super) fn keep(chosen: Chosen) {
@@ -43,6 +48,13 @@ fn write(file: &Path, chosen: Chosen) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_always_opens_on_photo() {
+        assert_eq!(opens_with(None), (Take::Photo, Shape::Area));
+        assert_eq!(opens_with(Some((Take::Video, Shape::Screen))), (Take::Photo, Shape::Screen));
+        assert_eq!(opens_with(Some((Take::Text, Shape::Window))), (Take::Photo, Shape::Window));
+    }
 
     #[test]
     fn it_comes_back_from_the_file() {
