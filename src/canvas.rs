@@ -173,6 +173,10 @@ impl Canvas {
 
     /// White, in the size of the font.
     fn draw(&mut self, words: &str, font: &Font, mut area: RECT, how: DRAW_TEXT_FORMAT) {
+        // Windows reads the first letter even when told that there is none.
+        if words.is_empty() {
+            return;
+        }
         let mut words: Vec<u16> = words.encode_utf16().collect();
         // SAFETY: context and font live, and the text and area outlive the call.
         unsafe {
@@ -186,6 +190,10 @@ impl Canvas {
 
     /// Width and height of a line.
     pub fn measure(&self, words: &str, font: &Font) -> (i32, i32) {
+        // As in `draw`.
+        if words.is_empty() {
+            return (0, 0);
+        }
         let mut words: Vec<u16> = words.encode_utf16().collect();
         let mut area = RECT::default();
         // SAFETY: as in `write`.
@@ -303,5 +311,16 @@ mod tests {
         assert!(w > 20 && h >= 16);
         to.write("Hello", &font, whole, DRAW_TEXT_FORMAT(0), [255; 3]);
         assert!(to.pixels().iter().any(|b| *b > 200));
+    }
+
+    #[test]
+    fn no_words_draw_nothing() {
+        let mut canvas = Canvas::new(60, 30).unwrap();
+        let (whole, font) = (canvas.whole(), Font::new(16));
+        assert_eq!(canvas.measure("", &font), (0, 0));
+        for how in [DRAW_TEXT_FORMAT(0), DT_NOCLIP, windows::Win32::Graphics::Gdi::DT_END_ELLIPSIS] {
+            canvas.write("", &font, whole, how, [255; 3]);
+        }
+        assert!(canvas.pixels().iter().all(|b| *b == 0));
     }
 }

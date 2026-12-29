@@ -749,6 +749,23 @@ mod tests {
         Card::new(look, frame, PathBuf::from("x.png"), true, AppLanguage::English, 1.0).unwrap().unwrap()
     }
 
+    fn words_card(words: Option<String>) {
+        let frame = RawFrame { width: 40, height: 40, bgra: vec![90; 40 * 40 * 4] };
+        let mut card = Card::for_words(frame, words, true, AppLanguage::English, 1.0).unwrap().unwrap();
+        assert!(!card.picture().bgra.is_empty());
+    }
+
+    #[test]
+    fn a_card_without_words_is_drawn() {
+        words_card(None);
+    }
+
+    #[test]
+    fn a_card_with_many_words_is_drawn() {
+        words_card(Some("Größe – 日本 👍 words\r\n".repeat(3_000)));
+        words_card(Some("x".repeat(70_000)));
+    }
+
     #[test]
     fn every_shape_of_picture_fits() {
         for look in LOOKS {
