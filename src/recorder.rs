@@ -37,7 +37,7 @@ const KIND_VIDEO: u8 = 0;
 const KIND_FORMAT: u8 = 5;
 
 /// The numbers are part of the file format and do not follow the enum's order.
-const KINDS: [(u8, PacketTrack); 7] = [
+const KINDS: [(u8, PacketTrack); 8] = [
     (KIND_VIDEO, PacketTrack::Video),
     (1, PacketTrack::GameAudio),
     (2, PacketTrack::MicAudio),
@@ -46,6 +46,7 @@ const KINDS: [(u8, PacketTrack); 7] = [
     // 5 is the format.
     (6, PacketTrack::AppAudio(2)),
     (7, PacketTrack::AppAudio(3)),
+    (8, PacketTrack::OtherAudio),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

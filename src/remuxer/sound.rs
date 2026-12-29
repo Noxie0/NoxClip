@@ -7,7 +7,7 @@ use crate::mf::MediaFoundation;
 
 use super::aac::{AacEncoder, BEST_BYTES_PER_SEC};
 use super::pcm::{TimelineTrack, FRAME_BYTES};
-use super::MIX_TRACK_NAME;
+use super::{GAME_TRACK_NAME, MIX_TRACK_NAME, OTHER_TRACK_NAME};
 use crate::config::{AppNames, APP_TRACKS};
 use crate::ring_buffer::{EncodedPacket, PacketTrack};
 
@@ -77,6 +77,13 @@ fn track_name(names: &AppNames, slot: u8) -> &str {
     names.get(slot).map(String::as_str).filter(|name| !name.is_empty()).unwrap_or(unnamed)
 }
 
+/// Whether there is more in it than the noise of a program that plays nothing.
+fn can_be_heard(packet: &EncodedPacket) -> bool {
+    const NOISE: u16 = 8;
+    let loud = |pcm: &[u8]| pcm.as_chunks::<2>().0.iter().any(|v| i16::from_le_bytes(*v).unsigned_abs() > NOISE);
+    packet.data.read().map_or(true, |pcm| loud(&pcm))
+}
+
 pub(super) struct Sound<'a> {
     layers: Vec<(PacketTrack, TimelineTrack<'a>)>,
     total_frames: usize,
@@ -86,14 +93,17 @@ pub(super) struct Sound<'a> {
 impl<'a> Sound<'a> {
     pub(super) fn new(packets: &'a [EncodedPacket], v_start: i64, total_frames: usize) -> Self {
         let apps = (0..APP_TRACKS as u8).map(PacketTrack::AppAudio);
-        let layers = std::iter::once(PacketTrack::GameAudio)
+        let mut kinds: Vec<(PacketTrack, Vec<&EncodedPacket>)> = std::iter::once(PacketTrack::GameAudio)
             .chain(apps)
-            .chain([PacketTrack::MicAudio])
-            .filter_map(|kind| {
-                let pkts: Vec<&EncodedPacket> = packets.iter().filter(|p| p.track == kind).collect();
-                (!pkts.is_empty()).then(|| (kind, TimelineTrack::new(&pkts, v_start, total_frames)))
-            })
+            .chain([PacketTrack::OtherAudio, PacketTrack::MicAudio])
+            .map(|kind| (kind, packets.iter().filter(|p| p.track == kind).collect()))
             .collect();
+        kinds.retain(|(_, packets)| !packets.is_empty());
+        // Mostly nothing else plays next to a game, and nobody needs a track for that.
+        if kinds.len() > 1 {
+            kinds.retain(|(kind, packets)| *kind != PacketTrack::OtherAudio || packets.iter().any(|p| can_be_heard(p)));
+        }
+        let layers = kinds.iter().map(|(kind, packets)| (*kind, TimelineTrack::new(packets, v_start, total_frames))).collect();
         Self { layers, total_frames, mix_gain: Cell::new(None) }
     }
 
@@ -111,8 +121,9 @@ impl<'a> Sound<'a> {
         for (i, (kind, _)) in self.layers.iter().enumerate() {
             let name = match kind {
                 PacketTrack::AppAudio(slot) => track_name(names, *slot),
+                PacketTrack::OtherAudio => OTHER_TRACK_NAME,
                 PacketTrack::MicAudio => "Microphone",
-                _ => "Game Audio",
+                _ => GAME_TRACK_NAME,
             };
             out.push(SoundTrack { name: name.to_owned(), is_mix: false, layers: vec![i] });
         }

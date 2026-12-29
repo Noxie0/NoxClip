@@ -321,6 +321,73 @@ fn tracks_of_programs_carry_their_names() {
     }
 }
 
+/// The browser and other programs next to a game.
+#[test]
+fn everything_else_has_a_track_only_if_it_can_be_heard() {
+    let dir = TestDir::new("other");
+    let format = StreamFormat { width: 640, height: 360, fps: 30, codec: VideoCodec::H264 };
+    let other = |loud: bool| {
+        let mut sound = tone(PacketTrack::OtherAudio, 700.0, 6);
+        if !loud {
+            // The noise some programs make while they play nothing.
+            sound.iter_mut().for_each(|p| p.data = [3_i16, -4].map(i16::to_le_bytes).concat().repeat(480).into());
+        }
+        sound
+    };
+    let all = |loud| [recording(VideoCodec::H264), other(loud)].concat();
+    let alone = |loud| [video(VideoCodec::H264, 180, 30, 15), other(loud)].concat();
+    for (file, container) in [("a.mp4", ContainerFormat::Mp4), ("a.mkv", ContainerFormat::Mkv)] {
+        let path = dir.join(file);
+        let names = |packets: &[EncodedPacket]| {
+            let _ = fs::remove_file(&path);
+            save_packets(&path, packets, format, container, Some(&Default::default())).unwrap();
+            probe_mp4_audio_track_names(&path)
+        };
+        assert_eq!(names(&all(true)), ["Rewarp Mix", "Game Audio", "Other Audio", "Microphone"]);
+        let tracks = decode_audio_tracks_for_export(&path, 100.0);
+        let tones = [440.0, 700.0, 1000.0];
+        assert_eq!(tracks.len(), tones.len());
+        for ((_, pcm), own) in tracks.iter().zip(tones) {
+            for hertz in tones {
+                let loud = loudness(pcm, hertz, 1.0, 5.0);
+                let expected = if hertz == own { 1.0 } else { 0.0 };
+                assert!((loud - expected).abs() < 0.05, "{hertz} Hz on the track of {own} Hz: {loud}");
+            }
+        }
+        assert_eq!(names(&all(false)), ["Rewarp Mix", "Game Audio", "Microphone"]);
+        // On the desktop it is all there is, also when it is silent.
+        for loud in [true, false] {
+            assert_eq!(names(&alone(loud)), ["Rewarp Mix", "Other Audio"]);
+        }
+    }
+}
+
+/// The player has to find all of them.
+#[test]
+fn a_clip_can_have_every_track_there_is() {
+    let dir = TestDir::new("all-tracks");
+    let mut packets = recording(VideoCodec::H264);
+    for slot in 0..4 {
+        packets.extend(tone(PacketTrack::AppAudio(slot), 200.0 + f64::from(slot) * 50.0, 6));
+    }
+    packets.extend(tone(PacketTrack::OtherAudio, 700.0, 6));
+    let names = ["Discord", "Spotify", "Brave", "Steam"].map(String::from);
+    for (file, container) in [("a.mp4", ContainerFormat::Mp4), ("a.mkv", ContainerFormat::Mkv)] {
+        let path = dir.join(file);
+        let format = StreamFormat { width: 640, height: 360, fps: 30, codec: VideoCodec::H264 };
+        save_packets(&path, &packets, format, container, Some(&names)).unwrap();
+        let found = probe_mp4_audio_track_names(&path);
+        assert_eq!(found, ["Rewarp Mix", "Game Audio", "Discord", "Spotify", "Brave", "Steam", "Other Audio", "Microphone"]);
+        assert_eq!(found.len(), crate::config::SOUND_TRACKS);
+        let tracks = decode_audio_tracks_for_export(&path, 100.0);
+        assert_eq!(tracks.len(), found.len() - 1);
+        for ((_, pcm), hertz) in tracks.iter().zip([440.0, 200.0, 250.0, 300.0, 350.0, 700.0, 1000.0]) {
+            let loud = loudness(pcm, hertz, 1.0, 5.0);
+            assert!((loud - 1.0).abs() < 0.05, "{file}: {hertz} Hz at {loud}");
+        }
+    }
+}
+
 #[test]
 fn the_chat_of_older_clips_is_not_taken_for_the_microphone() {
     let mut packets = recording(VideoCodec::H264);

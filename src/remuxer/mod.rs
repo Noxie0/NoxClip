@@ -45,6 +45,11 @@ pub(crate) use video_nals::{annex_b_nals, av1_sequence_header};
 /// Name of the track that holds all sounds together.
 pub const MIX_TRACK_NAME: &str = "Rewarp Mix";
 
+/// The game by itself. In older clips also everything that had no track of its own.
+pub const GAME_TRACK_NAME: &str = "Game Audio";
+/// Everything that is not the game and has no track of its own, or all of the desktop.
+pub const OTHER_TRACK_NAME: &str = "Other Audio";
+
 /// Every name the mix ever had. Old clips keep theirs for good.
 const MIX_NAMES: [&str; 3] = [MIX_TRACK_NAME, "Rewind Mix", "Master Mix"];
 

@@ -12,7 +12,7 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::CLSCTX_ALL;
 
 use super::devices::{id_of, with_enumerator};
-use super::routing::GameRoute;
+use super::routing::Route;
 use crate::game_detector::build_process_tree_roots;
 
 /// One program's sound on one device.
@@ -95,19 +95,31 @@ unsafe fn scan_device(dev: &IMMDevice, out: &mut Vec<(u32, bool, f32, String)>) 
     Ok(())
 }
 
-/// The loudest program the game track should contain. `device` is the one
-/// recorded when the whole system is.
-pub(super) fn expected_peak(scan: &[SessionScan], route: &GameRoute, device: Option<&str>) -> f32 {
-    scan.iter()
-        .filter(|s| match route {
-            GameRoute::Everything => device == Some(s.device.as_str()),
-            GameRoute::AllBut(pid) => s.root_pid != *pid,
-            GameRoute::Only(pids) => pids.contains(&s.root_pid),
-            // Only a game can hide its sound, and the rest must not cover for it.
-            GameRoute::Both(game) => s.root_pid == *game,
-        })
-        .map(|s| s.peak)
-        .fold(0.0, f32::max)
+fn loudest(scan: &[SessionScan], of: impl Fn(&SessionScan) -> bool) -> f32 {
+    scan.iter().filter(|s| of(s)).map(|s| s.peak).fold(0.0, f32::max)
+}
+
+/// How loud the track should be at least. `device` is the one recorded when the
+/// whole system is.
+pub(super) fn expected_peak(scan: &[SessionScan], route: &Route, device: Option<&str>) -> f32 {
+    let belongs_here = |s: &SessionScan| match route {
+        Route::Everything => device == Some(s.device.as_str()),
+        Route::AllBut(pid) => s.root_pid != *pid,
+        Route::Only(pids) => pids.contains(&s.root_pid),
+        // Only a game can hide its sound, and the rest must not cover for it.
+        Route::Both(game) => s.root_pid == *game,
+    };
+    let here = loudest(scan, belongs_here);
+    // Windows says of a program that records, like OBS, that it is as loud as
+    // all it hears. With an app on another track playing it seems to be missing
+    // on this one.
+    let may_be_a_recorder = matches!(route, Route::AllBut(_) | Route::Only(_));
+    if may_be_a_recorder && here < 2.0 * loudest(scan, |s| !belongs_here(s)) { 0.0 } else { here }
+}
+
+/// How loud the game is.
+pub(super) fn peak_of(scan: &[SessionScan], game: u32) -> f32 {
+    loudest(scan, |s| s.root_pid == game)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -120,7 +132,7 @@ pub(super) enum Fix {
     WholeSystem,
 }
 
-/// Notices a game track that stays silent although something is playing.
+/// Notices a track that stays silent although something is playing.
 #[derive(Default)]
 pub(super) struct SilenceWatch {
     silent_checks: u32,
@@ -136,6 +148,11 @@ impl SilenceWatch {
     const MAX_REOPENS: u32 = 3;
     const WHOLE_SYSTEM_FOR: Duration = Duration::from_secs(15 * 60);
 
+    /// Another game: what did not work so far says nothing about it.
+    pub(super) fn start_over(&mut self) {
+        *self = Self::default();
+    }
+
     pub(super) fn whole_system(&self) -> bool {
         self.whole_system_until.is_some_and(|t| Instant::now() < t)
     }
@@ -146,12 +163,17 @@ impl SilenceWatch {
     }
 
     /// `heard`: the track had sound since the last check.
-    pub(super) fn check(&mut self, expected: f32, heard: bool, per_program: bool) -> Fix {
+    pub(super) fn check(&mut self, expected: f32, heard: bool, per_program: bool, in_game: bool) -> Fix {
         if heard {
             (self.silent_checks, self.reopened) = (0, 0);
             return Fix::None;
         }
         if expected < Self::AUDIBLE {
+            // A game may make a sound only now and then. Without one, a short
+            // sound can be one of Windows or of Rewarp, which are on no track.
+            if !in_game {
+                self.silent_checks = 0;
+            }
             return Fix::None;
         }
         self.silent_checks += 1;
@@ -176,21 +198,36 @@ mod tests {
     #[test]
     fn a_protected_game_falls_back_to_the_whole_system() {
         let mut w = SilenceWatch::default();
-        assert_eq!(w.check(0.4, false, true), Fix::None);
-        assert_eq!(w.check(0.0, false, true), Fix::None, "a quiet moment says nothing");
-        assert_eq!(w.check(0.4, false, true), Fix::None);
-        assert_eq!(w.check(0.4, false, true), Fix::WholeSystem);
+        assert_eq!(w.check(0.4, false, true, true), Fix::None);
+        assert_eq!(w.check(0.0, false, true, true), Fix::None, "a quiet moment says nothing");
+        assert_eq!(w.check(0.4, false, true, true), Fix::None);
+        assert_eq!(w.check(0.4, false, true, true), Fix::WholeSystem);
         assert!(w.whole_system());
+        // The browser was on the track of the next game as well.
+        w.start_over();
+        assert!(!w.whole_system());
+    }
+
+    #[test]
+    fn short_sounds_of_windows_are_not_missing_on_the_desktop() {
+        let mut w = SilenceWatch::default();
+        for _ in 0..20 {
+            for expected in [0.4, 0.4, 0.0] {
+                assert_eq!(w.check(expected, false, true, false), Fix::None);
+            }
+        }
+        let fixes = [0.4; 3].map(|expected| w.check(expected, false, true, false));
+        assert_eq!(fixes, [Fix::None, Fix::None, Fix::WholeSystem], "that goes on");
     }
 
     #[test]
     fn a_dead_system_stream_is_reopened_but_not_for_ever() {
         let mut w = SilenceWatch::default();
-        let fixes: Vec<Fix> = (0..30).map(|_| w.check(0.4, false, false)).collect();
+        let fixes: Vec<Fix> = (0..30).map(|_| w.check(0.4, false, false, true)).collect();
         assert_eq!(fixes.iter().filter(|f| **f == Fix::Reopen).count(), 3);
         // Once sound came through, it may try again later.
-        assert_eq!(w.check(0.4, true, false), Fix::None);
-        assert_eq!((0..3).map(|_| w.check(0.4, false, false)).last(), Some(Fix::Reopen));
+        assert_eq!(w.check(0.4, true, false, true), Fix::None);
+        assert_eq!((0..3).map(|_| w.check(0.4, false, false, true)).last(), Some(Fix::Reopen));
     }
 
     /// Runs the real capture for a few seconds on this PC:
@@ -205,8 +242,8 @@ mod tests {
         let mut route = None;
         while start.elapsed() < Duration::from_secs(8) {
             m.refresh(&cfg);
-            if m.bound_route != route {
-                route = m.bound_route.clone();
+            if m.game.route != route {
+                route = m.game.route.clone();
                 rebinds += 1;
             }
             for p in m.read(&cfg) {
@@ -220,7 +257,7 @@ mod tests {
                 let playing: Vec<String> = scan_sessions()
                     .iter()
                     .filter(|s| s.active)
-                    .map(|s| format!("{} {:.3} here={}", s.exe_name, s.peak, m.output.id.as_deref() == Some(&s.device)))
+                    .map(|s| format!("{} {:.3} here={}", s.exe_name, s.peak, m.game.device() == Some(&s.device)))
                     .collect();
                 println!("recorded {loudest}, playing {playing:?}");
                 (loudest, shown) = (0, Instant::now());
@@ -229,7 +266,7 @@ mod tests {
         }
         let t = Instant::now();
         let scan = scan_sessions();
-        println!("{} programs, scan {:?}, route {route:?}, {packets} packets, {} streams, fallback {}", scan.len(), t.elapsed(), m.game.streams.len(), m.fell_back);
+        println!("{} programs, scan {:?}, route {route:?}, {packets} packets, {} streams, fallback {}", scan.len(), t.elapsed(), m.game.track.streams.len(), m.fell_back);
         for s in &scan {
             println!("  active {} peak {:.3}", s.active, s.peak);
         }
@@ -274,23 +311,35 @@ mod tests {
     fn working_sound_is_left_alone() {
         let mut w = SilenceWatch::default();
         for _ in 0..20 {
-            assert_eq!(w.check(0.8, true, true), Fix::None);
+            assert_eq!(w.check(0.8, true, true, true), Fix::None);
         }
         assert!(!w.whole_system());
     }
 
     #[test]
-    fn only_what_belongs_in_the_game_track_counts() {
+    fn only_what_belongs_on_the_track_counts() {
         let on = |pid, peak, device: &str| SessionScan {
             peak,
             device: device.to_owned(),
             ..SessionScan::of(pid, "")
         };
-        let scan = [on(1, 0.9, "a"), on(2, 0.5, "a"), on(3, 0.2, "b")];
-        assert_eq!(expected_peak(&scan, &GameRoute::AllBut(1), None), 0.5);
-        assert_eq!(expected_peak(&scan, &GameRoute::Only(vec![3]), None), 0.2);
-        assert_eq!(expected_peak(&scan, &GameRoute::Both(3), None), 0.2);
-        assert_eq!(expected_peak(&scan, &GameRoute::Everything, Some("b")), 0.2);
-        assert_eq!(expected_peak(&scan, &GameRoute::Everything, None), 0.0);
+        let scan = [on(1, 0.2, "a"), on(2, 0.5, "a"), on(3, 0.2, "b")];
+        assert_eq!(expected_peak(&scan, &Route::AllBut(1), None), 0.5);
+        assert_eq!(expected_peak(&scan, &Route::Only(vec![2, 3]), None), 0.5);
+        assert_eq!(peak_of(&scan, 3), 0.2);
+        assert_eq!(expected_peak(&scan, &Route::Both(3), None), 0.2);
+        assert_eq!(expected_peak(&scan, &Route::Everything, Some("b")), 0.2);
+        assert_eq!(expected_peak(&scan, &Route::Everything, None), 0.0);
+    }
+
+    #[test]
+    fn a_program_that_records_is_not_missing() {
+        let at = |pid, peak| SessionScan { peak, ..SessionScan::of(pid, "") };
+        // Voice chat has its own track. OBS is as loud as that, but plays nothing.
+        let (chat, obs) = (1, 2);
+        for route in [Route::AllBut(chat), Route::Only(vec![obs, 3])] {
+            assert_eq!(expected_peak(&[at(chat, 0.3), at(obs, 0.3)], &route, None), 0.0);
+            assert_eq!(expected_peak(&[at(chat, 0.3), at(obs, 0.9), at(3, 0.8)], &route, None), 0.9, "something else plays");
+        }
     }
 }

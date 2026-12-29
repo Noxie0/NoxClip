@@ -17,6 +17,8 @@ pub enum PacketTrack {
     GameAudio,
     /// The program in this slot of the settings.
     AppAudio(u8),
+    /// Everything that is not the game and has no track of its own.
+    OtherAudio,
     MicAudio,
 }
 

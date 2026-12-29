@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use windows::Win32::Media::MediaFoundation::*;
 
+use crate::config::SOUND_TRACKS;
 use crate::mf::{open_reader, seek, MediaFoundation};
 
 /// 48 kHz, stereo, 16 bit.
@@ -257,7 +258,8 @@ pub(super) fn probe_audio_track_specs(path: &Path, cancel: &AtomicBool) -> Vec<T
             // SAFETY: plain calls.
             unsafe { reader.GetNativeMediaType(*i, 0).and_then(|t| t.GetMajorType()) }.is_ok_and(|t| t == MFMediaType_Audio)
         };
-        (0..8).filter(is_sound).collect::<Vec<u32>>()
+        // The video is one of them.
+        (0..=SOUND_TRACKS as u32).filter(is_sound).collect::<Vec<u32>>()
     };
     // Media Foundation lists the sound of an MP4 last to first, that of an
     // MKV in order.

@@ -21,6 +21,7 @@ Cloud storage, custom frame rates and a snipping tool.
 - English only for now
 
 ### Fixed
+- Browser and other apps recorded on the Game Audio track
 - Recording split into several videos when a game changes its resolution
 - Blurry clips from games that start in a small window
 - Instant replay turning itself back on after a restart

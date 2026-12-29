@@ -20,7 +20,7 @@ mod size_estimate;
 mod video;
 mod views;
 
-pub use app_tracks::{app_name, same_app, AppNames, APP_TRACKS};
+pub use app_tracks::{app_name, same_app, AppNames, APP_TRACKS, SOUND_TRACKS};
 pub use choices::{AutoKeep, EcoMode, Hotkey, ScreenshotCard, SnipBar, UiSound};
 pub use clip_length::ClipLength;
 pub use encoder_load::fits_encode_budget;

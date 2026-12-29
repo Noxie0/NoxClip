@@ -188,6 +188,7 @@ fn packets_by_track(part: &FootagePart) -> BTreeMap<&'static str, usize> {
         let name = match packet.track {
             PacketTrack::Video => "video",
             PacketTrack::GameAudio => "game",
+            PacketTrack::OtherAudio => "other",
             PacketTrack::MicAudio => "microphone",
             PacketTrack::AppAudio(slot) => ["app 1", "app 2", "app 3", "app 4"].get(usize::from(slot)).copied().unwrap_or("app"),
         };
