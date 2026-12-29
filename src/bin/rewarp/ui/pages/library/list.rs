@@ -72,13 +72,16 @@ pub(in crate::ui) fn all_starred(state: &RewarpUiState) -> bool {
 /// No `view` takes them from everywhere; `query` is in small letters; without
 /// `sort` they stay as they are.
 fn pick(clips: &[ClipRecord], view: Option<&LibraryView>, game: Option<&str>, query: &str, sort: Option<SortOrder>) -> Vec<usize> {
+    // Clips filed in a folder live in that folder, not in the list above it. Who
+    // looks for something finds them there as well.
+    let deep = !query.is_empty() || game.is_some();
     let fits = |c: &ClipRecord| {
+        let its = c.collection.as_deref();
         let in_view = match view {
             None | Some(LibraryView::Trash) => true,
-            // Clips filed in a folder live in that folder, not in the main list.
-            Some(LibraryView::All) => c.collection.is_none(),
+            Some(LibraryView::All) => deep || its.is_none(),
             Some(LibraryView::Favorites) => c.favorite,
-            Some(LibraryView::Folder(f)) => c.collection.as_deref() == Some(f.as_str()),
+            Some(LibraryView::Folder(f)) => its.is_some_and(|its| its == f || deep && folders::is_within(its, f)),
         };
         in_view
             && game.is_none_or(|g| c.game == g)
@@ -179,20 +182,27 @@ mod tests {
             clip(1),
             ClipRecord { game: "KÄSE Quest".into(), favorite: true, ..clip(2) },
             ClipRecord { collection: Some("Best".into()), ..clip(3) },
+            ClipRecord { collection: Some("Best/Of".into()), ..clip(4) },
+            ClipRecord { collection: Some("Bester".into()), ..clip(5) },
         ]);
         assert_eq!(page_order(&mut state), [1, 2]);
         state.browsing.search = "  käse ".into();
         assert_eq!(page_order(&mut state), [2]);
+        // Also what is in a folder.
+        state.browsing.search = "ace 4".into();
+        assert_eq!(page_order(&mut state), [4]);
         state.browsing.search.clear();
         state.pages.game_filter = Some("Valorant".into());
-        assert_eq!(page_order(&mut state), [1]);
+        assert_eq!(page_order(&mut state), [1, 3, 4, 5]);
+        state.pages.view = LibraryView::Folder("Best".into());
+        assert_eq!(page_order(&mut state), [3, 4]);
         state.pages.game_filter = None;
         state.pages.view = LibraryView::Favorites;
         assert_eq!(page_order(&mut state), [2]);
         state.pages.view = LibraryView::Folder("Best".into());
         assert_eq!(page_order(&mut state), [3]);
         state.browsing.page = NavTab::Home;
-        assert_eq!(page_order(&mut state), [1, 2, 3]);
+        assert_eq!(page_order(&mut state), [1, 2, 3, 4, 5]);
     }
 
     #[test]
