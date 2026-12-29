@@ -205,6 +205,11 @@ fn choose_packets(
         let playing = behind.saturating_sub(1);
         let sooner = times.get(behind).is_some_and(|time| time - place < place - times[playing]);
         let first = if sooner && !ends_with_pause(playing) { behind } else { playing };
+        if next == first + 1 && ends_with_pause(first) {
+            // The piece before has this packet already, but the rest of its pause belongs here.
+            let rest = times[next].saturating_sub(place).min(due.saturating_sub(written));
+            lengthen(&mut chosen, &mut written, rest);
+        }
         next = first.max(next);
         while next < packets.len() && written < due {
             let mut sample = packets[next].clone();
@@ -227,13 +232,17 @@ fn choose_packets(
 fn fill_gap(chosen: &mut [CopiedPacket], written: &mut u64, due: u64, timescale: u32) {
     let gap = due.saturating_sub(*written);
     // Less than 10 ms is rounding.
-    if gap <= u64::from(timescale) / 100 {
-        return;
+    if gap > u64::from(timescale) / 100 {
+        lengthen(chosen, written, gap);
     }
+}
+
+/// Nothing is heard for so long after the last packet.
+fn lengthen(chosen: &mut [CopiedPacket], written: &mut u64, by: u64) {
     if let Some(last) = chosen.last_mut() {
-        let gap = u32::try_from(gap).unwrap_or(u32::MAX);
-        last.sample.duration_ticks = last.sample.duration_ticks.saturating_add(gap);
-        *written = due;
+        let ticks = u32::try_from(by).unwrap_or(u32::MAX);
+        last.sample.duration_ticks = last.sample.duration_ticks.saturating_add(ticks);
+        *written = written.saturating_add(by);
     }
 }
 
@@ -354,6 +363,10 @@ mod unit {
         };
         assert_eq!(lasting(&[(1.2, 1.8)]), [(5, 300), (6, 100), (7, 100), (8, 100)]);
         assert_eq!(lasting(&[(0.4, 0.9), (1.6, 1.8)]), [(4, 100), (5, 400), (7, 100), (8, 100)]);
+        // A cut within the pause: what follows it stays at its time.
+        assert_eq!(lasting(&[(0.4, 0.8), (1.2, 1.8)]), [(4, 100), (5, 600), (6, 100), (7, 100), (8, 100)]);
+        assert_eq!(lasting(&[(0.4, 0.8), (1.0, 1.2), (1.4, 1.7)]), [(4, 100), (5, 600), (6, 100), (7, 100)]);
+        assert_eq!(lasting(&[(0.4, 0.8), (1.0, 1.4)]), [(4, 100), (5, 700)]);
     }
 
     #[test]

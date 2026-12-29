@@ -101,6 +101,17 @@ impl Gpu {
         Ok(t)
     }
 
+    /// Puts tightly packed NV12 into a texture that `nv12_texture` made in this size.
+    pub fn write_nv12(&self, to: &ID3D11Texture2D, data: &[u8], (w, h): (u32, u32)) -> Result<(), String> {
+        let size = w as usize * h as usize * 3 / 2;
+        if data.len() < size {
+            return Err("picture buffer too small".to_owned());
+        }
+        // SAFETY: size checked above.
+        unsafe { self.context.UpdateSubresource(to, 0, None, data.as_ptr().cast(), w, size as u32) };
+        Ok(())
+    }
+
     /// Reads an NV12 texture back into tightly packed system memory.
     pub fn read_nv12(&self, src: &ID3D11Texture2D, w: u32, h: u32) -> Result<Vec<u8>, String> {
         let stage = self.texture(w, h, DXGI_FORMAT_NV12, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ.0)?;

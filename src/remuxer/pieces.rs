@@ -74,7 +74,12 @@ impl<'a> Frames<'a> {
         self.all[number].is_sync
     }
 
-    /// The piece between two times in seconds, exact to the picture. No piece has a frame
+    /// When a frame is shown, by its number.
+    fn own(&self, number: usize) -> i64 {
+        self.times[number] as i64 + i64::from(self.all[number].cts_offset)
+    }
+
+    /// The piece between two times in seconds, exact to the picture. No piece copies a frame
     /// before `free`. `opens` tells whether all that follows a key frame can do without what
     /// was before it. `None` if nothing is left.
     pub fn piece(&self, (from, to): (f64, f64), free: usize, mut opens: impl FnMut(usize) -> bool) -> Option<Piece> {
@@ -84,24 +89,30 @@ impl<'a> Frames<'a> {
             return None;
         }
         let close = self.ticks(CLOSE).min(length / count as i64 / 4);
-        // The picture on the screen when the piece begins.
-        let first = self.shown.partition_point(|time| *time <= from + close).saturating_sub(1).max(free);
+        let slip = self.ticks(SLIP);
+        // The picture on the screen when the piece begins. If it was copied to the piece before,
+        // it is made again where it stands for long.
+        let on_screen = self.shown.partition_point(|time| *time <= from + close).saturating_sub(1);
+        let until = self.shown.get(on_screen + 1).map_or(length, |next| *next);
+        let first = if until.saturating_sub(from) > slip { on_screen } else { on_screen.max(free) };
         let end = self.shown.partition_point(|time| *time < to - close);
         let end = if to + close >= length { count } else { end };
         let end = (end..count).find(|n| self.apart[*n]).unwrap_or(count);
-        if first >= end {
+        if first >= end || end < free {
             return None;
         }
-        let copied = if self.is_key(first) && self.apart[first] {
+        // A piece may begin with any key frame that is shown first. One that others come before
+        // has to open, and so does one behind new pictures.
+        let mut may_be_first = |n: usize| self.is_key(n) && self.apart[n] && (self.own(n) == self.shown[n] || opens(n));
+        let copied = if first >= free && may_be_first(first) {
             first
         } else {
-            (first..end).find(|n| self.is_key(*n) && self.apart[*n] && opens(*n)).unwrap_or(end)
+            (first.max(free)..end).find(|n| self.is_key(*n) && self.apart[*n] && opens(*n)).unwrap_or(end)
         };
 
         let near = copied.min(count - 1);
         let shift = self.shown[near] - self.times[near] as i64;
         // A picture that stands for long is only shown for its part of the piece.
-        let slip = self.ticks(SLIP);
         let mut start = self.shown[first] - shift;
         if from - shift - start > slip {
             start = from - shift;
@@ -119,7 +130,7 @@ impl<'a> Frames<'a> {
     pub fn from_key_frame(&self, piece: &Piece, free: usize) -> Option<Piece> {
         let (wanted, end) = (piece.again.start, piece.copied.end);
         let before = (free..=wanted).rev().find(|n| self.is_key(*n));
-        let first = before.or_else(|| (wanted..end).find(|n| self.is_key(*n)))?;
+        let first = before.or_else(|| (wanted.max(free)..end).find(|n| self.is_key(*n)))?;
         Some(Piece { again: first..first, copied: first..end, from: self.times[first], ..piece.clone() })
     }
 
@@ -128,9 +139,12 @@ impl<'a> Frames<'a> {
         self.shown[piece.again.clone()].iter().map(|ticks| self.in_100ns(*ticks)).collect()
     }
 
-    /// When the key frame that these pictures build on is decoded, in 100 ns.
+    /// When the key frame that these pictures build on is decoded, in 100 ns. One that is only
+    /// shown after the first of them is not it.
     pub fn key_before(&self, piece: &Piece) -> Option<i64> {
-        let key = (0..=piece.again.start).rev().find(|n| self.is_key(*n) && self.apart[*n])?;
+        let first = piece.again.start;
+        let begins = |n: &usize| self.is_key(*n) && self.apart[*n] && self.own(*n) <= self.shown[first];
+        let key = (0..=first).rev().find(begins)?;
         Some(self.in_100ns(self.times[key] as i64))
     }
 
@@ -231,6 +245,11 @@ mod tests {
         assert_eq!(pieces(&all, &[(2.0, 6.0)]), [(3..10, 10..11, 2000, 6000)]);
         assert_eq!(pieces(&all, &[(0.0, 4.0)]), [(0..0, 0..4, 0, 4000)]);
         assert_eq!(pieces(&all, &[(2.0, 4.0)]), [(3..4, 4..4, 2000, 4000)]);
+        // Cuts within it: each piece shows its part.
+        let found = pieces(&all, &[(0.0, 1.0), (2.0, 3.0), (4.0, 6.0)]);
+        assert_eq!(found, [(0..0, 0..4, 0, 1000), (3..4, 4..4, 2000, 3000), (3..10, 10..11, 4000, 6000)]);
+        // Hardly anything is left of it.
+        assert_eq!(pieces(&all, &[(0.0, 1.0), (5.28, 6.0)])[1], (4..10, 10..11, 5300, 6000));
     }
 
     /// Frames that build on a later one: I P B B P B B …, all shown one or two frames after
@@ -262,8 +281,9 @@ mod tests {
         let piece = frames.piece((0.7, 2.05), 0, |_| true).unwrap();
         let from = |free| frames.from_key_frame(&piece, free).map(|p| (p.again.len(), p.copied, p.from, p.to));
         assert_eq!(from(0), Some((0, 0..21, 0, 2100)));
-        // The key frame before belongs to the piece before.
+        // The key frame before belongs to the piece before, and so may the picture.
         assert_eq!(from(5), Some((0, 10..21, 1000, 2100)));
+        assert_eq!(from(9), Some((0, 10..21, 1000, 2100)));
         let short = frames.piece((1.7, 1.9), 15, |_| true).unwrap();
         assert_eq!(frames.from_key_frame(&short, 15), None);
     }
@@ -278,6 +298,26 @@ mod tests {
         assert_eq!(frames.piece((1.0, 3.5), 0, |_| false).unwrap().copied, 10..35);
     }
 
+    /// The two frames behind a key frame are shown before it, and build on what was before.
+    #[test]
+    fn a_piece_does_not_begin_with_pictures_that_need_earlier_ones() {
+        let all = samples(40, |i| match i {
+            0..10 => 100,
+            _ => [300, 0, 0, 100][(i % 10).min(3)],
+        });
+        let frames = Frames::new(&all, 1000);
+        assert_eq!(frames.shown[..14], std::array::from_fn::<_, 14, _>(|place| place as i64 * 100 + 100));
+        let begin = |from: f64, opens: fn(usize) -> bool| {
+            let piece = frames.piece((from, 3.5), 0, opens).unwrap();
+            (piece.again.clone(), piece.copied.clone(), frames.key_before(&piece))
+        };
+        // Number 11 is on the screen, and number 10 is the key frame.
+        assert_eq!(begin(1.1, |n| n == 20), (10..20, 20..34, Some(0)));
+        assert_eq!(begin(1.1, |_| true), (10..10, 10..34, Some(0)));
+        // The key frame itself: what is made again builds on it.
+        assert_eq!(begin(1.3, |n| n == 20), (12..20, 20..34, Some(10_000_000)));
+    }
+
     #[test]
     fn damaged_times_never_panic() {
         let mut all = samples(12, |i| [i32::MIN, i32::MAX, 0, -5][i % 4]);
@@ -288,7 +328,7 @@ mod tests {
             for (from, to) in [(0.0, 1.0), (0.0, f64::MAX), (0.3, 0.9), (1e9, 2e9), (4e6, 5e6)] {
                 for free in [0, 5, 11] {
                     let Some(piece) = frames.piece((from, to), free, |_| true) else { continue };
-                    assert!(piece.again.start >= free);
+                    assert!(piece.copied.start >= free);
                     assert_eq!(frames.new_lengths(&piece).len(), piece.again.len());
                     assert_eq!(frames.copied(&piece).count(), piece.copied.len());
                     let _ = (frames.shown(&piece), frames.key_before(&piece), frames.from_key_frame(&piece, free));

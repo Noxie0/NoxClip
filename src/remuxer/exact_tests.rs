@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::edit::edit_with;
+use super::edit::{edit_with, STILL_SAVING, TOO_SHORT};
 use super::mp4_boxes::with_pasp;
 use super::tests::{files_in, frame_data, movie, recording, sample_data, save, tone, trim, video, CODECS, SEC};
 use super::video_nals::{push_nal, strip_av1_delimiters};
@@ -152,6 +152,53 @@ fn if_making_fails_the_key_frame_before_begins() {
         let file = fs::read(&target).unwrap();
         assert!(*plain.get_or_insert_with(|| file.clone()) == file, "{count} pictures left something behind");
     }
+}
+
+#[test]
+fn a_part_that_cannot_be_made_is_not_lost_unseen() {
+    let dir = TestDir::new("exact-short");
+    let source = clip(&dir, VideoCodec::H264, "mp4");
+    let before = fs::read(&source).unwrap();
+    // Between the cuts there is no key frame.
+    let spec = ClipEditSpec { cut_ranges: &[(1.1, 1.2), (1.4, 2.2)], ..trim(0.7, 3.0) };
+    let (_, kept) = edit_with(&source, &dir.join("edit.mp4"), &spec, &new_pictures(VideoCodec::H264)).unwrap();
+    assert_eq!(kept, [(0.7, 1.1), (1.2, 1.4), (2.2, 3.0)]);
+    let maker = |_: &Again, _: Fits, _: Each| Err("no encoder".to_owned());
+    assert_eq!(edit_with(&source, &source, &spec, &maker).unwrap_err(), TOO_SHORT);
+    assert!(fs::read(&source).unwrap() == before);
+    assert_eq!(files_in(&dir), ["clip-H264.mp4", "edit.mp4"]);
+}
+
+#[test]
+fn a_clip_is_only_changed_by_one_at_a_time() {
+    let dir = TestDir::new("exact-twice");
+    let source = clip(&dir, VideoCodec::H264, "mp4");
+    let make = new_pictures(VideoCodec::H264);
+    let maker = |what: &Again, fits: Fits, each: Each| {
+        // Saved a second time meanwhile, and another clip too.
+        assert_eq!(edit_with(&source, &source, &trim(1.0, 3.0), &make).unwrap_err(), STILL_SAVING);
+        edit_with(&source, &dir.join("other.mp4"), &trim(1.0, 3.0), &make).unwrap();
+        make(what, fits, each)
+    };
+    let (meta, _) = edit_with(&source, &source, &trim(0.7, 5.0), &maker).unwrap();
+    assert_eq!(meta.duration_secs, 4.3);
+    // It is free again, also after a failure.
+    edit_with(&source, &source, &trim(9.0, 9.5), &make).unwrap_err();
+    assert_eq!(edit_with(&source, &source, &trim(0.3, 3.0), &make).unwrap().0.duration_secs, 2.7);
+    assert_eq!(files_in(&dir), ["clip-H264.mp4", "other.mp4"]);
+}
+
+#[test]
+fn a_cut_within_a_picture_that_stands_for_long() {
+    let dir = TestDir::new("exact-long");
+    let (source, target) = (dir.join("clip.mp4"), dir.join("edit.mp4"));
+    let mut packets = video(VideoCodec::H264, 180, 30, 15);
+    let begin = packets[0].pts_100ns;
+    packets.retain(|packet| !(begin + SEC * 11 / 10..begin + 3 * SEC).contains(&packet.pts_100ns));
+    save(&source, &packets, VideoCodec::H264, false);
+    let spec = ClipEditSpec { cut_ranges: &[(1.5, 2.0)], ..trim(0.7, 4.0) };
+    let (meta, kept) = edit_with(&source, &target, &spec, &new_pictures(VideoCodec::H264)).unwrap();
+    assert_eq!((kept, meta.duration_secs), (vec![(0.7, 1.5), (2.0, 4.0)], 2.8));
 }
 
 #[test]

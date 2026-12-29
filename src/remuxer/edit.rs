@@ -7,6 +7,7 @@ use std::fs::{self, File};
 use std::io::{BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use super::decoder_setup::{KeyHead, Setup};
 use super::edit_sound::{shown_name, Silence, SoundCopy, SoundPlan, NO_SILENCE};
@@ -29,6 +30,9 @@ const DISK_RESERVE: u64 = 500 * MB;
 /// A clip with hardly any key frames would be made again to its end. More than this takes too
 /// long and gets too large.
 const MOST_AGAIN_SECS: f64 = 60.0;
+/// Without new pictures a part has to have a key frame of its own.
+pub(super) const TOO_SHORT: &str = "A part between two cuts is too short for this clip";
+pub(super) const STILL_SAVING: &str = "This clip is still being saved";
 
 /// What to do with a clip. Times are seconds of the source; sound tracks are counted without
 /// the mix.
@@ -81,6 +85,7 @@ pub(super) fn edit_with(
     if wanted.is_empty() {
         return Err("Nothing left in clip after cuts".into());
     }
+    let _only = OnlyEdit::of(dst)?;
     let source = File::open(src).map_err(|e| format!("open source clip: {e}"))?;
     let source_len = source.metadata().map_err(|e| format!("open source clip: {e}"))?.len();
     let folder = dst.parent().unwrap_or(Path::new(""));
@@ -96,6 +101,30 @@ pub(super) fn edit_with(
     check_cancelled(spec)?;
     put_in_place(temp, dst)?;
     Ok((meta, pieces.into_iter().map(|(a, b)| (a as f32, b as f32)).collect()))
+}
+
+/// The clips that are being written.
+static BEING_WRITTEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Two edits of a clip at once would write into the same file. The second one does not wait
+/// either: its times are those of a clip that is gone when the first one is done.
+struct OnlyEdit(PathBuf);
+
+impl OnlyEdit {
+    fn of(clip: &Path) -> Result<Self, String> {
+        let mut all = BEING_WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
+        if all.iter().any(|other| other == clip) {
+            return Err(STILL_SAVING.into());
+        }
+        all.push(clip.to_owned());
+        Ok(Self(clip.to_owned()))
+    }
+}
+
+impl Drop for OnlyEdit {
+    fn drop(&mut self) {
+        BEING_WRITTEN.lock().unwrap_or_else(PoisonError::into_inner).retain(|other| *other != self.0);
+    }
 }
 
 fn check_free_space(folder: &Path, source_len: u64) -> Result<(), String> {
@@ -308,8 +337,7 @@ impl EditWriter<'_> {
                         check_cancelled(self.spec)?;
                         crate::log::warn("remuxer", &format!("a trim begins at the key frame before its start: {e}"));
                         self.out.back_to(begin)?;
-                        let Some(earlier) = clip.frames.from_key_frame(&piece, free) else { continue };
-                        piece = earlier;
+                        piece = clip.frames.from_key_frame(&piece, free).ok_or(TOO_SHORT)?;
                     }
                 }
             }

@@ -7,11 +7,9 @@ use std::time::{Duration, Instant};
 
 use super::hardware::{open_recording_device, recording_cards};
 use super::packets::drain_encoder;
-use super::surface::new_texture;
 use super::worker::sample_of;
 use super::*;
 use crate::config::{FrameRate, VideoSettings};
-use crate::gpu::texture_desc;
 use crate::mf::MediaFoundation;
 use crate::transcoder::source::{Frame, Info, Pixels, Source as Clip};
 use crate::turn::Turn;
@@ -205,26 +203,26 @@ impl<'a> Maker<'a> {
 
     /// A copy of a decoded picture, dot by dot.
     fn picture(&mut self, frame: &Frame) -> Result<ID3D11Texture2D, String> {
-        let (from, slice, see) = match self.clip.pixels(frame)? {
-            Pixels::Texture(from, slice, see) => (from, slice, see),
-            Pixels::Memory(_, w, h) if (w, h) != self.size => return Err("the picture changes its size".to_owned()),
-            Pixels::Memory(nv12, w, h) => return self.gpu.upload(&nv12, w as usize, w, h, true),
+        let pixels = self.clip.pixels(frame)?;
+        let size = match &pixels {
+            Pixels::Texture(_, _, see) => (see.width, see.height),
+            Pixels::Memory(_, width, height) => (*width, *height),
         };
-        if desc_of(&from).Format != DXGI_FORMAT_NV12 {
-            return Err("only ordinary colours can be encoded again".to_owned());
-        }
-        if (see.width, see.height) != self.size {
+        if size != self.size {
             return Err("the picture changes its size".to_owned());
         }
         let to = match self.free.pop() {
             Some(done) => done,
-            None if self.inside.len() < MOST_INSIDE => {
-                let usage = D3D11_BIND_RENDER_TARGET.0 as u32;
-                let desc = D3D11_TEXTURE2D_DESC { BindFlags: usage, ..texture_desc(self.size, DXGI_FORMAT_NV12) };
-                new_texture(&self.gpu.device, &desc).map_err(|e| format!("picture: {e}"))?
-            }
+            None if self.inside.len() < MOST_INSIDE => self.gpu.nv12_texture(size.0, size.1)?,
             None => return Err("the encoder gives nothing back".to_owned()),
         };
+        let (from, slice, see) = match pixels {
+            Pixels::Texture(from, slice, see) => (from, slice, see),
+            Pixels::Memory(nv12, ..) => return self.gpu.write_nv12(&to, &nv12, size).map(|()| to),
+        };
+        if desc_of(&from).Format != DXGI_FORMAT_NV12 {
+            return Err("only ordinary colours can be encoded again".to_owned());
+        }
         let part = D3D11_BOX { left: see.x, top: see.y, front: 0, right: see.x + see.width, bottom: see.y + see.height, back: 1 };
         // SAFETY: both textures are of this device, and the part lies within them.
         unsafe { self.gpu.context.CopySubresourceRegion(&to, 0, 0, 0, 0, &from, slice, Some(&part)) };

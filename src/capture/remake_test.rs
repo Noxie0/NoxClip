@@ -36,6 +36,12 @@ impl<'a> Pictures<'a> {
     }
 }
 
+/// When the first picture is shown, in seconds: later than at 0 if some build on later ones.
+fn delay(path: &Path, info: &Info) -> f64 {
+    let first = Pictures::open(path, info, None, 0.0).clip.next().unwrap().unwrap();
+    first.pts_100ns as f64 / 1e7
+}
+
 /// How much two pictures are alike, in dB; 99 if they are the same.
 fn likeness(a: &[u8], b: &[u8]) -> f64 {
     assert_eq!(a.len(), b.len());
@@ -47,6 +53,7 @@ fn likeness(a: &[u8], b: &[u8]) -> f64 {
 fn compare(source: &Path, target: &Path, kept: &[(f32, f32)], gpu: Option<&Gpu>) -> (f64, f64) {
     let (old_info, new_info) = (probe(source, 1.0).unwrap(), probe(target, 1.0).unwrap());
     let times = &old_info.times;
+    let (old_delay, new_delay) = (delay(source, &old_info), delay(target, &new_info));
     let mut new = Pictures::open(target, &new_info, gpu, 0.0);
     let (mut worst_new, mut worst_copied) = (99.0f64, 99.0f64);
     let mut before = 0.0;
@@ -59,13 +66,14 @@ fn compare(source: &Path, target: &Path, kept: &[(f32, f32)], gpu: Option<&Gpu>)
         for (n, time) in times[first..last].iter().enumerate() {
             let expected = loop {
                 let (at, picture) = old.next().expect("a picture of the source");
-                if at as f64 / 1e7 > time - 0.002 {
+                if at as f64 / 1e7 - old_delay > time - 0.002 {
                     break picture;
                 }
             };
             let (at, picture) = new.next().unwrap_or_else(|| panic!("picture {n} from {from} s is missing"));
             let place = before + time - from;
-            assert!((at as f64 / 1e7 - place).abs() < 0.003, "picture {n} from {from} s is at {at}, not {place}");
+            let at = at as f64 / 1e7 - new_delay;
+            assert!((at - place).abs() < 0.003, "picture {n} from {from} s is at {at}, not {place}");
             let alike = likeness(&expected, &picture);
             assert!(alike > 30.0, "picture {n} from {from} s shows something else: {alike} dB");
             copied |= alike == 99.0;
@@ -105,7 +113,8 @@ fn trims_show_what_was_there() {
             let began = Instant::now();
             let (_, kept) = edit_mp4_with_segments(clip, &target, &spec).unwrap();
             let took = began.elapsed().as_millis();
-            assert!((kept[0].0 - start_secs).abs() < 0.02, "it begins at {} s", kept[0].0);
+            // One picture, and up to two more by which those that build on later ones are delayed.
+            assert!((-0.002..0.052).contains(&(start_secs - kept[0].0)), "it begins at {} s", kept[0].0);
             print!("  {start_secs}-{end_secs}: {took} ms");
             for (name, gpu) in &decoders {
                 let (new, copied) = compare(clip, &target, &kept, *gpu);
