@@ -36,6 +36,7 @@ pub mod discord_rpc;
 pub mod https;
 pub mod ipc;
 pub mod report;
+pub mod store;
 pub mod updater;
 
 // Look.

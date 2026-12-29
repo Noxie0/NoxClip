@@ -90,6 +90,7 @@ Shared by all three binaries.
 | `test_dir`, `test_server` | Tests only: a folder that removes itself; a web server on this PC that answers what it is told. |
 | `cloud` + `cloud/` | The user's own S3 storage. `address` finds bucket and host in what was typed, `sign` signs requests and links (AWS Signature V4), `storage` checks a storage and puts its answers into plain words (`Problem`), `upload` sends a clip, a big one in parts, so that a bad line only costs one of them, `secret` keeps the secret key in Windows' Credential Manager. The key and signed links never go into the settings, the log or a report. |
 | `auto_clip` | All builds understand existing marks and montages. With `auto-clips`, highlights (kill, multikill, ace, round won) from League's Live Client Data (`league`, read with WinHTTP in `live_client`) and Valve's Game State Integration (`gsi`; its cfg file in the game, `gsi_files`); `Combiner` makes one clip of a multikill. |
+| `store` | What is different in the version from the Microsoft Store. Packed by `tools/store.ps1`. |
 | `updater`, `discord_rpc`, `log`, `app_icon` | Update checks, Discord status, logging, icons. |
 
 ## The window (`src/bin/rewarp/`)

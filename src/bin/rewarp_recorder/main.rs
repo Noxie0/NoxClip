@@ -87,6 +87,11 @@ const SAVES_END_WITHIN: Duration = Duration::from_secs(120);
 fn main() {
     rewarp::win_ffi::harden_dll_search_order();
     rewarp::win_ffi::enable_per_monitor_dpi_awareness();
+    // A scripted run stays beside the installed recorder and changes nothing
+    // on the PC.
+    let scripted = rewarp::scripted::alone();
+    // Before a screenshot too, which needs the settings that are taken over.
+    let ready = scripted || rewarp::store::is_ready();
     let mut film = None;
     if app::is_asked(std::env::args().skip(1)) {
         if app::is_hint(std::env::args().skip(1)) {
@@ -104,9 +109,9 @@ fn main() {
         }
     }
 
-    // A scripted run stays beside the installed recorder and changes nothing
-    // on the PC.
-    let scripted = rewarp::scripted::alone();
+    if !ready {
+        return;
+    }
     let restarted = crash::was_restarted();
     let Some(_only_one) = OnlyOne::claim(scripted, restarted) else { return };
 
@@ -216,6 +221,10 @@ impl Threads {
             always("pipe", serve_pipe),
             always("graphics cards", watch_hardware),
         ];
+        if rewarp::store::is_store_app() {
+            // Not waited for: it does not know about the stop.
+            spawn("border", rewarp::store::ask_for_no_border);
+        }
         let (shared, stopping) = (core.clone(), stop.clone());
         others.push(spawn("recovery", move || {
             recover_recordings(&shared, interrupted, &stopping);

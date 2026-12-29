@@ -67,6 +67,9 @@ const PAGES: [Page; 2] = [
     },
 ];
 
+/// It is started from the Start menu, where the Store allows one entry.
+const NOT_IN_THE_STORE: &str = "Rewarp Snipping Tool";
+
 /// Newest first. Only what somebody notices.
 const NEWS: [News; 30] = [
     News {
@@ -306,7 +309,8 @@ fn pages_since(since: &str) -> Vec<&'static Page> {
 }
 
 fn news_since(since: &str) -> impl Iterator<Item = &'static News> + '_ {
-    NEWS.iter().filter(move |n| is_out(n.version)).filter(move |n| since.is_empty() || is_newer_version(n.version, since)).take(MOST)
+    let is_here = |n: &&News| n.title != NOT_IN_THE_STORE || !rewarp::store::is_store_app();
+    NEWS.iter().filter(is_here).filter(move |n| is_out(n.version)).filter(move |n| since.is_empty() || is_newer_version(n.version, since)).take(MOST)
 }
 
 fn seen_file(data: &Path) -> PathBuf {

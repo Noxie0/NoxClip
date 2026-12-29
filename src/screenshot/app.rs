@@ -7,13 +7,13 @@ use std::path::Path;
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::Shell::{
-    AssocQueryStringW, SHChangeNotify, ASSOCF_NONE, ASSOCSTR, ASSOCSTR_PROGID, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
+    AssocQueryStringW, SHChangeNotify, ASSOCF_NONE, ASSOCSTR, ASSOCSTR_APPID, ASSOCSTR_PROGID, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
 };
 use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
 use crate::ipc::{self, Request};
-use crate::log;
 use crate::win_ffi::{open_windows_settings, reg_set_string, reg_string};
+use crate::{log, store};
 
 const LINK: &str = "ms-screenclip:";
 /// Windows only shows a hint with this one.
@@ -38,6 +38,10 @@ fn is_offered(recorder: &Path) -> bool {
 /// Puts Rewarp on the list in the Windows settings. Only when
 /// the user asks for it. `recorder` is the program Windows is to start.
 fn offer(recorder: &Path) {
+    if store::is_store_app() {
+        // The package says so itself, see tools/store.xml.
+        return;
+    }
     if is_offered(recorder) && reg_string(HKEY_CURRENT_USER, APPS, "Rewarp").is_some() {
         return;
     }
@@ -68,6 +72,9 @@ fn offer(recorder: &Path) {
 
 /// Whether the user chose Rewarp.
 pub fn is_chosen() -> bool {
+    if let Some(family) = store::family() {
+        return current(ASSOCSTR_APPID).is_some_and(|app| app.starts_with(family));
+    }
     current(ASSOCSTR_PROGID).is_some_and(|id| id == ID)
 }
 
@@ -90,7 +97,10 @@ pub fn open_choice() {
         if let Ok(me) = std::env::current_exe() {
             offer(&me.with_file_name(ipc::RECORDER_EXE));
         }
-        open_windows_settings(CHOICE);
+        match store::family() {
+            Some(family) => open_windows_settings(&format!("ms-settings:defaultapps?registeredAUMID={family}!Rewarp")),
+            None => open_windows_settings(CHOICE),
+        }
     });
 }
 
@@ -139,6 +149,8 @@ mod tests {
     #[test]
     fn windows_names_an_app() {
         assert_ne!(current(ASSOCSTR_PROGID).as_deref(), Some(""));
+        let app = current(ASSOCSTR_APPID);
+        println!("{app:?}");
         assert!(is_chosen() || current(ASSOCSTR_PROGID).as_deref() != Some(ID));
     }
 

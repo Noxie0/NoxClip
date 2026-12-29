@@ -5,7 +5,7 @@ storage. There is no account, no tracking and no statistics.
 
 Without cloud storage, Rewarp goes online for two things. While its window is open, it asks GitHub
 whether there is a new version, and it downloads that version when you choose to
-install it. And if you choose to download more languages for Copy text, it gets the
+install it. The version from the Microsoft Store leaves that to the Store. And if you choose to download more languages for Copy text, it gets the
 free PaddleOCR models (about 90 MB) from [Hugging Face](https://huggingface.co/privacy) once.
 Reading text then happens on your PC; your screen is never sent anywhere. As with
 every website, both see your IP address then. See

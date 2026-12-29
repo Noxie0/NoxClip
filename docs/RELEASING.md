@@ -31,6 +31,11 @@ https://www.microsoft.com/en-us/wdsi/filesubmission. The programs are kept for
 build it again meanwhile: the answer is only about that one file. The addresses
 of the other scanners: https://docs.virustotal.com/docs/false-positive-contacts
 
+## Microsoft Store
+
+Run `tools/store.ps1` on the published version and upload `dist/Rewarp-Store.msix`
+in Partner Center. Microsoft signs it.
+
 ## Release notes
 
 Short and plain, like the patch notes of any other app.

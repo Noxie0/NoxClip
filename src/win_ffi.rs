@@ -28,6 +28,7 @@ pub use instance::*;
 pub use keys::*;
 pub use monitors::*;
 pub use registry::*;
+pub(crate) use startup::entry_is_on as startup_entry_is_on;
 pub use startup::{is_start_with_windows_enabled, set_start_with_windows};
 pub use timer::*;
 pub use window::*;

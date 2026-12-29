@@ -13,7 +13,7 @@ mod state;
 mod ui;
 mod window_place;
 
-use rewarp::win_ffi;
+use rewarp::{store, win_ffi};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
@@ -26,6 +26,10 @@ fn main() {
     let scripted = dev::window_pos().is_some();
     if scripted {
         rewarp::audio::out::SILENT.store(true, Ordering::Relaxed);
+    }
+    if !store::is_ready() {
+        store::ask_to_remove_the_website_version();
+        return;
     }
     let role = match photo_to_edit(&args) {
         Some(path) => Role::Photo(path),

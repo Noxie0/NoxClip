@@ -27,7 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 /// Opens a page of the Windows settings, like `ms-settings:startupapps`. Only
 /// ones named in our code, never text from elsewhere.
-pub fn open_windows_settings(page: &'static str) {
+pub fn open_windows_settings(page: &str) {
     if !page.starts_with("ms-settings:") {
         return;
     }

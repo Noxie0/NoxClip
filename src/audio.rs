@@ -498,7 +498,7 @@ impl Microphone {
         // Closed first: some drivers allow only one stream at a time.
         self.close();
         let gate = || Some(Gate::new(self.talks.clone()));
-        self.stream = device.as_deref().and_then(|id| SoundStream::of_microphone(id, gate()));
+        self.stream = device.as_deref().filter(|_| crate::store::microphone_opens()).and_then(|id| SoundStream::of_microphone(id, gate()));
         self.device = device;
         self.tried = Some(Instant::now());
     }
