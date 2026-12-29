@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 use rewarp::audio::{play, Chime};
 use rewarp::config::AppConfig;
 use rewarp::library::StorageWarning;
-use rewarp::log;
 use rewarp::ring_buffer::{useful_parts, Footage, FootagePart};
 use rewarp::win_ffi::{qpc_now_100ns, unix_now_secs};
 
@@ -181,14 +180,14 @@ pub(super) fn tell_not_saved(core: &Core, what: &str) {
 /// Writes each part as a file. One that fails does not stop the others.
 fn write_clip(core: &Core, job: &ClipJob, parts: &[FootagePart], now: i64) {
     let newest_end = parts.iter().map(|part| part.end_100ns).max().unwrap_or(0);
-    let mut newest_clip = None;
+    let mut new_clips = Vec::new();
     let mut written = 0;
     for part in parts {
         let created = now - (newest_end - part.end_100ns) / TICKS_PER_SEC;
         match write_part(core, job, part, created) {
             Ok(clip) => {
                 written += 1;
-                newest_clip = clip.id.or(newest_clip);
+                new_clips.extend(clip.id);
                 if clip.id.is_some() {
                     hold(core).push_event(format!("Saved clip: {}", clip.title));
                 }
@@ -205,15 +204,14 @@ fn write_clip(core: &Core, job: &ClipJob, parts: &[FootagePart], now: i64) {
             "The picture changed during this clip, so it was saved as {written} clips"
         ));
     }
-    // Only once all files are there: the oldest clips go first, so the ones
-    // just written are safe although only one can be named.
+    // Only once all files are there, so that none of them is deleted.
     if written > 0 {
-        enforce_quota(core, newest_clip);
+        enforce_quota(core, &new_clips);
     }
 }
 
 /// Deletes the oldest clips until the size limit is kept, but never `keep`.
-pub(super) fn enforce_quota(core: &Core, keep: Option<i64>) {
+pub(super) fn enforce_quota(core: &Core, keep: &[i64]) {
     let (root, max_bytes, on) = {
         let c = hold(core);
         let max_bytes = u64::from(c.config.library.limit_gb).saturating_mul(1 << 30);
@@ -222,8 +220,10 @@ pub(super) fn enforce_quota(core: &Core, keep: Option<i64>) {
     match with_library(core, |library| library.enforce_quota(&root, max_bytes, on, keep)) {
         Ok(0) => {}
         Ok(removed) => {
-            log::info("quota", &format!("{removed} old clips removed"));
-            hold(core).clips_dirty = true;
+            let clips = if removed == 1 { "clip" } else { "clips" };
+            let mut c = hold(core);
+            c.push_event(format!("Storage limit reached: {removed} old {clips} deleted"));
+            c.clips_dirty = true;
         }
         Err(e) => hold(core).push_event(format!("Storage quota cleanup failed: {e}")),
     }

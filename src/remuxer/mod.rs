@@ -152,7 +152,8 @@ impl TempFile {
     }
 
     fn rename_to(mut self, target: &Path) -> io::Result<()> {
-        fs::rename(&self.path, target)?;
+        // A virus scanner can hold a new file for a moment.
+        crate::library::rights::when_free(|| fs::rename(&self.path, target))?;
         self.renamed = true;
         Ok(())
     }

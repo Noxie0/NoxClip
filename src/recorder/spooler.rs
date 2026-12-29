@@ -12,7 +12,9 @@ use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
-pub(super) const QUEUE_LEN: usize = 512;
+/// Several seconds of all tracks: a hard disk can stop for a moment. Only then
+/// it takes memory.
+pub(super) const QUEUE_LEN: usize = 2048;
 const WARN_EVERY: u64 = 60;
 
 /// A running recording. Dropping it keeps the files, so that a recording cut

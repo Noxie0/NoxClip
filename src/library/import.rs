@@ -340,27 +340,42 @@ fn same_start(a: &Path, b: &Path, len: u64) -> io::Result<bool> {
 /// returns where it is now.
 fn bring(file: &Path, dir: &Path, move_file: bool) -> io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
-    let target = reserve_name(file, dir)?;
-    if move_file && fs::rename(file, &target).is_ok() {
-        return Ok(target);
-    }
-    if let Err(why) = copy_whole(file, &target) {
-        // Ours since `reserve_name`: an empty file or half a copy.
+    if move_file {
+        let target = reserve_name(file, dir)?;
+        if fs::rename(file, &target).is_ok() {
+            return Ok(target);
+        }
+        // From another drive.
         let _ = fs::remove_file(&target);
-        return Err(why);
     }
+    // Under the name of an unfinished file until all of it is there: half a
+    // clip must not get into the library, nor stay if Rewarp ends meanwhile.
+    let (stem, ext) = name_and_ending(file);
+    let copy = unique_path(dir, &stem, &format!("{ext}.tmp"), Path::new(""));
+    let placed = copy_whole(file, &copy).and_then(|()| {
+        let target = reserve_name(file, dir)?;
+        let renamed = rights::when_free(|| fs::rename(&copy, &target));
+        // Ours since `reserve_name`: an empty file.
+        renamed.inspect_err(|_| drop(fs::remove_file(&target)))?;
+        Ok(target)
+    });
+    let target = placed.inspect_err(|_| drop(fs::remove_file(&copy)))?;
     if move_file {
         delete_original(file, &target);
     }
     Ok(target)
 }
 
+fn name_and_ending(file: &Path) -> (String, String) {
+    let part = |part: Option<&OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
+    (part(file.file_stem()), part(file.extension()))
+}
+
 /// Takes a free name by creating an empty file there. Copying and renaming
 /// replace what is in their way, and the recorder may save a clip of that name
 /// between our looking and our writing.
 fn reserve_name(file: &Path, dir: &Path) -> io::Result<PathBuf> {
-    let part = |part: Option<&OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
-    let (stem, ext) = (part(file.file_stem()), part(file.extension()));
+    let (stem, ext) = name_and_ending(file);
     let mut attempts = 0;
     loop {
         let target = unique_path(dir, &stem, &ext, Path::new(""));
@@ -531,8 +546,23 @@ mod tests {
     #[test]
     fn a_failed_copy_leaves_nothing_behind() {
         let dir = TestDir::new("import-failed");
-        assert!(bring(&dir.join("gone.mp4"), &dir.join("to"), true).is_err());
-        assert_eq!(fs::read_dir(dir.join("to")).unwrap().count(), 0);
+        for move_file in [true, false] {
+            assert!(bring(&dir.join("gone.mp4"), &dir.join("to"), move_file).is_err());
+            assert_eq!(fs::read_dir(dir.join("to")).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
+    fn half_a_copy_is_no_clip() {
+        let dir = TestDir::new("import-half");
+        // Left behind when Rewarp ended in the middle of a copy.
+        put(&dir.join("to").join("x.mp4.tmp"), b"ha");
+        assert!(scan_media_files(&dir.join("to")).is_empty());
+        put(&dir.join("x.mp4"), b"half");
+        let whole = bring(&dir.join("x.mp4"), &dir.join("to"), false).unwrap();
+        assert_eq!(whole, dir.join("to").join("x.mp4"));
+        assert_eq!(fs::read(whole).unwrap(), b"half");
+        assert_eq!(scan_media_files(&dir.join("to")).len(), 1);
     }
 
     #[test]

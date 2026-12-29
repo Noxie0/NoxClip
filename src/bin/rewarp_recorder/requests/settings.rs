@@ -122,7 +122,7 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
     let limit = |c: &AppConfig| (c.library.limit_gb, c.library.delete_oldest);
     if other_folder || limit(&old) != limit(&new) {
         let core = core.clone();
-        thread::spawn(move || enforce_quota(&core, None));
+        thread::spawn(move || enforce_quota(&core, &[]));
     }
     if hotkeys(&old) != hotkeys(&new) {
         post_to_tray(WM_REBIND_HOTKEYS);

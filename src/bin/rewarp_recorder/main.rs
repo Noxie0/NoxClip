@@ -229,6 +229,8 @@ impl Threads {
         }
         let (shared, stopping) = (core.clone(), stop.clone());
         others.push(spawn("recovery", move || {
+            // A game may run already.
+            rewarp::win_ffi::lower_thread_priority();
             recover_recordings(&shared, interrupted, &stopping);
         }));
         Self {

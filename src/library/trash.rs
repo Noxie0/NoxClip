@@ -80,10 +80,10 @@ impl ClipLibrary {
         self.clips("", []).map_or(0, |clips| counted_bytes(root, clips.iter()))
     }
 
-    /// Deletes clips until they fit into `max_bytes`; never the one called
+    /// Deletes clips until they fit into `max_bytes`; never those called
     /// `keep`, nor anything outside the clips folder. Counts like
     /// [`counted_bytes`], but by the files as they are now.
-    pub fn enforce_quota(&self, root: &Path, max_bytes: u64, on: bool, keep: Option<i64>) -> Result<usize, String> {
+    pub fn enforce_quota(&self, root: &Path, max_bytes: u64, on: bool, keep: &[i64]) -> Result<usize, String> {
         if !on || max_bytes == 0 {
             return Ok(0);
         }
@@ -98,7 +98,7 @@ impl ClipLibrary {
             if used <= max_bytes {
                 break;
             }
-            if Some(clip.id) == keep || !in_folder(&clip) {
+            if keep.contains(&clip.id) || !in_folder(&clip) {
                 continue;
             }
             let size = size_of(&clip);

@@ -22,7 +22,8 @@ impl ClipLibrary {
             .clips("", [])?
             .into_iter()
             .filter(|c| is_inside(root, Path::new(&c.file)))
-            .partition(|c| Path::new(&c.file).exists());
+            // Not allowed to look is not gone.
+            .partition(|c| Path::new(&c.file).try_exists().unwrap_or(true));
         let (gone_from_trash, mut missing): (Vec<_>, Vec<_>) = missing.into_iter().partition(|c| trashed.contains(&c.id));
         if present.is_empty() && missing.len() >= 5 {
             let n = missing.len();
@@ -34,13 +35,23 @@ impl ClipLibrary {
             *seen = now;
         }
         missing.extend(gone_from_trash);
-        for clip in &missing {
-            if !clip.picture.is_empty() {
-                let _ = fs::remove_file(&clip.picture);
-            }
-            let _ = self.forget(clip.id);
+        // The drive can have gone while this looked.
+        if !root.is_dir() {
+            return Ok((0, Vec::new()));
         }
-        Ok((missing.len(), present))
+        let gone = missing.iter().filter(|clip| self.forget_lost(clip)).count();
+        Ok((gone, present))
+    }
+
+    /// Takes a clip whose file is gone off the list. False if it has another
+    /// file by now: it was moved while somebody looked for the old one.
+    pub(super) fn forget_lost(&self, clip: &ClipRecord) -> bool {
+        let sql = "DELETE FROM clips WHERE id = ?1 AND file_path = ?2";
+        let gone = self.conn.execute(sql, params![clip.id, clip.file]).is_ok_and(|n| n > 0);
+        if gone && !clip.picture.is_empty() {
+            let _ = fs::remove_file(&clip.picture);
+        }
+        gone
     }
 
     /// Finds new and missing files, and completes what is not known yet.
@@ -50,7 +61,12 @@ impl ClipLibrary {
         }
         self.bring_out_recordings(root);
         let (present, pruned) = match self.prune_missing(root, None) {
-            Ok((_, present)) => (present, Ok(())),
+            Ok((gone, present)) => {
+                if gone > 0 {
+                    crate::log::info("library", &format!("{gone} clips taken off the list: their files are gone"));
+                }
+                (present, Ok(()))
+            }
             Err(e) => {
                 crate::log::warn("library", &format!("nothing pruned: {e}"));
                 (Vec::new(), Err(e))

@@ -73,12 +73,12 @@ fn save_spool(
     };
     let began = parts.first().map_or(0, |part| part.start_100ns);
     let mut first = None;
-    let mut newest_clip = None;
+    let mut new_clips = Vec::new();
     for (index, part) in parts.iter().enumerate().skip(details.parts_saved) {
         if check_recording_packets(&part.packets) == RecordingCheck::Ok {
             let created = details.started_unix + (part.start_100ns - began) / TICKS_PER_SEC;
             let clip = write_part(core, &job, part, created)?;
-            newest_clip = clip.id.or(newest_clip);
+            new_clips.extend(clip.id);
             first.get_or_insert(clip);
         }
         // So that a retry does not save this part twice.
@@ -87,7 +87,7 @@ fn save_spool(
     }
     remove_spool(spool);
     if first.is_some() {
-        enforce_quota(core, newest_clip);
+        enforce_quota(core, &new_clips);
     }
     Ok(first)
 }

@@ -92,6 +92,9 @@ pub(super) fn set_folder(core: &Core, path: String) -> Answer {
 }
 
 pub(super) fn import(core: &Core, folders: Vec<String>, move_files: bool) -> Answer {
+    // The window does not wait for a long one, so a second could be asked for.
+    static RUNS: AtomicBool = AtomicBool::new(false);
+    let _claim = Claim::take(&RUNS).ok_or("Clips are being imported already")?;
     let root = PathBuf::from(&lock(core)?.config.library.folder);
     let folders: Vec<PathBuf> = folders.into_iter().map(PathBuf::from).collect();
     let (imported, skipped) = import_external_clips(&folders, &root, move_files)?;
@@ -111,6 +114,7 @@ pub(super) fn import(core: &Core, folders: Vec<String>, move_files: bool) -> Ans
     } else {
         format!("Imported {imported} clip(s) into Rewarp")
     };
+    g.push_event(message.clone());
     done(&mut g, message)
 }
 
