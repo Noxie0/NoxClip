@@ -17,9 +17,8 @@ enum Did {
     /// Another page is there. The button that was clicked may be too, as the
     /// arrow back is.
     NewPage(Option<Id>),
-    /// The next one of a list is under the pointer now, maybe with the same
-    /// button.
-    NextOne,
+    /// Something that is not wanted twice.
+    Once,
 }
 
 #[derive(Clone, Copy)]
@@ -42,7 +41,7 @@ impl First {
             || match self.did {
                 Did::Nothing => false,
                 Did::NewPage(clicked) => !clicked.is_some_and(there),
-                Did::NextOne => true,
+                Did::Once => true,
             }
     }
 }
@@ -56,9 +55,10 @@ pub(super) fn new_page(ctx: &Context) {
     did(ctx, Did::NewPage(ctx.interaction_snapshot(|now| now.clicked)));
 }
 
-/// What was clicked is gone, and the next one is in its place.
-pub(super) fn next_one(ctx: &Context) {
-    did(ctx, Did::NextOne);
+/// For a button that a double-click must not press twice. It adds something, or
+/// takes something away and the next one is in its place.
+pub(super) fn once(ctx: &Context) {
+    did(ctx, Did::Once);
 }
 
 fn did(ctx: &Context, what: Did) {
@@ -111,8 +111,8 @@ mod tests {
         PageWithIt,
         /// Something over the page.
         Above,
-        /// The next clip, under the same button.
-        Next,
+        /// Nothing, but it counts once.
+        Nothing,
     }
 
     #[derive(Default)]
@@ -152,7 +152,7 @@ mod tests {
                     self.opened += 1;
                     match self.opens {
                         Opens::Page | Opens::PageWithIt => new_page(ctx),
-                        Opens::Next => next_one(ctx),
+                        Opens::Nothing => once(ctx),
                         Opens::Above => {}
                     }
                 }
@@ -184,7 +184,7 @@ mod tests {
 
     #[test]
     fn a_double_click_opens_and_does_nothing_more() {
-        for opens in [Opens::Page, Opens::Above, Opens::Next] {
+        for opens in [Opens::Page, Opens::Above, Opens::Nothing] {
             let mut window = Window::new(opens);
             assert_eq!(window.clicks(&[(1.0, 50.0), (0.1, 52.0)]), (1, 0));
             assert!(!window.ctx.input(|i| i.pointer.any_down()));

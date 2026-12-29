@@ -531,7 +531,7 @@ pub(super) fn chip(ui: &mut Ui, label: &str) -> bool {
         if resp.hovered() { color::TEXT } else { color::TEXT_DIM },
     );
     if resp.clicked() {
-        crate::ui::second_click::next_one(ui.ctx());
+        crate::ui::second_click::once(ui.ctx());
     }
     resp.clicked()
 }

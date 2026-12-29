@@ -438,7 +438,7 @@ fn finish(ui: &Ui, state: &mut RewarpUiState, hit: bool, now_secs: f64) {
     large(&ctx, state, now_secs);
     let gone = std::mem::take(&mut state.pages.screenshots.to_delete);
     if !gone.is_empty() {
-        crate::ui::second_click::next_one(&ctx);
+        crate::ui::second_click::once(&ctx);
         super::deleting::screenshots(state, gone, now_secs);
     }
 }

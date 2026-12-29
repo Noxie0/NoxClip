@@ -275,7 +275,7 @@ pub(super) fn restore_or_delete(ui: &Ui, right: Pos2, id: Id, shown: bool, on_pi
         icons::paint(ui.painter(), r.center(), icon, 15.0, fg);
         if resp.on_hover_text(tr_ui(tip)).on_hover_cursor(CursorIcon::PointingHand).clicked() {
             picked = Some(restore);
-            crate::ui::second_click::next_one(ui.ctx());
+            crate::ui::second_click::once(ui.ctx());
         }
     }
     picked
@@ -373,7 +373,7 @@ fn move_on(ctx: &egui::Context, state: &mut RewarpUiState, gone: i64, next: Opti
     if state.viewer.clip != Some(gone) {
         return;
     }
-    crate::ui::second_click::next_one(ctx);
+    crate::ui::second_click::once(ctx);
     if !next.is_some_and(|id| crate::ui::viewer::open_other_clip(ctx, state, id, now_secs)) {
         state.close_clip_modal();
     }

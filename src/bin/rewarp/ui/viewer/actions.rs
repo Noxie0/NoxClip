@@ -85,7 +85,7 @@ pub(super) fn delete_clip(state: &mut RewarpUiState, f: &ViewerFrame) {
 /// The open clip was deleted: shows the first of these that is there.
 pub(in crate::ui) fn go_on_after(ctx: &egui::Context, state: &mut RewarpUiState, after: Vec<i64>, now_secs: f64) {
     let after = after.into_iter().find_map(|id| state.any_clip(id).cloned());
-    crate::ui::second_click::next_one(ctx);
+    crate::ui::second_click::once(ctx);
     state.viewer.swap = None;
     match after {
         Some(clip) => open_keeping_fullscreen(ctx, state, &clip, now_secs),

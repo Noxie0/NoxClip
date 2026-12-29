@@ -102,6 +102,7 @@ fn tile(ui: &mut Ui, e: &mut Editor, state: &mut RewarpUiState, i: usize, m: &Me
     let fg = if resp.hovered() { color::TEXT } else { color::TEXT_MUTED };
     p.text(Pos2::new(at.left(), at.bottom() + 11.0), Align2::LEFT_CENTER, name, text::caption(), fg);
     if !held && resp.on_hover_text(tr_ui("Click to add, or drag it to the timeline")).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        crate::ui::second_click::once(ui.ctx());
         e.add_video(m.clone());
     }
 }
