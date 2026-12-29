@@ -71,7 +71,7 @@ const PAGES: [Page; 2] = [
 const NOT_IN_THE_STORE: &str = "Rewarp Snipping Tool";
 
 /// Newest first. Only what somebody notices.
-const NEWS: [News; 31] = [
+const NEWS: [News; 32] = [
     News {
         version: "2.6.0",
         icon: icons::CLOUD,
@@ -90,7 +90,7 @@ const NEWS: [News; 31] = [
         version: "2.6.0",
         icon: icons::SCREENSHOTS,
         title: "Rewarp Snipping Tool",
-        text: "In the Start menu, with a New button and a delay. It also works without the recorder.",
+        text: "In the Start menu, with a New button and a delay.",
         at: None,
     },
     News {
@@ -99,6 +99,13 @@ const NEWS: [News; 31] = [
         title: "Exact trims",
         text: "Trims start exactly where you set them.",
         at: Some(Place::Page(NavTab::AllClips)),
+    },
+    News {
+        version: "2.6.0",
+        icon: icons::AUDIO,
+        title: "Separate audio tracks",
+        text: "Browser and other apps have their own track, Other Audio.",
+        at: Some(Place::Settings(SettingsCategory::Audio)),
     },
     News {
         version: "2.6.0",
