@@ -46,10 +46,10 @@ fn say(core: &mut DaemonCore, message: &str) -> Answer {
 }
 
 /// Plays the stop sound for a recording that was taken out, and saves it.
-pub(super) fn finish_recording(core: &Core, spooler: Option<RecordingSpooler>) {
-    if let Some(spooler) = spooler {
+pub(super) fn finish_recording(core: &Core, recording: Option<Stopped>) {
+    if let Some(recording) = recording {
         play(Chime::RecordStop);
-        finish_in_background(core, spooler);
+        finish_in_background(core, recording);
     }
 }
 

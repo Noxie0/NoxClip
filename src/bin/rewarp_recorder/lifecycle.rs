@@ -258,10 +258,10 @@ pub(super) fn finish_saves(core: &Core, at_most: Duration) -> bool {
         let mut c = hold(core);
         c.shutting_down = true;
         let recording = hold(&c.packet_sink).recording_spooler.take();
-        (c.background.clone(), recording)
+        (c.background.clone(), recording.map(|recording| (recording, c.background.begin())))
     };
-    if let Some(recording) = recording {
-        in_background(core, "end recording", str::to_owned, move |_| {
+    if let Some((recording, work)) = recording {
+        go_on_in_background(core, work, "end recording", str::to_owned, move |_| {
             recording.finish();
             Ok(())
         });
@@ -274,7 +274,8 @@ pub(super) fn finish_saves(core: &Core, at_most: Duration) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::recording::{recover_recordings, toggle_recording};
+    use super::super::recording::{recover_recordings, stop_recording_locked, toggle_recording};
+    use super::super::requests::finish_recording;
     use super::super::testing::{one_at_a_time, record_secs, TestCore};
     use super::*;
     use rewarp::recorder::leftover_spools;
@@ -307,6 +308,19 @@ mod tests {
         recover_recordings(&core.arc(), spools, &AtomicBool::new(false));
         let clips = core.hold().snapshot().library.clips;
         assert_eq!((clips.len(), clips[0].secs), (1, 3.0));
+    }
+
+    #[test]
+    fn signing_out_waits_for_a_recording_that_was_just_stopped() {
+        let _turn = one_at_a_time();
+        let core = TestCore::new();
+        toggle_recording(&core.arc()).unwrap();
+        record_secs(&core, 1080, 0, 3);
+        let recording = stop_recording_locked(&mut core.hold());
+        assert!(!finish_saves(&core.arc(), Duration::from_millis(1)), "it is not written yet");
+        finish_recording(&core.arc(), recording);
+        assert!(finish_saves(&core.arc(), Duration::from_secs(20)));
+        assert_eq!(core.hold().snapshot().library.clips.len(), 1);
     }
 
     #[test]

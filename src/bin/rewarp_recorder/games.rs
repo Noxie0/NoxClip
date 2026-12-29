@@ -169,7 +169,7 @@ impl GameWatch {
 
     /// Ends and saves a recording whose game closed and did not come back.
     fn end_left_recording(&mut self, core: &Core, now: Instant) {
-        let spooler = {
+        let recording = {
             let mut c = hold(core);
             if !c.is_recording() || c.recorded_game().is_some() || c.area.is_some() {
                 self.recording_waits_since = None;
@@ -182,7 +182,7 @@ impl GameWatch {
             stop_recording_locked(&mut c)
         };
         self.recording_waits_since = None;
-        finish_recording(core, spooler);
+        finish_recording(core, recording);
     }
 
     /// True once, when the Rewarp window should come back after a game. Not

@@ -22,7 +22,7 @@ use rewarp::win_ffi::unix_now_secs;
 use super::audio_loop::wait_for_sound;
 use super::capture_loop::FORCE_IDR_REQUEST;
 use super::core::{hold, Core, DaemonCore, Phase, DESKTOP};
-use super::lifecycle::Claim;
+use super::lifecycle::{Claim, Work};
 use super::requests::finish_recording;
 use super::saving::{free_space_near, next_number};
 
@@ -58,8 +58,8 @@ pub(super) fn toggle_recording(core: &Core) -> Result<String, String> {
     if c.is_recording() {
         drop(c);
         wait_for_sound();
-        let spooler = stop_recording_locked(&mut hold(core));
-        finish_recording(core, spooler);
+        let recording = stop_recording_locked(&mut hold(core));
+        finish_recording(core, recording);
         return Ok("Stopping recording...".into());
     }
     if c.shutting_down {
@@ -103,10 +103,8 @@ pub(super) fn start_recording(core: &Core) -> Result<String, String> {
 #[cfg(feature = "auto-clips")]
 /// Stops the recording that runs and saves it.
 pub(super) fn stop_recording(core: &Core) {
-    let spooler = stop_recording_locked(&mut hold(core));
-    if spooler.is_some() {
-        finish_recording(core, spooler);
-    }
+    let recording = stop_recording_locked(&mut hold(core));
+    finish_recording(core, recording);
 }
 
 fn failed_to_start(e: &dyn Display) -> String {
@@ -296,9 +294,15 @@ fn check_free_space(free: Option<u64>) -> Result<(), String> {
     }
 }
 
+/// A recording that was taken out. Signing out waits for it from then on.
+pub(super) struct Stopped {
+    pub(super) spooler: RecordingSpooler,
+    work: Work,
+}
+
 /// Takes a running recording out. The caller hands it to `finish_recording`
 /// after letting go of the lock.
-pub(super) fn stop_recording_locked(core: &mut DaemonCore) -> Option<RecordingSpooler> {
+pub(super) fn stop_recording_locked(core: &mut DaemonCore) -> Option<Stopped> {
     let spooler = {
         let mut sink = hold(&core.packet_sink);
         let spooler = sink.recording_spooler.take();
@@ -316,13 +320,13 @@ pub(super) fn stop_recording_locked(core: &mut DaemonCore) -> Option<RecordingSp
         core.return_to_desktop();
     }
     core.push_event(format!("Stopping recording ({target})..."));
-    Some(spooler)
+    Some(Stopped { spooler, work: core.background.begin() })
 }
 
 /// Ends a recording that can write no more, for example on a full disk. What
 /// it has is saved as usual.
 pub(super) fn end_recording_in_trouble(core: &Core) {
-    let spooler = {
+    let recording = {
         let mut c = hold(core);
         if !c.is_recording() {
             return;
@@ -330,11 +334,11 @@ pub(super) fn end_recording_in_trouble(core: &Core) {
         let trouble =
             hold(&c.packet_sink).recording_spooler.as_ref().and_then(RecordingSpooler::trouble);
         let Some(reason) = trouble else { return };
-        let spooler = stop_recording_locked(&mut c);
+        let recording = stop_recording_locked(&mut c);
         c.push_event(format!("Recording stopped: {reason}"));
-        spooler
+        recording
     };
-    finish_recording(core, spooler);
+    finish_recording(core, recording);
 }
 
 #[cfg(test)]
@@ -386,11 +390,11 @@ mod tests {
             }
             toggle_recording(&core.arc()).unwrap();
             record_secs(&core, 1080, 0, 5);
-            let spooler = stop_recording_locked(&mut core.hold());
+            let recording = stop_recording_locked(&mut core.hold());
             // The area ends before the video is written.
             core.hold().end_area();
             assert_eq!(core.hold().area_recorded, marked);
-            finish_recording(&core.arc(), spooler);
+            finish_recording(&core.arc(), recording);
             core.wait_for_saves();
             assert!(!core.hold().area_recorded);
             assert!(core.events()[0].starts_with("Recording saved: "));

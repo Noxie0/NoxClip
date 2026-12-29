@@ -119,7 +119,7 @@ impl Stand {
     }
 
     fn end(&mut self) -> Vec<Made> {
-        let spool = stop_recording_locked(&mut self.core.hold()).unwrap().finish();
+        let spool = stop_recording_locked(&mut self.core.hold()).unwrap().spooler.finish();
         let details = read_spool_meta(&spool).unwrap();
         let parts = read_spool_parts(&spool, &details).unwrap();
         let made = parts

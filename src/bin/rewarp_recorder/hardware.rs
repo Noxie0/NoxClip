@@ -12,7 +12,6 @@ use rewarp::capture::{detect_hardware, detect_hardware_anew, probe_encode_budget
 use rewarp::config::{AppConfig, EncoderSpeed, FrameRate, Resolution, VideoCodec};
 use rewarp::gpu::CardWatch;
 use rewarp::log;
-use rewarp::recorder::RecordingSpooler;
 
 use super::core::{hold, Core, DaemonCore};
 use super::lifecycle::{catching, sleep_unless_stopped, stopped, Claim, Signal, VIDEO_CHANGE};
@@ -183,27 +182,19 @@ fn note_budget(config: &mut AppConfig, hardware: &HardwareInfo, h264_120fps: boo
     config.speed.h264_at_120 = h264_120fps;
 }
 
-/// Puts a measurement to use. A running recording goes on in the new format,
-/// so there is never one to hand back; the kept callers expect the type.
-pub(super) fn apply_encode_budget(
-    core: &mut DaemonCore,
-    hardware: HardwareInfo,
-) -> Option<RecordingSpooler> {
-    put_measurement_to_use(core, hardware, true)
+/// Puts a measurement to use. A running recording goes on in the new format.
+pub(super) fn apply_encode_budget(core: &mut DaemonCore, hardware: HardwareInfo) {
+    put_measurement_to_use(core, hardware, true);
 }
 
 /// `lower_settings`: the user's own are to fit this card from now on. Not for
 /// one that may only stand in for a while; then just the capture is limited.
-fn put_measurement_to_use(
-    core: &mut DaemonCore,
-    hardware: HardwareInfo,
-    lower_settings: bool,
-) -> Option<RecordingSpooler> {
+fn put_measurement_to_use(core: &mut DaemonCore, hardware: HardwareInfo, lower_settings: bool) {
     let before = core.config.clone();
     let h264_120fps = hold(&MEASURED_H264_120FPS).take().unwrap_or(before.speed.h264_at_120);
     if core.hardware.measured_as() != hardware.measured_as() {
         // Another card was chosen meanwhile. That one is measured next.
-        return None;
+        return;
     }
     note_budget(&mut core.config, &hardware, h264_120fps);
     // Only the speed: the list of cards may be newer than this copy.
@@ -220,7 +211,6 @@ fn put_measurement_to_use(
         event += &format!(" — switched to {size} {fps}");
     }
     core.push_event(event);
-    None
 }
 
 const FIRST_LOOK_AFTER: Duration = Duration::from_secs(2);
@@ -608,7 +598,7 @@ mod tests {
         hardware.pixels_per_sec = 500_000_000;
         *hold(&MEASURED_H264_120FPS) = Some(true);
 
-        assert!(apply_encode_budget(&mut core.hold(), hardware).is_none());
+        apply_encode_budget(&mut core.hold(), hardware);
         let c = core.hold();
         assert_eq!(c.config.speed.pixels_per_sec, 500_000_000);
         assert_eq!(c.config.speed.measured_on, c.hardware.gpu.name);
@@ -624,7 +614,7 @@ mod tests {
         let weak = HardwareInfo { pixels_per_sec: 130_000_000, ..core.hold().hardware.clone() };
         core.hold().config.video.resolution = Resolution::P1440;
         core.hold().recording_active.store(true, Ordering::Release);
-        assert!(apply_encode_budget(&mut core.hold(), weak).is_none());
+        apply_encode_budget(&mut core.hold(), weak);
         assert!(core.hold().is_recording());
         assert_eq!(
             core.events()[0],

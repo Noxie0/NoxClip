@@ -9,12 +9,14 @@ use rewarp::log;
 use rewarp::win_ffi::copy_file_to_clipboard;
 use rewarp::recorder::{
     check_recording_packets, clips_root_of, read_spool_meta, read_spool_parts, remove_spool,
-    update_spool_meta, RecordingCheck, RecordingSpooler, RECORDING_TOO_SHORT_MSG,
+    update_spool_meta, RecordingCheck, RECORDING_TOO_SHORT_MSG,
 };
 
 use crate::core::{hold, Bookmark, Core, TICKS_PER_SEC};
-use crate::lifecycle::{catching, in_background, stopped};
+use crate::lifecycle::{catching, go_on_in_background, stopped};
 use crate::saving::{enforce_quota, write_part, ClipJob, Kind, Written};
+
+use super::Stopped;
 
 const RECOVERED_TITLE: &str = "Recovered recording";
 
@@ -22,13 +24,14 @@ fn failed(e: &str) -> String {
     format!("Recording failed: {e}. It is kept, and saved when Rewarp starts next")
 }
 
-pub(crate) fn finish_in_background(core: &Core, spooler: RecordingSpooler) {
+pub(crate) fn finish_in_background(core: &Core, recording: Stopped) {
     // Like a screenshot, it can be pasted right away.
     let copy = {
         let mut c = hold(core);
         std::mem::take(&mut c.area_recorded) && c.config.screenshots.copy
     };
-    in_background(core, "save recording", failed, move |core| {
+    let Stopped { spooler, work } = recording;
+    go_on_in_background(core, work, "save recording", failed, move |core| {
         let spool = spooler.finish();
         let marks = hold(core).bookmarks.iter().copied().collect();
         let saved = save_spool(core, &spool, None, marks)?;
@@ -121,7 +124,7 @@ mod tests {
     use super::*;
     use crate::testing::{format, video, TestCore};
     use rewarp::config::ContainerFormat;
-    use rewarp::recorder::{leftover_spools, spool_dir, SpoolMeta};
+    use rewarp::recorder::{leftover_spools, spool_dir, RecordingSpooler, SpoolMeta};
 
     /// A spool with a part of each length, in changing formats.
     fn make_spool(core: &TestCore, game: &str, part_secs: &[i64]) -> PathBuf {

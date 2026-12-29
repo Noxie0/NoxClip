@@ -57,7 +57,6 @@ use rewarp::game_detector::is_window_alive;
 use rewarp::ipc::Reply;
 use rewarp::library::{import_external_clips, ClipLibrary};
 use rewarp::pace::Pacer;
-use rewarp::recorder::RecordingSpooler;
 use rewarp::screenshot::app;
 use rewarp::ring_buffer::{EncodedPacket, Overflow, Room, StreamFormat};
 use rewarp::win_ffi::{
@@ -257,9 +256,9 @@ fn shut_down(core: &Core, stop: &AtomicBool, threads: Threads) {
     if !join_all(threads.recording, CAPTURE_ENDS_WITHIN) {
         rewarp::log::warn("daemon", "the capture does not end; going on without it");
     }
-    let spooler = stop_recording_locked(&mut hold(core));
-    if let Some(spooler) = spooler {
-        finish_in_background(core, spooler);
+    let recording = stop_recording_locked(&mut hold(core));
+    if let Some(recording) = recording {
+        finish_in_background(core, recording);
     }
     join_all(threads.others, THREADS_END_WITHIN);
     let background = hold(core).background.clone();

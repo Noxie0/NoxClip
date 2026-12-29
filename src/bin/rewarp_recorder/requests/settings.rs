@@ -156,17 +156,14 @@ pub(super) fn measure_encoder(core: &Core) -> Answer {
     };
     let measured = pause_capture_and_probe(&mut hardware, &mut config);
     let mut g = lock(core)?;
-    let recording = if measured { apply_encode_budget(&mut g, hardware) } else { None };
     let message = if measured {
+        apply_encode_budget(&mut g, hardware);
         let speed = g.hardware.pixels_per_sec as f64 / 1_000_000.0;
         format!("Encoder check: ~{speed:.0} Mpix/s ({})", g.hardware.gpu.name)
     } else {
         "Encoder check could not capture the desktop — try again while it is visible".to_owned()
     };
-    let answer = done(&mut g, message);
-    drop(g);
-    finish_recording(core, recording);
-    answer
+    done(&mut g, message)
 }
 
 #[cfg(test)]
