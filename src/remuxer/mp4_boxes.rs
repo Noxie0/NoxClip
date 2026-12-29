@@ -3,7 +3,7 @@
 use std::fs::File;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 
-use super::mp4_parse::{be32, boxes};
+use super::mp4_parse::{be32, boxes, Matrix};
 use super::video_nals::{unescape, ParamSets};
 use super::MuxedSample;
 use crate::config::VideoCodec;
@@ -13,7 +13,7 @@ const MOVIE_TIMESCALE: u32 = 1000;
 const AAC_BITRATE: u32 = 192_000;
 const VIDEO_HANDLER: &str = "Rewarp Video";
 /// Length of a picture's sample entry before its child boxes.
-const VISUAL_ENTRY: usize = 78;
+pub(super) const VISUAL_ENTRY: usize = 78;
 /// `free` and the header of `mdat`.
 pub(super) const MDAT_START: u64 = 16;
 
@@ -38,7 +38,7 @@ pub(super) struct Track<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) enum Kind<'a> {
-    Video { width: u32, height: u32 },
+    Video { width: u32, height: u32, turned: Option<Matrix> },
     Sound { name: &'a str, on: bool },
 }
 
@@ -152,7 +152,7 @@ fn build_trak(id: u32, track: &Track<'_>) -> Vec<u8> {
 fn track_header(id: u32, track: &Track<'_>) -> Vec<u8> {
     let mut b = [0u8; 84];
     let on = match track.kind {
-        Kind::Video { width, height } => {
+        Kind::Video { width, height, .. } => {
             put32(&mut b, 76, width << 16);
             put32(&mut b, 80, height << 16);
             true
@@ -168,7 +168,10 @@ fn track_header(id: u32, track: &Track<'_>) -> Vec<u8> {
     put16(&mut b, 34, if on { 0 } else { 1 });
     put32(&mut b, 12, id);
     put32(&mut b, 20, track.millis().max(1));
-    put_unity_matrix(&mut b, 40);
+    match track.kind {
+        Kind::Video { turned: Some(matrix), .. } => b[40..76].copy_from_slice(&matrix),
+        _ => put_unity_matrix(&mut b, 40),
+    }
     box_bytes(*b"tkhd", &b)
 }
 

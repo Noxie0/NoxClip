@@ -28,10 +28,16 @@ pub struct Mp4Metadata {
     pub track_count: usize,
 }
 
+/// Nine numbers that turn, mirror and move a picture.
+pub(super) type Matrix = [u8; 36];
+
 pub(super) struct ParsedTrack {
     pub is_video: bool,
     pub width: u32,
     pub height: u32,
+    /// How the pictures are turned before they are shown, as `tkhd` says it; `None` if they
+    /// are upright. Phones only write down how they were held.
+    pub turned: Option<Matrix>,
     pub timescale: u32,
     pub mdhd_duration: u64,
     pub stsd_box: Vec<u8>,
@@ -181,6 +187,7 @@ fn parse_trak(trak: &[u8]) -> Option<ParsedTrack> {
         is_video,
         width,
         height,
+        turned: turning(trak),
         timescale,
         mdhd_duration,
         stsd_box: box_bytes(*b"stsd", stsd),
@@ -214,6 +221,19 @@ fn picture_size(trak: &[u8], stsd: &[u8]) -> (u32, u32) {
     let either = |shown: u32, coded: u32| if shown > 0 { shown } else { coded };
     // The entry begins at 8, its fields 8 bytes later.
     (either(shown(at), coded(16 + 24)), either(shown(at + 4), coded(16 + 26)))
+}
+
+/// Only quarter turns and mirrored pictures; anything else is damaged.
+fn turning(trak: &[u8]) -> Option<Matrix> {
+    const ONE: u32 = 1 << 16;
+    let tkhd = find(trak, b"tkhd")?;
+    let at = if *tkhd.first()? == 1 { 52 } else { 40 };
+    let matrix: Matrix = *tkhd.get(at..)?.first_chunk()?;
+    let number = |at| be32(&matrix, at).unwrap_or(0) as i32;
+    let parts = [number(0), number(4), number(12), number(16)];
+    let sizes = parts.map(i32::unsigned_abs);
+    let turned = parts != [ONE as i32, 0, 0, ONE as i32];
+    (turned && (sizes == [ONE, 0, 0, ONE] || sizes == [0, ONE, ONE, 0])).then_some(matrix)
 }
 
 // ---- sample tables ----
@@ -641,6 +661,27 @@ mod unit {
         new[24..].fill(0xFF);
         assert_eq!(read_times(&new), Some((50, 0)));
         assert_eq!(read_times(&new[..31]), None);
+    }
+
+    #[test]
+    fn a_turned_picture_is_noticed() {
+        let head = |version: u8, numbers: [i32; 4]| {
+            let [a, b, c, d] = numbers.map(|n| (n << 16) as u32);
+            let mut tkhd = vec![0; if version == 1 { 52 } else { 40 }];
+            tkhd[0] = version;
+            tkhd.extend([a, b, 0, c, d, 0, 1080 << 16, 0, 1 << 30].into_iter().flat_map(u32::to_be_bytes));
+            turning(&box_bytes(*b"tkhd", &tkhd))
+        };
+        for version in [0, 1] {
+            assert_eq!(head(version, [1, 0, 0, 1]), None);
+            assert!(head(version, [0, 1, -1, 0]).is_some_and(|m| m[4..8] == [0, 1, 0, 0] && m[24..28] == [4, 56, 0, 0]));
+            assert!(head(version, [-1, 0, 0, -1]).is_some() && head(version, [0, 1, 1, 0]).is_some());
+            for broken in [[0, 0, 0, 0], [1, 1, 0, 1], [2, 0, 0, 2]] {
+                assert_eq!(head(version, broken), None);
+            }
+        }
+        assert_eq!(turning(&box_bytes(*b"tkhd", &[0; 75])), None);
+        assert_eq!(turning(&[]), None);
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! Finds the hardware encoder and sets its quality.
 
 use super::*;
+use crate::transcoder::source::Colours;
+use std::time::Duration;
 
 /// An encoder that is set up and waits for pictures.
 pub(super) struct HardwareEncoder {
@@ -27,6 +29,9 @@ pub(super) struct Wanted<'a> {
     /// The card the pictures are on.
     pub(super) card: Option<LUID>,
     pub(super) eco: bool,
+    /// Pictures of a finished clip keep the colours it has. A recording gets
+    /// the usual ones.
+    pub(super) colours: Option<Colours>,
 }
 
 impl Wanted<'_> {
@@ -69,6 +74,22 @@ impl HardwareEncoder {
     /// Ends one that never got a picture.
     pub(super) fn discard(&self) {
         shut_down(&self.mft);
+    }
+
+    /// Ends one that has worked, in an orderly way. NVIDIA's keeps a thread that
+    /// is still busy just after the last packet, and crashes the program if the
+    /// encoder goes away under it.
+    pub(super) fn close(&self) {
+        const LAST_WORK: Duration = Duration::from_millis(50);
+        // SAFETY: plain calls; nobody else uses the encoder any more.
+        unsafe {
+            let _ = self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+            let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+        }
+        if self.events.is_some() {
+            thread::sleep(LAST_WORK);
+            shut_down(&self.mft);
+        }
     }
 
     /// Opens the chosen format, or H.264 if that does not work.
@@ -142,7 +163,12 @@ unsafe fn software_encoder() -> Option<(IMFTransform, String)> {
     })
 }
 
-unsafe fn open_encoder(codec: VideoCodec, wanted: &Wanted, gpu: &IMFDXGIDeviceManager) -> windows::core::Result<HardwareEncoder> {
+/// Opens exactly this format.
+pub(super) unsafe fn open_encoder(
+    codec: VideoCodec,
+    wanted: &Wanted,
+    gpu: &IMFDXGIDeviceManager,
+) -> windows::core::Result<HardwareEncoder> {
     let format = match codec {
         VideoCodec::Hevc => MFVideoFormat_HEVC,
         VideoCodec::Av1 => MFVideoFormat_AV1,
@@ -167,7 +193,7 @@ unsafe fn open_encoder(codec: VideoCodec, wanted: &Wanted, gpu: &IMFDXGIDeviceMa
     let _ = mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, gpu.as_raw() as usize);
 
     // Some look at the settings before the formats, some after.
-    set_quality(&mft, wanted, encoder_reports_full_range(&mft));
+    set_quality(&mft, wanted, wants_full_range(&mft, wanted));
     let formats = set_output(&mft, codec, format, wanted)
         .and_then(|full_range| Ok((full_range, set_input(&mft, wanted, full_range)?)));
     let (full_range, nv12) = formats.inspect_err(|_| shut_down(&mft))?;
@@ -204,6 +230,14 @@ pub(super) unsafe fn encoder_reports_full_range(mft: &IMFTransform) -> bool {
     })
 }
 
+/// Whether the video is to have full range colours.
+unsafe fn wants_full_range(mft: &IMFTransform, wanted: &Wanted) -> bool {
+    match &wanted.colours {
+        Some(clip) => clip.full_range(),
+        None => encoder_reports_full_range(mft),
+    }
+}
+
 /// What the format of the pictures going in and of the video have in common.
 unsafe fn video_type(format: GUID, wanted: &Wanted) -> windows::core::Result<IMFMediaType> {
     let pair = |a: u32, b: u32| u64::from(a) << 32 | u64::from(b);
@@ -218,7 +252,10 @@ unsafe fn video_type(format: GUID, wanted: &Wanted) -> windows::core::Result<IMF
 }
 
 /// Says what the colours mean. Not every encoder wants to know.
-unsafe fn set_colours(t: &IMFMediaType, full_range: bool) {
+unsafe fn set_colours(t: &IMFMediaType, full_range: bool, wanted: &Wanted) {
+    if let Some(clip) = &wanted.colours {
+        return clip.tell(t);
+    }
     let range = if full_range { MFNominalRange_0_255 } else { MFNominalRange_16_235 };
     let _ = t.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32);
     let _ = t.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32);
@@ -233,13 +270,13 @@ unsafe fn set_output(mft: &IMFTransform, codec: VideoCodec, format: GUID, wanted
         VideoCodec::Hevc => eAVEncH265VProfile_Main_420_8.0,
         VideoCodec::Av1 => 0,
     };
-    let full_range = encoder_reports_full_range(mft);
+    let full_range = wants_full_range(mft, wanted);
     let attempt = |colours: Option<bool>| {
         let t = video_type(format, wanted)?;
         t.SetUINT32(&MF_MT_AVG_BITRATE, wanted.usual_bits_per_sec())?;
         let _ = t.SetUINT32(&MF_MT_MPEG2_PROFILE, profile as u32);
         if let Some(full_range) = colours {
-            set_colours(&t, full_range);
+            set_colours(&t, full_range, wanted);
         }
         mft.SetOutputType(0, &t, 0)
     };
@@ -256,7 +293,7 @@ unsafe fn set_input(mft: &IMFTransform, wanted: &Wanted, full_range: bool) -> wi
         for colours in [true, false] {
             let t = video_type(format, wanted)?;
             if colours {
-                set_colours(&t, full_range);
+                set_colours(&t, full_range, wanted);
             }
             last = mft.SetInputType(0, &t, 0);
             if last.is_ok() {

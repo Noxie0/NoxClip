@@ -9,8 +9,11 @@ use crate::config::{AppNames, ContainerFormat};
 use crate::ring_buffer::{EncodedPacket, StreamFormat};
 
 mod aac;
+mod decoder_setup;
 mod edit;
 mod edit_sound;
+#[cfg(test)]
+mod exact_tests;
 #[cfg(test)]
 mod fingerprint;
 mod mkv;
@@ -20,6 +23,7 @@ mod mp4_mux;
 mod mp4_parse;
 pub(crate) mod mp4_stream;
 mod pcm;
+mod pieces;
 mod remade_sound;
 mod sound;
 #[cfg(test)]

@@ -1,13 +1,14 @@
 //! Saves recorded packets as MP4.
 
 use std::fs::File;
-use std::io::{BufRead, BufWriter, Read, Write};
+use std::io::{BufRead, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use super::mp4_boxes::{
     begin_mdat, box_bytes, build_aac_stsd, build_moov, build_pcm_sowt_stsd, build_video_stsd,
     file_type, finish_mdat, write_box, Kind, Track, MDAT_START, SOUND_RATE,
 };
+use super::mp4_parse::Matrix;
 use super::pcm::frames_in;
 use super::sound::{Sound, SoundFormat};
 use super::video_nals::ParamSets;
@@ -38,6 +39,7 @@ pub fn save_mp4(
         let mut tracks = vec![ClipTrack {
             sound: None,
             size: (width, height),
+            turned: None,
             timescale: VIDEO_TIMESCALE,
             stsd: build_video_stsd(codec, width, height, &params),
             samples,
@@ -134,6 +136,7 @@ pub(super) struct ClipTrack {
     /// Name and whether it is on; `None` for video.
     pub sound: Option<(String, bool)>,
     pub size: (u32, u32),
+    pub turned: Option<Matrix>,
     pub timescale: u32,
     pub stsd: Vec<u8>,
     pub samples: Vec<MuxedSample>,
@@ -147,13 +150,14 @@ impl ClipTrack {
         stsd: Vec<u8>,
         samples: Vec<MuxedSample>,
     ) -> Self {
-        ClipTrack { sound: Some((name.to_string(), on)), size: (0, 0), timescale, stsd, samples }
+        let sound = Some((name.to_string(), on));
+        ClipTrack { sound, size: (0, 0), turned: None, timescale, stsd, samples }
     }
 
     fn described(&self) -> Track<'_> {
         let kind = match &self.sound {
             Some((name, on)) => Kind::Sound { name, on: *on },
-            None => Kind::Video { width: self.size.0, height: self.size.1 },
+            None => Kind::Video { width: self.size.0, height: self.size.1, turned: self.turned },
         };
         let ticks = self.samples.iter().map(|s| u64::from(s.duration_ticks)).sum();
         Track { kind, timescale: self.timescale, ticks, stsd: &self.stsd, samples: &self.samples }
@@ -174,6 +178,19 @@ impl ClipFile {
         let mdat = ftyp.len() as u64;
         w.write_all(&ftyp).and_then(|()| begin_mdat(&mut w)).map_err(write_failed)?;
         Ok(ClipFile { w, mdat, pos: mdat + MDAT_START })
+    }
+
+    /// How long the file is so far.
+    pub fn end(&self) -> u64 {
+        self.pos
+    }
+
+    /// Forgets everything that was added since the file was this long.
+    pub fn back_to(&mut self, end: u64) -> Result<(), String> {
+        self.w.seek(SeekFrom::Start(end)).map_err(write_failed)?;
+        self.w.get_ref().set_len(end).map_err(write_failed)?;
+        self.pos = end;
+        Ok(())
     }
 
     /// Appends one sample.

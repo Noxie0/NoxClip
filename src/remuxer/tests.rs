@@ -14,12 +14,26 @@ use crate::library::Mark;
 use crate::ring_buffer::{PacketData, PacketTrack};
 use crate::test_dir::TestDir;
 
-const SEC: i64 = 10_000_000;
-const CODECS: [VideoCodec; 3] = [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1];
+pub(super) const SEC: i64 = 10_000_000;
+pub(super) const CODECS: [VideoCodec; 3] = [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1];
+
+// ---- edits that begin at key frames, as made-up pictures cannot be made again ----
+
+fn edit_mp4_with_segments(
+    src: &Path,
+    dst: &Path,
+    spec: &ClipEditSpec,
+) -> Result<(Mp4Metadata, Vec<(f32, f32)>), String> {
+    super::edit::edit_with(src, dst, spec, &|_, _, _| Err("made-up pictures".into()))
+}
+
+fn edit_mp4_lossless(src: &Path, dst: &Path, spec: &ClipEditSpec) -> Result<Mp4Metadata, String> {
+    edit_mp4_with_segments(src, dst, spec).map(|(meta, _)| meta)
+}
 
 // ---- made-up recordings ----
 
-fn packet(track: PacketTrack, pts: i64, duration: i64, key: bool, data: Vec<u8>) -> EncodedPacket {
+pub(super) fn packet(track: PacketTrack, pts: i64, duration: i64, key: bool, data: Vec<u8>) -> EncodedPacket {
     EncodedPacket {
         track,
         pts_100ns: pts,
@@ -31,7 +45,7 @@ fn packet(track: PacketTrack, pts: i64, duration: i64, key: bool, data: Vec<u8>)
 }
 
 /// Parameter sets (on key frames) and one picture, as the encoders deliver them.
-fn frame_data(codec: VideoCodec, key: bool, index: usize) -> Vec<u8> {
+pub(super) fn frame_data(codec: VideoCodec, key: bool, index: usize) -> Vec<u8> {
     let content = [0x80 | index as u8, 0x55, (index >> 7) as u8 | 0x10];
     let units: &[&[u8]] = match (codec, key) {
         (VideoCodec::H264, true) => {
@@ -64,7 +78,7 @@ fn frame_data(codec: VideoCodec, key: bool, index: usize) -> Vec<u8> {
     data
 }
 
-fn video(codec: VideoCodec, count: usize, fps: i64, key_every: usize) -> Vec<EncodedPacket> {
+pub(super) fn video(codec: VideoCodec, count: usize, fps: i64, key_every: usize) -> Vec<EncodedPacket> {
     let start = 7 * SEC;
     (0..count)
         .map(|i| {
@@ -76,7 +90,7 @@ fn video(codec: VideoCodec, count: usize, fps: i64, key_every: usize) -> Vec<Enc
         .collect()
 }
 
-fn tone(track: PacketTrack, hertz: f64, secs: usize) -> Vec<EncodedPacket> {
+pub(super) fn tone(track: PacketTrack, hertz: f64, secs: usize) -> Vec<EncodedPacket> {
     let sample = |i: usize| ((i as f64 * hertz * TAU / 48_000.0).sin() * 8000.0) as i16;
     (0..secs * 100)
         .map(|part| {
@@ -88,14 +102,14 @@ fn tone(track: PacketTrack, hertz: f64, secs: usize) -> Vec<EncodedPacket> {
 }
 
 /// Six seconds with a key frame every half second, a 440 Hz game and a 1000 Hz microphone.
-fn recording(codec: VideoCodec) -> Vec<EncodedPacket> {
+pub(super) fn recording(codec: VideoCodec) -> Vec<EncodedPacket> {
     let mut packets = video(codec, 180, 30, 15);
     packets.extend(tone(PacketTrack::GameAudio, 440.0, 6));
     packets.extend(tone(PacketTrack::MicAudio, 1000.0, 6));
     packets
 }
 
-fn save(path: &Path, packets: &[EncodedPacket], codec: VideoCodec, separate: bool) {
+pub(super) fn save(path: &Path, packets: &[EncodedPacket], codec: VideoCodec, separate: bool) {
     let mkv = path.extension().is_some_and(|e| e == "mkv");
     let container = if mkv { ContainerFormat::Mkv } else { ContainerFormat::Mp4 };
     save_packets(path, packets, StreamFormat {
@@ -114,7 +128,7 @@ fn saved_clip(dir: &TestDir, name: &str) -> PathBuf {
 
 // ---- looking at results ----
 
-fn movie(path: &Path) -> Movie {
+pub(super) fn movie(path: &Path) -> Movie {
     read_movie(&mut File::open(path).unwrap()).unwrap()
 }
 
@@ -122,12 +136,12 @@ fn track_secs(track: &ParsedTrack) -> f64 {
     seconds(*start_times(&track.samples).last().unwrap(), track.timescale)
 }
 
-fn sample_data<'a>(file: &'a [u8], sample: &MuxedSample) -> &'a [u8] {
+pub(super) fn sample_data<'a>(file: &'a [u8], sample: &MuxedSample) -> &'a [u8] {
     &file[sample.offset as usize..][..sample.size as usize]
 }
 
 /// How loud one tone is within a stretch of sound, 1 being as recorded.
-fn loudness(pcm: &[u8], hertz: f64, from: f64, to: f64) -> f64 {
+pub(super) fn loudness(pcm: &[u8], hertz: f64, from: f64, to: f64) -> f64 {
     let at = |secs: f64| (secs * 48_000.0) as usize * 4;
     let part = &pcm[at(from)..at(to).min(pcm.len())];
     let (mut a, mut b) = (0.0, 0.0);
@@ -151,7 +165,7 @@ fn decoded_mix(path: &Path) -> Vec<u8> {
     decode_audio_tracks_for_export(&copy, 100.0).remove(0).1
 }
 
-fn files_in(dir: &Path) -> Vec<String> {
+pub(super) fn files_in(dir: &Path) -> Vec<String> {
     let mut names: Vec<_> = fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -160,7 +174,7 @@ fn files_in(dir: &Path) -> Vec<String> {
     names
 }
 
-fn trim(start_secs: f32, end_secs: f32) -> ClipEditSpec<'static> {
+pub(super) fn trim(start_secs: f32, end_secs: f32) -> ClipEditSpec<'static> {
     ClipEditSpec { start_secs, end_secs, ..Default::default() }
 }
 
@@ -422,7 +436,7 @@ fn mkv_from_other_programs() {
 // ---- edits ----
 
 #[test]
-fn edits_start_at_key_frames() {
+fn without_new_pictures_edits_start_at_key_frames() {
     let dir = TestDir::new("keyframes");
     let source = saved_clip(&dir, "clip.mp4");
     let target = dir.join("edit.mp4");
@@ -625,12 +639,13 @@ fn poke(dir: &TestDir, bytes: &[u8]) {
     let _ = probe_mp4_keyframe_times(&path);
     let _ = probe_mp4_frame_times(&path);
     let _ = edit_mp4_lossless(&path, &target, &trim(0.2, 3.0));
+    let _ = super::edit::edit_with(&path, &target, &trim(0.2, 3.0), &super::exact_tests::new_pictures(VideoCodec::H264));
     assert!(fs::read(&path).unwrap() == bytes);
     assert!(!dir.join("edit.mp4.trimtmp").exists());
 }
 
 /// Where each box begins, those inside other boxes included.
-fn box_starts(data: &[u8], base: usize, out: &mut Vec<usize>) {
+pub(super) fn box_starts(data: &[u8], base: usize, out: &mut Vec<usize>) {
     let mut at = base;
     for (tag, contents) in boxes(data) {
         out.push(at);
@@ -755,7 +770,7 @@ fn without_sets(codec: VideoCodec, sample: &[u8]) -> Vec<u8> {
     }
 }
 
-fn with_start_codes(codec: VideoCodec, sample: &[u8]) -> Vec<u8> {
+pub(super) fn with_start_codes(codec: VideoCodec, sample: &[u8]) -> Vec<u8> {
     if codec == VideoCodec::Av1 {
         return sample.to_vec();
     }

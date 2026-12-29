@@ -34,7 +34,7 @@ pub struct Info {
 }
 
 /// The usual distance between frames as a frame rate.
-fn usual_fps(times: &[f64]) -> Option<u32> {
+pub(crate) fn usual_fps(times: &[f64]) -> Option<u32> {
     let mut gaps: Vec<f64> = times.windows(2).map(|w| w[1] - w[0]).filter(|g| *g > 0.0005).collect();
     if gaps.len() < 4 {
         return None;
@@ -84,6 +84,44 @@ pub struct Source {
     stride: u32,
     /// Size from the file, for decoders that only report the stored size.
     size: (u32, u32),
+}
+
+/// What a clip says about its colours; `None` if it says nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Colours {
+    matrix: Option<u32>,
+    primaries: Option<u32>,
+    transfer: Option<u32>,
+    range: Option<u32>,
+}
+
+impl Colours {
+    fn of(t: &IMFMediaType) -> Self {
+        // SAFETY: only reads numbers.
+        let read = |key| unsafe { t.GetUINT32(key) }.ok().filter(|value| *value != 0);
+        Self {
+            matrix: read(&MF_MT_YUV_MATRIX),
+            primaries: read(&MF_MT_VIDEO_PRIMARIES),
+            transfer: read(&MF_MT_TRANSFER_FUNCTION),
+            range: read(&MF_MT_VIDEO_NOMINAL_RANGE),
+        }
+    }
+
+    pub fn full_range(&self) -> bool {
+        self.range == Some(MFNominalRange_0_255.0 as u32)
+    }
+
+    /// Makes another format say the same.
+    pub fn tell(&self, t: &IMFMediaType) {
+        let keys = [&MF_MT_YUV_MATRIX, &MF_MT_VIDEO_PRIMARIES, &MF_MT_TRANSFER_FUNCTION, &MF_MT_VIDEO_NOMINAL_RANGE];
+        let values = [self.matrix, self.primaries, self.transfer, self.range];
+        for (key, value) in keys.into_iter().zip(values) {
+            if let Some(value) = value {
+                // SAFETY: only writes a number.
+                let _ = unsafe { t.SetUINT32(key, value) };
+            }
+        }
+    }
 }
 
 pub struct Frame {
@@ -162,6 +200,12 @@ impl Source {
         };
         self.stride = t.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or(0, |s| (s as i32).unsigned_abs());
         Ok(())
+    }
+
+    /// Of the frame read last.
+    pub fn colours(&self) -> Colours {
+        // SAFETY: only asks.
+        unsafe { self.reader.GetCurrentMediaType(VIDEO) }.map(|t| Colours::of(&t)).unwrap_or_default()
     }
 
     /// The next frame in display order; `None` at the end.

@@ -23,6 +23,8 @@ const TYPE_CHANGED: u32 =
     (MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED.0 | MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0) as u32;
 /// Answers without a picture before giving up.
 const MOST_EMPTY: u32 = 12;
+/// Times are rounded: a picture that begins this much later, in seconds, is meant too.
+const CLOSE: f64 = 0.002;
 
 /// What the decoder delivers.
 #[derive(Clone, Copy)]
@@ -268,7 +270,17 @@ impl VideoReader {
         self.next_frame_at(0.0, pool, &AtomicBool::new(false))
     }
 
-    /// The frame at `secs`; after 0.45 s of decoding, as close as it got.
+    /// Whether a frame is still on the screen `secs` into the clip.
+    fn lasts_until(&self, secs: f32, frame: &IMFSample) -> bool {
+        let usual = 1.0 / f64::from(self.format.fps);
+        // SAFETY: plain calls.
+        let (begin, length) = unsafe { (frame.GetSampleTime().unwrap_or(0), frame.GetSampleDuration().unwrap_or(0)) };
+        let length = if length > 0 { length as f64 / 1e7 } else { usual };
+        begin as f64 / 1e7 + length > f64::from(secs) + CLOSE.min(usual / 4.0)
+    }
+
+    /// The frame that is on the screen at `secs`, which is also the one a trim
+    /// from there begins with; after 0.45 s of decoding, as close as it got.
     /// `newest`: gives up when this is no longer the newest seek.
     pub(super) fn seek_and_land(
         &mut self,
@@ -287,7 +299,7 @@ impl VideoReader {
             }
             match self.read() {
                 Read::Frame(pts, frame) => {
-                    if pts >= secs - 0.025 {
+                    if self.lasts_until(secs, &frame) {
                         if let Some(picture) = self.picture(&frame, pool, true) {
                             return Some((pts, picture));
                         }
@@ -384,7 +396,39 @@ fn read_format(reader: &IMFSourceReader) -> Option<Format> {
 
 #[cfg(test)]
 mod tests {
-    use super::fit_exactly;
+    use super::*;
+
+    /// `REWARP_TEST_CLIPS=<a.mp4;b.mp4> cargo test --lib jumps_land -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs clips of your own"]
+    fn jumps_land_on_the_picture_of_that_moment() {
+        let clips = std::env::var("REWARP_TEST_CLIPS").expect("REWARP_TEST_CLIPS");
+        let readers: &[fn(&Path) -> Result<VideoReader, String>] = match std::env::var_os("REWARP_TEST_CPU") {
+            Some(_) => &[VideoReader::open_cpu],
+            None => &[VideoReader::open_cpu, VideoReader::open],
+        };
+        for path in clips.split(';').map(Path::new) {
+            let times = crate::remuxer::probe_mp4_frame_times(path);
+            for open in readers {
+                let mut reader = open(path).unwrap();
+                reader.set_target_dims(320, 180);
+                let pool = FrameBufferPool::new();
+                let mut took = Vec::new();
+                for i in 0..24 {
+                    // Within a frame, on one, and just before one.
+                    let n = (i * 7919 + 13) % times.len();
+                    let next = times.get(n + 1).copied().unwrap_or(times[n] + 0.01);
+                    let at = [times[n], times[n] * 0.4 + next * 0.6, next - 0.004][i % 3].max(times[n]);
+                    let began = Instant::now();
+                    let (found, _) = reader.seek_and_land(at as f32, &pool, &AtomicBool::new(false), None).unwrap();
+                    took.push(began.elapsed().as_millis());
+                    assert!((f64::from(found) - times[n]).abs() < 0.001, "{at} s shows {found} s, not {} s", times[n]);
+                }
+                took.sort_unstable();
+                println!("{}: {} ms, at most {} ms", path.display(), took[took.len() / 2], took[took.len() - 1]);
+            }
+        }
+    }
 
     #[test]
     fn pictures_get_the_very_size_asked_for() {

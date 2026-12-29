@@ -372,6 +372,21 @@ fn facts_about(cards: &[Card]) -> (Vec<CardFacts>, Vec<u32>) {
     (facts, makers)
 }
 
+/// The names of all cards that can record, the one that usually does first. Without any,
+/// the empty name stands for the main card, next to which the processor can do it.
+pub(super) fn recording_cards() -> Vec<String> {
+    let cards = real_cards();
+    let mut names = choices(&cards);
+    let usual = recording_index(&cards, "").map(|i| cards[i].name.as_str());
+    if let Some(at) = names.iter().position(|name| Some(name.as_str()) == usual) {
+        names[..=at].rotate_right(1);
+    }
+    if names.is_empty() {
+        names.push(String::new());
+    }
+    names
+}
+
 fn choices(cards: &[Card]) -> Vec<String> {
     let (facts, makers) = facts_about(cards);
     let able = (0..cards.len()).filter(|i| can_record(&facts, &makers, *i));

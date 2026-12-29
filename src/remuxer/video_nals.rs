@@ -56,7 +56,7 @@ pub(super) fn unescape(nal: &[u8]) -> Vec<u8> {
     out
 }
 
-enum NalKind {
+pub(super) enum NalKind {
     Vps,
     Sps,
     Pps,
@@ -64,7 +64,7 @@ enum NalKind {
     Other,
 }
 
-fn nal_kind(codec: VideoCodec, first_byte: u8) -> NalKind {
+pub(super) fn nal_kind(codec: VideoCodec, first_byte: u8) -> NalKind {
     match codec {
         VideoCodec::H264 => match first_byte & 31 {
             7 => NalKind::Sps,
@@ -165,7 +165,7 @@ impl ParamSets {
     }
 }
 
-fn push_nal(out: &mut Vec<u8>, nal: &[u8]) {
+pub(super) fn push_nal(out: &mut Vec<u8>, nal: &[u8]) {
     out.extend((nal.len() as u32).to_be_bytes());
     out.extend(nal);
 }

@@ -8,6 +8,7 @@ mod encoder;
 mod hardware;
 mod packets;
 mod probe;
+mod remake;
 mod sizes;
 mod slots;
 mod sources;
@@ -21,10 +22,13 @@ mod cards_test;
 #[cfg(test)]
 mod fullscreen_test;
 #[cfg(test)]
+mod remake_test;
+#[cfg(test)]
 mod quality_test;
 
 pub use hardware::{detect_hardware, detect_hardware_anew, is_eco_active, Codecs, Gpu, HardwareInfo};
 pub use probe::probe_encode_budget;
+pub(crate) use remake::{make_again, Again};
 
 // Many of these are here for the modules above, which start with `use super::*`.
 #[allow(unused_imports)]
@@ -174,7 +178,7 @@ impl GpuCapturePipeline {
 
         let eco = is_eco_active(cfg, hw);
         let (vendor_id, card) = (gpu::vendor_of(&device), gpu::card_of(&device));
-        let wanted = Wanted { width, height, cfg, vendor_id, card, eco };
+        let wanted = Wanted { width, height, cfg, vendor_id, card, eco, colours: None };
         // SAFETY: `manager` belongs to the device the pictures are on.
         let encoder = unsafe { HardwareEncoder::open(&wanted, hw, &manager) };
         let active_codec =

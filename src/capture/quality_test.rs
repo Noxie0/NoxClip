@@ -104,6 +104,7 @@ fn encoder_listens() {
                 vendor_id: gpu::vendor_of(&device),
                 card: gpu::card_of(&device),
                 eco: false,
+                colours: None,
             };
             let Some(enc) = HardwareEncoder::open(&wanted, &hw, &manager) else { continue };
             let api: ICodecAPI = enc.mft.cast().unwrap();
