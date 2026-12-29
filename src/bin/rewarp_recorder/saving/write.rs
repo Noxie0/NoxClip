@@ -7,10 +7,12 @@ use std::time::Instant;
 
 use rewarp::auto_clip::Highlight;
 use rewarp::config::{AppNames, ContainerFormat};
+use rewarp::library::rights::when_free;
 use rewarp::library::{ensure_thumbnail, free_disk_space_bytes, thumb_path_for, Layout, Mark};
 use rewarp::log;
 use rewarp::remuxer::{can_be_heard, probe_mp4_metadata, save_packets, Mp4Metadata};
-use rewarp::ring_buffer::{FootagePart, PacketTrack};
+use rewarp::ring_buffer::{FootagePart, PacketTrack, StreamFormat};
+use rewarp::win_ffi::rename_new;
 
 use super::names::{claim_path, made_up_title};
 use crate::core::{hold, with_library, Bookmark, Core, TICKS_PER_SEC};
@@ -18,6 +20,8 @@ use crate::core::{hold, with_library, Bookmark, Core, TICKS_PER_SEC};
 const MIB: u64 = 1 << 20;
 const RESERVE_BYTES: u64 = 500 * MIB;
 const SHORTEST_CLIP_SECS: f32 = 0.5;
+/// A finished file may be this much longer or shorter than what was recorded.
+const MOST_OFF_SECS: f64 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -70,21 +74,52 @@ pub(crate) fn write_part(
         ),
     );
     let (path, meta) = result?;
+    Ok(enter(core, job, part, path, &meta, created_unix))
+}
 
+/// Takes over a file that is a whole clip already. `part` says what is in it
+/// and has no packets. The file stays where it is when this fails.
+pub(crate) fn move_in(
+    core: &Core,
+    job: &ClipJob,
+    file: &Path,
+    part: &FootagePart,
+    created_unix: i64,
+) -> Result<Written, String> {
+    let began = Instant::now();
+    let mut meta = probe_mp4_metadata(file)?;
+    let has_sound = meta.track_count > 0;
+    if (f64::from(meta.duration_secs) - part.secs()).abs() > MOST_OFF_SECS {
+        return Err(format!("it is {:.1} s long, not {:.1} s", meta.duration_secs, part.secs()));
+    }
+    let StreamFormat { width, height, fps, codec } = part.format;
+    (meta.width, meta.height, meta.fps, meta.codec) = (width, height, fps, codec.short_name().to_owned());
+    let dir = job.layout.dir(&job.root, None, &job.game);
+    fs::create_dir_all(&dir).map_err(|e| format!("create folder: {e}"))?;
+    let path = save_under_free_name(
+        || claim_path(&dir, &job.game, job.kind, created_unix, job.container.ext()),
+        |path| when_free(|| rename_new(file, path)).map_err(|e| format!("rename recording: {e}")),
+    )?;
+    let took = began.elapsed().as_millis();
+    log::info("save", &format!("recording moved in {took} ms, {:.1} s, has sound: {has_sound}", part.secs()));
+    Ok(enter(core, job, part, path, &meta, created_unix))
+}
+
+fn enter(core: &Core, job: &ClipJob, part: &FootagePart, path: PathBuf, meta: &Mp4Metadata, created_unix: i64) -> Written {
     // Made here because reading a picture out of the video takes a while.
     ensure_thumbnail(&path, &thumb_path_for(&job.root, &path), meta.duration_secs);
     let title = job
         .title
         .clone()
         .unwrap_or_else(|| made_up_title(&job.game, job.kind, created_unix));
-    let id = register(core, job, part, &path, &meta, &title, created_unix);
+    let id = register(core, job, part, &path, meta, &title, created_unix);
     if let Some(id) = id {
         // Rewrites part of the file, so not under the core lock.
         if with_library(core, |library| library.write_tag(id)).is_err() {
             hold(core).tag_later(id);
         }
     }
-    Ok(Written { id, title, file: path })
+    Written { id, title, file: path }
 }
 
 fn make_file(job: &ClipJob, part: &FootagePart, created_unix: i64) -> Result<(PathBuf, Mp4Metadata), String> {

@@ -168,7 +168,7 @@ pub(super) fn loudness(pcm: &[u8], hertz: f64, from: f64, to: f64) -> f64 {
 }
 
 /// The sound of the mix alone: a copy in which the mix no longer has its special name.
-fn decoded_mix(path: &Path) -> Vec<u8> {
+pub(super) fn decoded_mix(path: &Path) -> Vec<u8> {
     let mut bytes = fs::read(path).unwrap();
     let name = MIX_TRACK_NAME.as_bytes();
     let at = bytes.windows(name.len()).rposition(|w| w == name).unwrap();

@@ -17,10 +17,10 @@ use super::{flush_to_disk, save_new_file, MuxedSample, WRITE_BUFFER};
 use crate::config::{AppNames, VideoCodec};
 use crate::ring_buffer::{EncodedPacket, PacketTrack, StreamFormat};
 
-const VIDEO_TIMESCALE: u32 = 90_000;
-const SHORTEST_SPAN: i64 = 100_000;
+pub(super) const VIDEO_TIMESCALE: u32 = 90_000;
+pub(super) const SHORTEST_SPAN: i64 = 100_000;
 const SHORTEST_LAST_FRAME: i64 = 50_000;
-const SHORTEST_SOUND: i64 = 480;
+pub(super) const SHORTEST_SOUND: i64 = 480;
 
 /// The frame rate is not written: the packets carry their own times.
 pub fn save_mp4(
@@ -148,7 +148,7 @@ fn write_video(
 
 /// Each frame lasts until the next one. Ends are rounded as times from the start, not as
 /// lengths, so the error never grows beyond a tick.
-fn frame_durations(frames: &[&EncodedPacket], start: i64) -> Vec<u32> {
+pub(super) fn frame_durations(frames: &[&EncodedPacket], start: i64) -> Vec<u32> {
     let next_starts = frames.iter().skip(1).map(|p| p.pts_100ns);
     let end = frames
         .last()
@@ -190,7 +190,7 @@ impl ClipTrack {
         ClipTrack { sound, size: (0, 0), turned: None, timescale, stsd, samples }
     }
 
-    fn described(&self) -> Track<'_> {
+    pub(super) fn described(&self) -> Track<'_> {
         let kind = match &self.sound {
             Some((name, on)) => Kind::Sound { name, on: *on },
             None => Kind::Video { width: self.size.0, height: self.size.1, turned: self.turned },

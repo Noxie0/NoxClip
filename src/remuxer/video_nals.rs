@@ -144,16 +144,20 @@ impl ParamSets {
         reader: &mut Reader,
     ) -> Result<(Vec<u8>, bool), String> {
         let data = reader.bytes(&packet.data)?;
+        Ok(self.convert_packet_data(codec, packet, &data))
+    }
+
+    pub fn convert_packet_data(&mut self, codec: VideoCodec, packet: &EncodedPacket, data: &[u8]) -> (Vec<u8>, bool) {
         let (converted, key) = match codec {
             VideoCodec::Av1 => {
                 if self.av1_header.is_empty() {
-                    self.av1_header = av1_sequence_header(&data).unwrap_or_default();
+                    self.av1_header = av1_sequence_header(data).unwrap_or_default();
                 }
-                (strip_av1_delimiters(&data), false)
+                (strip_av1_delimiters(data), false)
             }
-            _ => self.convert(codec, &data),
+            _ => self.convert(codec, data),
         };
-        Ok((converted, key || packet.is_idr_keyframe))
+        (converted, key || packet.is_idr_keyframe)
     }
 
     /// Whether everything a file header of this codec needs has been seen.
@@ -164,6 +168,30 @@ impl ParamSets {
             VideoCodec::Hevc => both && !self.vps.is_empty(),
             VideoCodec::Av1 => !self.av1_header.is_empty(),
         }
+    }
+}
+
+/// Everything that is in there, with a length before each piece.
+pub(crate) fn to_lengths(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + 16);
+    let nals = annex_b_nals(data);
+    if nals.is_empty() && find_start_code(data, 0).is_none() {
+        push_nal(&mut out, data);
+    }
+    nals.into_iter().for_each(|nal| push_nal(&mut out, nal));
+    out
+}
+
+/// The way back. A length takes as much room as a start code.
+pub(crate) fn to_start_codes(data: &mut [u8]) {
+    let mut rest = data;
+    while let Some((head, behind)) = rest.split_first_chunk_mut::<4>() {
+        let len = u32::from_be_bytes(*head) as usize;
+        if len > behind.len() {
+            break;
+        }
+        *head = [0, 0, 0, 1];
+        rest = &mut behind[len..];
     }
 }
 

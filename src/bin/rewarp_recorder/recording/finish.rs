@@ -9,12 +9,13 @@ use rewarp::log;
 use rewarp::win_ffi::copy_file_to_clipboard;
 use rewarp::recorder::{
     check_recording_packets, clips_root_of, read_spool_meta, read_spool_parts, remove_spool,
-    update_spool_meta, RecordingCheck, RECORDING_TOO_SHORT_MSG,
+    update_spool_meta, ReadyClip, RecordingCheck, RECORDING_TOO_SHORT_MSG,
 };
+use rewarp::ring_buffer::FootagePart;
 
 use crate::core::{hold, Bookmark, Core, TICKS_PER_SEC};
 use crate::lifecycle::{catching, go_on_in_background, stopped};
-use crate::saving::{enforce_quota, write_part, ClipJob, Kind, Written};
+use crate::saving::{enforce_quota, move_in, write_part, ClipJob, Kind, Written};
 
 use super::Stopped;
 
@@ -62,7 +63,6 @@ fn save_spool(
     marks: Vec<Bookmark>,
 ) -> Result<Option<Written>, String> {
     let mut details = read_spool_meta(spool).ok_or("the recording's details are missing")?;
-    let parts = read_spool_parts(spool, &details)?;
     let job = ClipJob {
         game: details.target.clone(),
         title: title.map(str::to_owned),
@@ -74,6 +74,19 @@ fn save_spool(
         separate_audio: details.separate_audio.then(|| details.app_names.clone()),
         marks,
     };
+    if let Some(ready) = details.ready.take() {
+        let ReadyClip { format, start_100ns, end_100ns } = ready;
+        let part = FootagePart { format, packets: Vec::new(), gaps: Default::default(), start_100ns, end_100ns };
+        match move_in(core, &job, spool, &part, details.started_unix) {
+            Ok(clip) => {
+                remove_spool(spool);
+                enforce_quota(core, clip.id.as_slice());
+                return Ok(Some(clip));
+            }
+            Err(e) => log::warn("save", &format!("the recording is saved from its packets: {e}")),
+        }
+    }
+    let parts = read_spool_parts(spool, &details)?;
     let began = parts.first().map_or(0, |part| part.start_100ns);
     let mut first = None;
     let mut new_clips = Vec::new();
@@ -140,6 +153,7 @@ mod tests {
             separate_audio: false,
             app_names: Default::default(),
             parts_saved: 0,
+            ready: None,
         };
         let spooler = RecordingSpooler::start(path, &details).unwrap();
         let mut time = 0;
@@ -170,6 +184,44 @@ mod tests {
         assert!(Path::new(&clips[0].file).starts_with(core.clips_folder().join("Quake")));
         assert!(!spool.exists());
         assert_eq!(core.events(), ["Recovered a recording that was interrupted"]);
+    }
+
+    /// A recording that was an MP4 when it stopped.
+    fn make_ready(core: &TestCore) -> PathBuf {
+        let spool = make_spool(core, "Quake", &[60]);
+        let details = read_spool_meta(&spool).unwrap();
+        remove_spool(&spool);
+        let path = spool.with_extension(rewarp::recorder::LIVE);
+        let spooler = RecordingSpooler::start(path, &details).unwrap();
+        spooler.begin_stream(format(1080));
+        video(0, 60).into_iter().for_each(|picture| spooler.push(picture));
+        spooler.finish()
+    }
+
+    #[test]
+    fn a_ready_recording_is_only_moved() {
+        let core = TestCore::new();
+        let spool = make_ready(&core);
+        let ready = std::fs::read(&spool).unwrap();
+        let marks = vec![Bookmark { clock_100ns: 5 * TICKS_PER_SEC, lead_100ns: 0, what: None }];
+        let clip = save_spool(&core.arc(), &spool, None, marks).unwrap().unwrap();
+        assert_eq!(std::fs::read(&clip.file).unwrap()[..ready.len() / 2], ready[..ready.len() / 2]);
+        assert_eq!(std::fs::read_dir(spool_dir(&core.clips_folder())).unwrap().count(), 0);
+        let clips = core.hold().snapshot().library.clips;
+        assert_eq!((clips.len(), clips[0].made_at, clips[0].secs), (1, 1000, 60.0));
+        assert_eq!(clips[0].marks.iter().map(|m| m.ms).collect::<Vec<_>>(), [5000]);
+    }
+
+    #[test]
+    fn a_damaged_ready_recording_is_saved_from_its_packets() {
+        let core = TestCore::new();
+        let spool = make_ready(&core);
+        let whole = std::fs::read(&spool).unwrap();
+        std::fs::write(&spool, &whole[..whole.len() - 40]).unwrap();
+        recover(&core);
+        let clips = core.hold().snapshot().library.clips;
+        assert_eq!((clips.len(), clips[0].secs), (1, 60.0));
+        assert!(!spool.exists());
     }
 
     #[test]
@@ -264,6 +316,7 @@ mod tests {
             separate_audio: true,
             app_names: Default::default(),
             parts_saved: 0,
+            ready: None,
         };
         let loud: Vec<u8> = (0..48_000_u32).flat_map(|n| ((n * 37 % 20_000) as i16 - 10_000).to_le_bytes().repeat(2)).collect();
         let (before, most) = most_memory_during(|| {

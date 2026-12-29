@@ -16,6 +16,9 @@ mod edit_sound;
 mod exact_tests;
 #[cfg(test)]
 mod fingerprint;
+pub(crate) mod live;
+#[cfg(test)]
+mod live_tests;
 mod mkv;
 mod mkv_read;
 mod mp4_boxes;
@@ -45,7 +48,7 @@ pub use sound::can_be_heard;
 pub use sound_group::group_sounds;
 pub(crate) use sound_group::mix_group_at;
 pub(crate) use mp4_stream::{Mp4Writer, AAC_FRAME};
-pub(crate) use video_nals::{annex_b_nals, av1_sequence_header};
+pub(crate) use video_nals::{annex_b_nals, av1_sequence_header, to_lengths, to_start_codes};
 
 /// Name of the track that holds all sounds together.
 pub const MIX_TRACK_NAME: &str = "Rewarp Mix";

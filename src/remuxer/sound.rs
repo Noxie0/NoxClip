@@ -81,6 +81,15 @@ fn track_name(names: &AppNames, slot: u8) -> &str {
     names.get(slot).map(String::as_str).filter(|name| !name.is_empty()).unwrap_or(unnamed)
 }
 
+pub(super) fn name_of(kind: PacketTrack, names: &AppNames) -> &str {
+    match kind {
+        PacketTrack::AppAudio(slot) => track_name(names, slot),
+        PacketTrack::OtherAudio => OTHER_TRACK_NAME,
+        PacketTrack::MicAudio => "Microphone",
+        _ => GAME_TRACK_NAME,
+    }
+}
+
 /// Whether there is more in it than the noise of a program that plays nothing.
 pub fn can_be_heard(packet: &EncodedPacket) -> bool {
     const NOISE: u16 = 8;
@@ -123,12 +132,7 @@ impl<'a> Sound<'a> {
         }];
         let Some(names) = separate else { return out };
         for (i, (kind, _)) in self.layers.iter().enumerate() {
-            let name = match kind {
-                PacketTrack::AppAudio(slot) => track_name(names, *slot),
-                PacketTrack::OtherAudio => OTHER_TRACK_NAME,
-                PacketTrack::MicAudio => "Microphone",
-                _ => GAME_TRACK_NAME,
-            };
+            let name = name_of(*kind, names);
             out.push(SoundTrack { name: name.to_owned(), is_mix: false, layers: vec![i] });
         }
         out

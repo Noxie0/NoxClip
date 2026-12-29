@@ -1,10 +1,12 @@
 //! Reads a spool back. The file may end anywhere: that is what a crash leaves.
 
-use super::{SpoolMeta, HEADER_LEN, KINDS, KIND_FORMAT, LOG, MOST_DATA, SHORTEST};
+use super::files::sound_path;
+use super::{SpoolMeta, HEADER_LEN, KINDS, KIND_ENCODED, KIND_END, KIND_FORMAT, KIND_PICTURE, LOG, MOST_DATA, SHORTEST};
 use crate::log;
-use crate::ring_buffer::{useful_parts, EncodedPacket, Footage, FootagePart, PacketData};
+use crate::remuxer::live::head_len;
+use crate::ring_buffer::{useful_parts, EncodedPacket, Footage, FootagePart, PacketData, PacketTrack};
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -25,18 +27,29 @@ pub fn read_spool_parts(path: &Path, meta: &SpoolMeta) -> Result<Vec<FootagePart
 }
 
 fn read_footage(path: &Path, meta: &SpoolMeta) -> Result<Footage, String> {
+    let mut footage = Footage::default();
+    footage.begin_stream(meta.format());
+    read_records(path, &mut footage)?;
+    let sound = sound_path(path);
+    if sound.exists() {
+        read_records(&sound, &mut footage)?;
+    }
+    Ok(footage)
+}
+
+fn read_records(path: &Path, footage: &mut Footage) -> Result<(), String> {
     let open = || File::open(path).map_err(|e| format!("open spool failed: {e}"));
     let file = open()?;
     let stat = file.metadata();
     let file_len = stat.map_err(|e| format!("stat spool failed: {e}"))?.len();
     let mut walk = BufReader::with_capacity(WALK_BUFFER, file);
+    let head = walk.fill_buf().map_err(read_failed)?;
+    let mut offset = head_len(head).unwrap_or(0).min(file_len);
+    walk.seek_relative(offset as i64).map_err(read_failed)?;
     // A handle of its own: on Windows, reading packet data moves the position
     // of the handle it goes through.
     let packet_file = Arc::new(open()?);
 
-    let mut footage = Footage::default();
-    footage.begin_stream(meta.format());
-    let mut offset = 0;
     while offset < file_len {
         let Some(header) = next_header(&mut walk, file_len - offset)? else {
             log::warn(
@@ -45,10 +58,13 @@ fn read_footage(path: &Path, meta: &SpoolMeta) -> Result<Footage, String> {
             );
             break;
         };
-        let data = PacketData::File {
-            file: packet_file.clone(),
-            offset: offset + HEADER_LEN as u64,
-            len: header.len,
+        if header.kind == KIND_END {
+            break;
+        }
+        let (file, place, len) = (packet_file.clone(), offset + HEADER_LEN as u64, header.len);
+        let data = match header.kind {
+            KIND_PICTURE => PacketData::Lengths { file, offset: place, len },
+            _ => PacketData::File { file, offset: place, len },
         };
         if let Some(packet) = header.packet(data) {
             footage.push(packet);
@@ -59,6 +75,8 @@ fn read_footage(path: &Path, meta: &SpoolMeta) -> Result<Footage, String> {
             if let Ok(format) = serde_json::from_slice(&json) {
                 footage.begin_stream(format);
             }
+        } else if header.kind == KIND_ENCODED {
+            skip(&mut walk, header.len)?;
         } else {
             log::warn(
                 LOG,
@@ -68,7 +86,7 @@ fn read_footage(path: &Path, meta: &SpoolMeta) -> Result<Footage, String> {
         }
         offset += header.record_len();
     }
-    Ok(footage)
+    Ok(())
 }
 
 fn read_failed(e: std::io::Error) -> String {
@@ -126,7 +144,10 @@ impl Header {
 
     /// `None` for records that are not packets.
     fn packet(&self, data: PacketData) -> Option<EncodedPacket> {
-        let &(_, track) = KINDS.iter().find(|(kind, _)| *kind == self.kind)?;
+        let track = match self.kind {
+            KIND_PICTURE => PacketTrack::Video,
+            kind => KINDS.iter().find(|(known, _)| *known == kind)?.1,
+        };
         Some(EncodedPacket {
             track,
             pts_100ns: self.pts,

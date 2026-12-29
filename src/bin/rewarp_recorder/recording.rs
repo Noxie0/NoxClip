@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use rewarp::audio::{play, Chime};
 use rewarp::config::{AppNames, ContainerFormat};
-use rewarp::recorder::{remove_spool, spool_dir, RecordingSpooler, SpoolMeta};
+use rewarp::recorder::{remove_spool, spool_dir, RecordingSpooler, SpoolMeta, LIVE};
 use rewarp::ring_buffer::StreamFormat;
 use rewarp::win_ffi::unix_now_secs;
 
@@ -266,7 +266,8 @@ fn make_spool(plan: &Plan) -> Result<RecordingSpooler, String> {
     let dir = spool_dir(&plan.clips_folder);
     fs::create_dir_all(&dir).map_err(|e| failed_to_start(&e))?;
     let started_unix = unix_now_secs();
-    let path = dir.join(format!(".recording_{started_unix}_{}.spool", next_number()));
+    let ending = if plan.container == ContainerFormat::Mp4 { LIVE } else { "spool" };
+    let path = dir.join(format!(".recording_{started_unix}_{}.{ending}", next_number()));
     let details = SpoolMeta {
         target: plan.target.clone(),
         started_unix,
@@ -278,6 +279,7 @@ fn make_spool(plan: &Plan) -> Result<RecordingSpooler, String> {
         separate_audio: plan.separate_audio.is_some(),
         app_names: plan.separate_audio.clone().unwrap_or_default(),
         parts_saved: 0,
+        ready: None,
     };
     RecordingSpooler::start(path.clone(), &details).map_err(|e| {
         remove_spool(&path);

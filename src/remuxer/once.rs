@@ -25,7 +25,9 @@ pub(super) struct Reader {
 
 impl Reader {
     pub fn bytes<'a>(&'a mut self, data: &'a PacketData) -> Result<Cow<'a, [u8]>, String> {
-        let PacketData::File { file, offset, len } = data else { return data.read() };
+        let (PacketData::File { file, offset, len } | PacketData::Lengths { file, offset, len }) = data else {
+            return data.read();
+        };
         let same = self.file.as_ref().is_some_and(|known| Arc::ptr_eq(known, file));
         // Going back for a single packet must not cost a whole piece.
         let behind = same && *offset < self.start;
@@ -37,6 +39,11 @@ impl Reader {
             (self.file, self.start) = (Some(file.clone()), *offset);
         }
         match self.place(!behind, *offset, *len) {
+            Some(place) if matches!(data, PacketData::Lengths { .. }) => {
+                let mut bytes = self.piece[place].to_vec();
+                super::to_start_codes(&mut bytes);
+                Ok(Cow::Owned(bytes))
+            }
             Some(place) => Ok(Cow::Borrowed(&self.piece[place])),
             None => data.read(),
         }
@@ -65,7 +72,7 @@ pub(super) struct SoundAside {
 
 fn in_one_file(packets: &[EncodedPacket]) -> bool {
     let mut files = packets.iter().filter_map(|p| match &p.data {
-        PacketData::File { file, .. } => Some(file),
+        PacketData::File { file, .. } | PacketData::Lengths { file, .. } => Some(file),
         PacketData::Memory(_) => None,
     });
     let first = files.next();
@@ -74,7 +81,7 @@ fn in_one_file(packets: &[EncodedPacket]) -> bool {
 
 fn place_of(packet: &EncodedPacket) -> u64 {
     match packet.data {
-        PacketData::File { offset, .. } => offset,
+        PacketData::File { offset, .. } | PacketData::Lengths { offset, .. } => offset,
         PacketData::Memory(_) => 0,
     }
 }

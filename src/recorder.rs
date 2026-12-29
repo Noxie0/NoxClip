@@ -5,6 +5,7 @@
 mod files;
 #[cfg(test)]
 mod mp4_tests;
+mod live_file;
 mod reader;
 mod spooler;
 #[cfg(test)]
@@ -13,7 +14,7 @@ mod writer;
 
 pub(crate) use files::recording_folder;
 pub use files::{
-    clips_root_of, leftover_spools, read_spool_meta, remove_spool, spool_dir, update_spool_meta, SpoolMeta, put_aside_spools_without_details,
+    clips_root_of, leftover_spools, read_spool_meta, remove_spool, spool_dir, update_spool_meta, ReadyClip, SpoolMeta, put_aside_spools_without_details,
 };
 pub use reader::read_spool_parts;
 pub use spooler::RecordingSpooler;
@@ -48,6 +49,17 @@ const KINDS: [(u8, PacketTrack); 8] = [
     (7, PacketTrack::AppAudio(3)),
     (8, PacketTrack::OtherAudio),
 ];
+
+/// Only in recordings that are an MP4 (see `writer`). Encoded sound, which is
+/// of no use to anybody but the finished file.
+const KIND_ENCODED: u8 = 9;
+/// The tables of the MP4 follow, and no more records.
+const KIND_END: u8 = 10;
+/// A picture with lengths instead of start codes.
+const KIND_PICTURE: u8 = 11;
+
+/// The ending of a recording that is an MP4. Older versions leave it alone.
+pub const LIVE: &str = "rec";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordingCheck {

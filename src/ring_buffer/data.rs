@@ -67,6 +67,13 @@ pub enum PacketData {
         offset: u64,
         len: u32,
     },
+    /// The same, but the file has lengths where an encoder puts start codes.
+    /// Reading gives start codes.
+    Lengths {
+        file: Arc<File>,
+        offset: u64,
+        len: u32,
+    },
 }
 
 impl PacketData {
@@ -90,14 +97,19 @@ impl PacketData {
     /// Fills `bytes` from where this packet begins in its file, across the
     /// packets behind it. Says how much there was.
     pub(crate) fn read_on(&self, bytes: &mut [u8]) -> Result<usize, String> {
-        let Self::File { file, offset, .. } = self else { return Ok(0) };
+        let (Self::File { file, offset, .. } | Self::Lengths { file, offset, .. }) = self else { return Ok(0) };
         read_at(file, *offset, bytes)
+    }
+
+    pub(crate) fn nothing() -> Self {
+        static NOTHING: OnceLock<Arc<[u8]>> = OnceLock::new();
+        Self::Memory(NOTHING.get_or_init(|| Arc::from([])).clone())
     }
 
     pub fn len(&self) -> usize {
         match self {
             Self::Memory(bytes) => bytes.len(),
-            Self::File { len, .. } => *len as usize,
+            Self::File { len, .. } | Self::Lengths { len, .. } => *len as usize,
         }
     }
 
@@ -111,6 +123,12 @@ impl PacketData {
             Self::File { file, offset, len } => {
                 let mut bytes = vec![0; *len as usize];
                 read_fully_at(file, *offset, &mut bytes)?;
+                Ok(Cow::Owned(bytes))
+            }
+            Self::Lengths { file, offset, len } => {
+                let mut bytes = vec![0; *len as usize];
+                read_fully_at(file, *offset, &mut bytes)?;
+                crate::remuxer::to_start_codes(&mut bytes);
                 Ok(Cow::Owned(bytes))
             }
         }

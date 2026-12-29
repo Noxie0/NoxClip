@@ -1,6 +1,7 @@
 //! The writing end of a spool. Runs on its own thread, where a slow disk
 //! disturbs nobody.
 
+use super::live_file::LiveFile;
 use super::{HEADER_LEN, KINDS, KIND_FORMAT, LOG, MOST_DATA};
 use crate::ring_buffer::{EncodedPacket, StreamFormat};
 use crate::{library, log};
@@ -34,10 +35,12 @@ pub(super) struct SpoolWriter {
     held_sound: VecDeque<EncodedPacket>,
     last_save: Instant,
     unsaved: bool,
+    /// The recording is an MP4 already while it runs.
+    live: Option<LiveFile>,
 }
 
 impl SpoolWriter {
-    pub(super) fn new(file: File, folder: PathBuf, almost_full: Arc<AtomicBool>) -> Self {
+    pub(super) fn new(file: File, folder: PathBuf, almost_full: Arc<AtomicBool>, live: Option<LiveFile>) -> Self {
         Self {
             file: BufWriter::with_capacity(BUFFER_LEN, file),
             folder,
@@ -47,18 +50,22 @@ impl SpoolWriter {
             held_sound: VecDeque::new(),
             last_save: Instant::now(),
             unsaved: false,
+            live,
         }
     }
 
     /// Writes until the other end of the queue is closed.
     pub(super) fn run(mut self, queue: &Receiver<Item>) -> Result<(), String> {
+        if let Some(live) = &mut self.live {
+            self.written = live.begin(&mut self.file)?;
+        }
         loop {
             // Waking up without news saves what came just before a pause.
             match queue.recv_timeout(SAVE_EVERY) {
                 Ok(Item::Packet(packet)) => self.packet(packet)?,
                 Ok(Item::Format(format)) => self.format(format)?,
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return self.save(),
+                Err(RecvTimeoutError::Disconnected) => return self.end(),
             }
             if self.last_save.elapsed() >= SAVE_EVERY {
                 self.save()?;
@@ -84,16 +91,33 @@ impl SpoolWriter {
         Ok(())
     }
 
+    /// Everything is on the disk before the tables are made: they are only
+    /// what makes it a file that needs no saving.
+    fn end(&mut self) -> Result<(), String> {
+        self.save()?;
+        match &mut self.live {
+            Some(live) => live.end(&mut self.file, self.written),
+            None => Ok(()),
+        }
+    }
+
     /// The encoder needs longer than the sound, so the first sound arrives
     /// before the picture it belongs to.
     fn start_with(&mut self, key_frame: &EncodedPacket) -> Result<(), String> {
         self.started = true;
+        if self.live.is_some() {
+            // The clip begins with this picture.
+            self.write_packet(key_frame)?;
+        }
         for sound in std::mem::take(&mut self.held_sound) {
             if sound.pts_100ns >= key_frame.pts_100ns {
                 self.write_packet(&sound)?;
             }
         }
-        self.write_packet(key_frame)
+        match self.live {
+            Some(_) => Ok(()),
+            None => self.write_packet(key_frame),
+        }
     }
 
     fn write_packet(&mut self, packet: &EncodedPacket) -> Result<(), String> {
@@ -111,11 +135,19 @@ impl SpoolWriter {
         };
         let times = [packet.pts_100ns, packet.dts_100ns, packet.duration_100ns];
         let data = packet.data.read()?;
+        if let Some(live) = &mut self.live {
+            self.unsaved = true;
+            self.written = live.packet(&mut self.file, self.written, packet, kind, &data)?;
+            return Ok(());
+        }
         self.write_record(kind, times, packet.is_idr_keyframe, &data)
     }
 
     fn format(&mut self, format: StreamFormat) -> Result<(), String> {
         let json = serde_json::to_vec(&format).map_err(|e| e.to_string())?;
+        if let Some(live) = &mut self.live {
+            live.format(format);
+        }
         self.write_record(KIND_FORMAT, [0; 3], false, &json)
     }
 
@@ -126,19 +158,7 @@ impl SpoolWriter {
         is_key: bool,
         data: &[u8],
     ) -> Result<(), String> {
-        let mut header = [0; HEADER_LEN];
-        header[0] = kind;
-        header[1..9].copy_from_slice(&pts.to_le_bytes());
-        header[9..17].copy_from_slice(&dts.to_le_bytes());
-        header[17..25].copy_from_slice(&duration.to_le_bytes());
-        header[25] = u8::from(is_key);
-        header[26..].copy_from_slice(&(data.len() as u32).to_le_bytes());
-
-        let result = self.file.write_all(&header);
-        result
-            .and_then(|()| self.file.write_all(data))
-            .map_err(|e| format!("write spool failed: {e}"))?;
-        self.written += (HEADER_LEN + data.len()) as u64;
+        self.written += put_record(&mut self.file, kind, [pts, dts, duration], is_key, data)?;
         self.unsaved = true;
         Ok(())
     }
@@ -149,6 +169,7 @@ impl SpoolWriter {
             let flushed = self.file.flush();
             flushed
                 .and_then(|()| self.file.get_ref().sync_data())
+                .and_then(|()| self.live.as_mut().map_or(Ok(()), LiveFile::save))
                 .map_err(|e| format!("save spool failed: {e}"))?;
             self.unsaved = false;
         }
@@ -158,10 +179,33 @@ impl SpoolWriter {
 
     fn check_space(&self) {
         let free = library::free_disk_space_bytes(&self.folder);
-        if free.is_some_and(|free| is_almost_full(free, self.written)) {
+        // A finished file needs no second one.
+        let again = if self.live.as_ref().is_some_and(LiveFile::will_be_ready) { 0 } else { self.written };
+        if free.is_some_and(|free| is_almost_full(free, again)) {
             self.almost_full.store(true, Ordering::Relaxed);
         }
     }
+}
+
+/// Writes one record. Gives its length.
+pub(super) fn put_record(
+    file: &mut BufWriter<File>,
+    kind: u8,
+    [pts, dts, duration]: [i64; 3],
+    is_key: bool,
+    data: &[u8],
+) -> Result<u64, String> {
+    let mut header = [0; HEADER_LEN];
+    header[0] = kind;
+    header[1..9].copy_from_slice(&pts.to_le_bytes());
+    header[9..17].copy_from_slice(&dts.to_le_bytes());
+    header[17..25].copy_from_slice(&duration.to_le_bytes());
+    header[25] = u8::from(is_key);
+    header[26..].copy_from_slice(&(data.len() as u32).to_le_bytes());
+
+    let result = file.write_all(&header);
+    result.and_then(|()| file.write_all(data)).map_err(|e| format!("write spool failed: {e}"))?;
+    Ok((HEADER_LEN + data.len()) as u64)
 }
 
 /// Saving writes everything a second time, while the spool is still there.

@@ -15,7 +15,7 @@ pub(crate) const ROUNDING: i64 = SECOND / 1000;
 const USEFUL_LEN: i64 = 3 * SECOND;
 const MOST_USEFUL_PARTS: usize = 3;
 
-pub(super) fn is_pause(video_end: i64, next_start: i64) -> bool {
+pub(crate) fn is_pause(video_end: i64, next_start: i64) -> bool {
     next_start.saturating_sub(video_end) > LONGEST_STILL
 }
 
@@ -326,7 +326,7 @@ impl Footage {
 /// Same size and codec is not enough: another encoder on the same card can
 /// need other setup, and one file has room for only one. If the bytes cannot be
 /// read, two files are the safe answer.
-fn same_setup(a: &EncodedPacket, b: &EncodedPacket, codec: VideoCodec) -> bool {
+pub(crate) fn same_setup(a: &EncodedPacket, b: &EncodedPacket, codec: VideoCodec) -> bool {
     match (decoder_setup(a, codec), decoder_setup(b, codec)) {
         (Some(a), Some(b)) => a == b,
         _ => false,

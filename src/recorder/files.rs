@@ -1,6 +1,6 @@
 //! Where spools live, and the details file beside each one.
 
-use super::LOG;
+use super::{LIVE, LOG};
 use crate::config::{AppNames, ContainerFormat, VideoCodec};
 use crate::ring_buffer::StreamFormat;
 use crate::{log, win_ffi};
@@ -28,6 +28,22 @@ pub struct SpoolMeta {
     /// Clips already in the library when saving was interrupted.
     #[serde(default)]
     pub parts_saved: usize,
+    /// Set once the recording is a whole MP4 as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready: Option<ReadyClip>,
+}
+
+/// What the finished file holds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReadyClip {
+    pub format: StreamFormat,
+    pub start_100ns: i64,
+    pub end_100ns: i64,
+}
+
+/// The sound as it came, beside a recording that is an MP4.
+pub(super) fn sound_path(spool: &Path) -> PathBuf {
+    spool.with_extension("sound")
 }
 
 fn no_names(names: &AppNames) -> bool {
@@ -88,7 +104,7 @@ fn replace_file(draft: &Path, target: &Path, bytes: &[u8]) -> io::Result<()> {
 
 pub fn remove_spool(spool: &Path) {
     // The details go last: a spool left without them could not be recovered.
-    for path in [spool.to_path_buf(), draft_path(spool), meta_path(spool)] {
+    for path in [spool.to_path_buf(), sound_path(spool), draft_path(spool), meta_path(spool)] {
         match fs::remove_file(&path) {
             Err(e) if e.kind() != ErrorKind::NotFound => {
                 log::warn(LOG, &format!("could not remove {}: {e}", path.display()));
@@ -133,6 +149,7 @@ pub fn clips_root_of(spool: &Path) -> PathBuf {
 /// one that holds a recording gets another name, so that it is not tried at
 /// every start and nothing is lost either.
 pub fn put_aside_spools_without_details(clips_root: &Path) {
+    remove_lone_sound(&recording_folder(clips_root));
     for spool in leftover_spools(clips_root) {
         if read_spool_meta(&spool).is_some() {
             continue;
@@ -141,9 +158,21 @@ pub fn put_aside_spools_without_details(clips_root: &Path) {
             remove_spool(&spool);
             continue;
         }
-        let aside = spool.with_extension("spool.unreadable");
+        let ending = spool.extension().unwrap_or_default().to_string_lossy();
+        let aside = spool.with_extension(format!("{ending}.unreadable"));
         let moved = fs::rename(&spool, &aside);
         log::warn(LOG, &format!("{} has no details; kept as {} ({moved:?})", spool.display(), aside.display()));
+    }
+}
+
+/// What is left when Rewarp ended right after a recording became a clip.
+fn remove_lone_sound(folder: &Path) {
+    for file in fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
+        let recording = file.with_extension(LIVE);
+        let aside = file.with_extension(format!("{LIVE}.unreadable"));
+        if file.extension().is_some_and(|e| e == "sound") && !recording.exists() && !aside.exists() {
+            remove_spool(&recording);
+        }
     }
 }
 
@@ -165,7 +194,7 @@ fn spools_in(folder: &Path) -> Vec<PathBuf> {
         .filter(|entry| {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            name.starts_with(".recording_") && name.ends_with(".spool")
+            name.starts_with(".recording_") && (name.ends_with(".spool") || name.ends_with(".rec"))
         })
         .map(|entry| entry.path())
         .filter(|path| path.is_file())
