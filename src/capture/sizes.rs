@@ -51,6 +51,12 @@ impl Sizing {
             fit(self.preset, source, !self.in_window)
         }
     }
+
+    /// Whether a recording goes on in its size. `natural`: the size the video would have
+    /// otherwise, if that is known.
+    pub(super) fn keeps(&self, recorded: (u32, u32), natural: Option<(u32, u32)>) -> bool {
+        recorded.0.max(recorded.1) <= self.longest && natural.is_none_or(|natural| keeps_size(recorded, natural))
+    }
 }
 
 /// Windows says of a game that fills the screen that it is a line or two smaller while another

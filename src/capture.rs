@@ -181,7 +181,7 @@ impl GpuCapturePipeline {
                 None => sizing.video(even(from)),
             };
             // A guess is no reason to give a recording another size.
-            let kept = source.recorded_size.filter(|size| known.is_none() || keeps_size(*size, natural));
+            let kept = source.recorded_size.filter(|size| sizing.keeps(*size, known.map(|_| natural)));
             let (width, height) = kept.unwrap_or(natural);
             crate::log::info(
                 "capture",
@@ -193,7 +193,8 @@ impl GpuCapturePipeline {
         };
         let (mut natural, mut kept, mut encoder) = open_encoder(sizing);
         let safe = longest_side(VideoCodec::H264);
-        if encoder.is_none() && kept.is_none() && natural.0.max(natural.1) > safe {
+        let tried = kept.unwrap_or(natural);
+        if encoder.is_none() && tried.0.max(tried.1) > safe {
             // Older cards end here for every codec.
             sizing.longest = safe;
             (natural, kept, encoder) = open_encoder(sizing);
@@ -624,6 +625,16 @@ mod tests {
         assert!(keeps_size((1600, 900), full_hd));
         assert!(!keeps_size((640, 400), full_hd), "a small start window");
         assert!(!keeps_size((1280, 720), full_hd));
+
+        // Unless another codec was chosen, and that cannot have it.
+        let wide = (5120, 1440);
+        let sizing = |codec| Sizing { screen: None, in_window: false, native: true, upscale: false, preset: full_hd, longest: longest_side(codec) };
+        for natural in [None, Some(wide)] {
+            assert!(sizing(VideoCodec::Hevc).keeps(wide, natural));
+            assert!(!sizing(VideoCodec::H264).keeps(wide, natural));
+        }
+        assert!(sizing(VideoCodec::H264).keeps((640, 400), None));
+        assert!(!sizing(VideoCodec::H264).keeps((640, 400), Some(full_hd)));
     }
 
     #[test]
