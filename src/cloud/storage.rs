@@ -82,7 +82,8 @@ impl Problem {
             ("RequestTimeTooSkewed", _) => Self::WrongClock,
             ("NoSuchBucket", _) => Self::NoBucket,
             ("QuotaExceeded", _) | (_, 507) => Self::Full,
-            ("SlowDown", _) | (_, 408 | 429 | 500 | 502 | 503 | 504) => Self::Busy,
+            // These may come with another status, even with a yes.
+            ("SlowDown" | "InternalError" | "RequestTimeout", _) | (_, 408 | 429 | 500 | 502 | 503 | 504) => Self::Busy,
             // Cloudflare says this for a key it does not know.
             ("Unauthorized", _) => Self::WrongKey,
             ("AccessDenied", _) => Self::NotAllowed,
@@ -145,8 +146,23 @@ impl Storage {
         found
     }
 
+    /// Also true for a key that may not know.
     pub fn is_there(&mut self, key: &str) -> Result<bool, Problem> {
         Ok(self.size_of(key)? != Size::Nothing)
+    }
+
+    /// Whether the file is there. An error if this key may not open it, as its
+    /// links would not either.
+    pub fn can_open(&mut self, key: &str) -> Result<bool, Problem> {
+        match self.size_of(key)? {
+            Size::Known(_) => Ok(true),
+            Size::Nothing => Ok(false),
+            // Asked for a byte of it, the storage says why.
+            Size::Secret => match self.ask("GET", key, "", &[("range", "bytes=0-0")], b"", &mut |_| true) {
+                Err(Problem::NotAllowed) => Err(Problem::Said("This access key can't read files, which links need.".into())),
+                answer => answer.map(|_| true),
+            },
+        }
     }
 
     /// Fine as well if there is no such file.
@@ -266,6 +282,8 @@ mod tests {
             (404, "NoSuchBucket", Problem::NoBucket),
             (503, "SlowDown", Problem::Busy),
             (500, "InternalError", Problem::Busy),
+            (200, "InternalError", Problem::Busy),
+            (400, "RequestTimeout", Problem::Busy),
             (507, "XMinioStorageFull", Problem::Full),
             (400, "InvalidArgument", Problem::Said("It & that <x>".into())),
         ] {

@@ -196,10 +196,37 @@ fn the_last_yes_may_get_lost() {
 #[test]
 fn a_yes_with_an_error_in_it() {
     let mut here = Here::new("cloud-yes-no");
-    let odd = "HTTP/1.1 200 OK\r\nContent-Length: 41\r\n\r\n<Error><Code>InternalError</Code></Error> ";
+    let odd = "HTTP/1.1 200 OK\r\nContent-Length: 39\r\n\r\n<Error><Code>InvalidPart</Code></Error>";
     here.fake().trouble = vec![("POST /clips/Rewarp/My%20clip.mp4?uploadId", Some(odd))];
-    let answer = here.upload(&big(PART as usize + 1), &mut Heard::default());
-    assert_eq!(answer, Err(Problem::Said("InternalError".into())));
+    let clip = big(PART as usize + 1);
+    assert_eq!(here.upload(&clip, &mut Heard::default()), Err(Problem::Said("InvalidPart".into())));
+    // This one goes away by itself.
+    let hiccup = "HTTP/1.1 200 OK\r\nContent-Length: 41\r\n\r\n<Error><Code>InternalError</Code></Error>";
+    here.fake().trouble = vec![("POST /clips/Rewarp/My%20clip.mp4?uploadId", Some(hiccup))];
+    here.upload(&clip, &mut Heard::default()).unwrap();
+    assert!(here.fake().files[KEY] == clip);
+}
+
+#[test]
+fn a_link_that_would_not_open() {
+    const NAME: &str = "Rewarp/My clip.mp4";
+    let no = Some("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+    let mut here = Here::new("cloud-open");
+    assert_eq!(here.storage.can_open(NAME), Ok(false));
+    here.upload(b"a clip", &mut Heard::default()).unwrap();
+    assert_eq!(here.storage.can_open(NAME), Ok(true));
+    // The first no has no words with it.
+    for (words, problem) in [
+        ("HTTP/1.1 403 Forbidden\r\nContent-Length: 40\r\n\r\n<Error><Code>AccessDenied</Code></Error>", Problem::Said("This access key can't read files, which links need.".into())),
+        ("HTTP/1.1 403 Forbidden\r\nContent-Length: 48\r\n\r\n<Error><Code>RequestTimeTooSkewed</Code></Error>", Problem::WrongClock),
+        ("HTTP/1.1 403 Forbidden\r\nContent-Length: 46\r\n\r\n<Error><Code>InvalidAccessKeyId</Code></Error>", Problem::WrongKey),
+    ] {
+        here.fake().trouble = vec![("HEAD", no), ("GET", Some(words))];
+        assert_eq!(here.storage.can_open(NAME), Err(problem));
+    }
+    // It may only be the size that this key can't ask for.
+    here.fake().trouble = vec![("HEAD", no), ("GET", Some("HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\n\r\na"))];
+    assert_eq!(here.storage.can_open(NAME), Ok(true));
 }
 
 #[test]

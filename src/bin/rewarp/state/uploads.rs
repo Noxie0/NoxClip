@@ -2,7 +2,7 @@
 //! A thread does the work and keeps the list of what is there; the window only
 //! looks at it. What is not done when the window closes goes on the next time.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -27,8 +27,8 @@ const LOOK_AGAIN: Duration = Duration::from_secs(60);
 /// How often to ask whether a game is running.
 const ASK_FOR_GAMES: Duration = if cfg!(test) { Duration::from_millis(5) } else { Duration::from_secs(5) };
 /// A clip that got a star or another name is still the same one, although its
-/// file has a few bytes more or less.
-const SAME_CLIP: u64 = 128 * 1024;
+/// file has a few bytes more or less. Without one of its sounds it is not.
+const SAME_CLIP: u64 = 4 * 1024;
 
 /// What is said when the user has sent something there.
 pub const UPLOADING: &str = "Uploading to your cloud storage…";
@@ -49,6 +49,9 @@ struct There {
     key: String,
     bytes: u64,
     secs: f32,
+    /// The number alone may be that of another clip: a library that was read
+    /// anew from its files counts from 1 again.
+    made_at: i64,
 }
 
 /// An upload in parts that did not end. Its parts take up room there.
@@ -65,16 +68,26 @@ struct Open {
 struct Kept {
     clips: BTreeMap<i64, There>,
     /// Those the user wants there, and that are not yet.
-    wanted: BTreeSet<i64>,
+    wanted: Those,
     /// Those that would go by themselves, but the user stopped them.
-    unwanted: BTreeSet<i64>,
+    unwanted: Those,
     open: Vec<Open>,
+}
+
+/// Numbers of clips, and when each was made.
+type Those = BTreeMap<i64, i64>;
+
+fn is_one_of(clip: &ClipRecord, those: &Those) -> bool {
+    those.get(&clip.id) == Some(&clip.made_at)
 }
 
 impl Kept {
     fn has(&self, clip: &ClipRecord, place: &str) -> bool {
         self.clips.get(&clip.id).is_some_and(|there| {
-            there.place == place && (there.secs - clip.secs).abs() < 0.1 && there.bytes.abs_diff(clip.bytes) < SAME_CLIP
+            there.place == place
+                && there.made_at == clip.made_at
+                && (there.secs - clip.secs).abs() < 0.1
+                && there.bytes.abs_diff(clip.bytes) < SAME_CLIP
         })
     }
 }
@@ -86,13 +99,15 @@ struct Job {
     game: String,
     bytes: u64,
     secs: f32,
+    made_at: i64,
     /// Nobody waits for it, so it lets games go first.
     by_itself: bool,
 }
 
 impl Job {
     fn new(clip: &ClipRecord, by_itself: bool) -> Self {
-        Self { clip: clip.id, file: PathBuf::from(&clip.file), game: clip.game.clone(), bytes: clip.bytes, secs: clip.secs, by_itself }
+        let ClipRecord { id, bytes, secs, made_at, .. } = *clip;
+        Self { clip: id, file: PathBuf::from(&clip.file), game: clip.game.clone(), bytes, secs, made_at, by_itself }
     }
 }
 
@@ -108,6 +123,7 @@ enum Stop {
 
 struct Now {
     clip: i64,
+    made_at: i64,
     percent: u32,
     by_itself: bool,
     stop: Option<Stop>,
@@ -184,7 +200,7 @@ impl Shared {
             let asked_for = all.queue.iter().position(|job| !job.by_itself);
             let at = asked_for.or(no_game.then_some(0));
             if let Some(job) = at.and_then(|at| all.queue.remove(at)) {
-                all.now = Some(Now { clip: job.clip, percent: 0, by_itself: job.by_itself, stop: None });
+                all.now = Some(Now { clip: job.clip, made_at: job.made_at, percent: 0, by_itself: job.by_itself, stop: None });
                 return Some((job, all.cloud.clone()));
             }
             if all.queue.is_empty() {
@@ -229,7 +245,7 @@ impl Shared {
         all.unsaved = true;
         match result {
             Ok(key) => {
-                all.kept.clips.insert(job.clip, There { place, key, bytes: job.bytes, secs: job.secs });
+                all.kept.clips.insert(job.clip, There { place, key, bytes: job.bytes, secs: job.secs, made_at: job.made_at });
                 all.kept.wanted.remove(&job.clip);
                 all.failed.remove(&job.clip);
                 all.told = None;
@@ -242,7 +258,7 @@ impl Shared {
                 Some(Stop::Unwanted) => {
                     all.kept.wanted.remove(&job.clip);
                     if by_itself {
-                        all.kept.unwanted.insert(job.clip);
+                        all.kept.unwanted.insert(job.clip, job.made_at);
                     }
                 }
                 Some(Stop::Gone) | None => {}
@@ -267,10 +283,13 @@ impl Shared {
         }
     }
 
-    /// A clip that is not in the storage any more.
-    fn forget(&self, clip: i64) {
+    /// A clip that is not in the storage any more. `unwanted`: it is not to go
+    /// there again by itself.
+    fn forget(&self, clip: i64, unwanted: bool) {
         let mut all = self.lock();
-        all.kept.clips.remove(&clip);
+        if let Some(there) = all.kept.clips.remove(&clip).filter(|_| unwanted) {
+            all.kept.unwanted.insert(clip, there.made_at);
+        }
         all.unsaved = true;
     }
 
@@ -310,7 +329,9 @@ struct Progress<'a> {
 impl Progress<'_> {
     /// What the clip was called when it was there before.
     fn key_before(&self) -> Option<String> {
-        self.shared.lock().kept.clips.get(&self.job.clip).filter(|there| there.place == self.place).map(|there| there.key.clone())
+        let all = self.shared.lock();
+        let there = all.kept.clips.get(&self.job.clip)?;
+        (there.place == self.place && there.made_at == self.job.made_at).then(|| there.key.clone())
     }
 
     /// Uploads to this storage that did not end.
@@ -392,7 +413,7 @@ fn put(job: &Job, cloud: &CloudSettings, progress: &mut Progress) -> Result<Stri
     Ok(key)
 }
 
-/// Asks the recorder, also while the window is minimized and draws nothing.
+/// Asks the recorder. That can take a while, so not on the thread of the window.
 fn ask_for_games() -> impl Fn() -> bool {
     // The clips are only in the first answer.
     let known = AtomicU64::new(0);
@@ -400,17 +421,21 @@ fn ask_for_games() -> impl Fn() -> bool {
         let answer = rewarp::ipc::send_request(&Request::StateSince(known.load(Ordering::Relaxed)));
         answer.ok().and_then(|answer| answer.state).is_some_and(|state| {
             known.store(state.library.rev, Ordering::Relaxed);
-            state.capture.game.is_some()
+            // Also while the desktop is recorded.
+            state.capture.game.is_some() || !state.capture.games.is_empty()
         })
     }
 }
 
 /// A link for everybody, or `None` if the file is not there any more.
 fn link(storage: &mut Storage, cloud: &CloudSettings, key: &str) -> Result<Option<String>, Problem> {
-    if !storage.is_there(key)? {
+    let public = cloud::public_link(cloud, key);
+    // Without a public address it opens with the rights of this key.
+    let works = if public.is_some() { storage.is_there(key)? } else { storage.can_open(key)? };
+    if !works {
         return Ok(None);
     }
-    cloud::public_link(cloud, key).map_or_else(|| storage.link(key), Ok).map(Some)
+    public.map_or_else(|| storage.link(key), Ok).map(Some)
 }
 
 pub struct Uploads {
@@ -444,6 +469,9 @@ impl Uploads {
         if place != self.place {
             self.stop_all(Stop::Gone);
             self.place = place;
+        }
+        if self.cloud.new_clips_from > 0 && cloud.new_clips_from == 0 {
+            self.keep_only_wanted();
         }
         self.cloud.clone_from(cloud);
         self.looked = None;
@@ -510,7 +538,7 @@ impl Uploads {
         let mut all = self.shared.lock();
         for job in jobs {
             if !job.by_itself {
-                all.kept.wanted.insert(job.clip);
+                all.kept.wanted.insert(job.clip, job.made_at);
                 all.kept.unwanted.remove(&job.clip);
                 all.unsaved = true;
             }
@@ -531,11 +559,11 @@ impl Uploads {
 
     /// Does something with those of these clips that are there, on a thread of
     /// its own, and tells the user how it went.
-    fn ask_about(&self, clips: &[i64], what: impl FnOnce(&Shared, &mut Storage, Vec<(i64, String)>) -> News + Send + 'static) {
+    fn ask_about<'a>(&self, clips: impl Iterator<Item = &'a ClipRecord>, what: impl FnOnce(&Shared, &mut Storage, Vec<(i64, String)>) -> News + Send + 'static) {
         let there: Vec<(i64, String)> = {
             let all = self.shared.lock();
-            let there = clips.iter().filter_map(|clip| Some((*clip, all.kept.clips.get(clip)?)));
-            there.filter(|(_, there)| there.place == self.place).map(|(clip, there)| (clip, there.key.clone())).collect()
+            let there = clips.filter(|clip| all.kept.has(clip, &self.place));
+            there.map(|clip| (clip.id, all.kept.clips[&clip.id].key.clone())).collect()
         };
         let (shared, cloud) = (self.shared.clone(), self.cloud.clone());
         thread::spawn(move || {
@@ -558,11 +586,27 @@ impl Uploads {
         for job in all.queue.iter().filter(|job| clips.contains(&job.clip)) {
             all.kept.wanted.remove(&job.clip);
             if job.by_itself {
-                all.kept.unwanted.insert(job.clip);
+                all.kept.unwanted.insert(job.clip, job.made_at);
             }
         }
         all.queue.retain(|job| !clips.contains(&job.clip));
         all.unsaved = true;
+        self.shared.more.notify_all();
+        // Or they would come back if the window is closed now.
+        let shared = self.shared.clone();
+        thread::spawn(move || shared.save());
+    }
+
+    /// Clips do not go by themselves any more, but those the user has asked for
+    /// still do.
+    fn keep_only_wanted(&self) {
+        let mut all = self.shared.lock();
+        let All { queue, now, kept, .. } = &mut *all;
+        let is_wanted = |clip: i64, by_itself: bool| !by_itself || kept.wanted.contains_key(&clip);
+        queue.retain(|job| is_wanted(job.clip, job.by_itself));
+        if let Some(now) = now.as_mut().filter(|now| !is_wanted(now.clip, now.by_itself)) {
+            now.stop.get_or_insert(Stop::Gone);
+        }
         self.shared.more.notify_all();
     }
 
@@ -593,12 +637,12 @@ impl Uploads {
             if !all.ready {
                 return;
             }
-            let known: HashMap<i64, &ClipRecord> = clips.iter().map(|clip| (clip.id, clip)).collect();
-            if let Some(now) = all.now.as_mut().filter(|now| !known.contains_key(&now.clip)) {
+            let known: HashMap<(i64, i64), &ClipRecord> = clips.iter().map(|clip| ((clip.id, clip.made_at), clip)).collect();
+            if let Some(now) = all.now.as_mut().filter(|now| !known.contains_key(&(now.clip, now.made_at))) {
                 now.stop.get_or_insert(Stop::Gone);
             }
             all.queue.retain_mut(|job| {
-                let clip = known.get(&job.clip);
+                let clip = known.get(&(job.clip, job.made_at));
                 if let Some(clip) = clip {
                     *job = Job::new(clip, job.by_itself);
                 }
@@ -606,8 +650,8 @@ impl Uploads {
             });
             let from = self.cloud.new_clips_from;
             let goes = |clip: &&ClipRecord| {
-                let new = from > 0 && clip.made_at >= from && clip.bytes <= MOST_BY_ITSELF && !all.kept.unwanted.contains(&clip.id);
-                (new || all.kept.wanted.contains(&clip.id))
+                let new = from > 0 && clip.made_at >= from && clip.bytes <= MOST_BY_ITSELF && !is_one_of(clip, &all.kept.unwanted);
+                (new || is_one_of(clip, &all.kept.wanted))
                     && !all.is_on_its_way(clip.id)
                     && !all.kept.has(clip, &self.place)
                     && all.failed.get(&clip.id).is_none_or(|at| at.elapsed() >= TRY_AGAIN)
@@ -675,12 +719,12 @@ impl RewarpUiState {
     /// Puts links to these clips on the clipboard, one on each line.
     pub fn copy_cloud_links(&self, clips: &[i64]) {
         let cloud = self.uploads.cloud.clone();
-        self.uploads.ask_about(clips, move |shared, storage, there| {
+        self.uploads.ask_about(self.these(clips), move |shared, storage, there| {
             let mut links = Vec::new();
             for (clip, key) in there {
                 match link(storage, &cloud, &key) {
                     Ok(Some(link)) => links.push(link),
-                    Ok(None) => shared.forget(clip),
+                    Ok(None) => shared.forget(clip, false),
                     Err(why) => return News::NoLink(why),
                 }
             }
@@ -694,16 +738,18 @@ impl RewarpUiState {
         });
     }
 
+    fn these<'a>(&'a self, clips: &'a [i64]) -> impl Iterator<Item = &'a ClipRecord> {
+        clips.iter().filter_map(|clip| self.any_clip(*clip))
+    }
+
     /// Takes these clips out of the storage. They stay on this PC.
     pub fn remove_from_cloud(&self, clips: &[i64]) {
-        self.uploads.ask_about(clips, |shared, storage, there| {
+        self.uploads.ask_about(self.these(clips), |shared, storage, there| {
             for (clip, key) in there {
                 if let Err(why) = storage.remove(&key) {
                     return News::NotRemoved(why);
                 }
-                shared.forget(clip);
-                // Or it would go there again by itself.
-                shared.lock().kept.unwanted.insert(clip);
+                shared.forget(clip, true);
             }
             News::Removed
         });

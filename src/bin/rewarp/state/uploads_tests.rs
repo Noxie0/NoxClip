@@ -54,8 +54,9 @@ impl RewarpUiState {
         {
             let mut all = uploads.shared.lock();
             (all.cloud, all.ready, all.working) = (cloud.clone(), true, true);
-            all.kept.clips.insert(clips[0].id, There { place: place.clone(), key: "a.mp4".into(), bytes: clips[0].bytes, secs: clips[0].secs });
-            all.now = Some(Now { clip: clips[1].id, percent: 40, by_itself: false, stop: None });
+            let ClipRecord { id, bytes, secs, made_at, .. } = clips[0];
+            all.kept.clips.insert(id, There { place: place.clone(), key: "a.mp4".into(), bytes, secs, made_at });
+            all.now = Some(Now { clip: clips[1].id, made_at: clips[1].made_at, percent: 40, by_itself: false, stop: None });
             all.queue.push_back(Job::new(&clips[2], false));
         }
         self.uploads = Uploads { cloud: cloud.clone(), place, ..uploads };
@@ -311,17 +312,66 @@ fn the_library_changes_meanwhile() {
         clips[0].file = "C:/moved/2.mp4".into();
     });
     stage.begins(2);
-    let file = stage.state.uploads.shared.lock().kept.wanted.clone();
-    assert!(file.contains(&2));
+    assert!(stage.state.uploads.shared.lock().kept.wanted.contains_key(&2));
     assert_eq!(stage.state.uploads.on_their_way().0, 1, "1 and 3 are gone");
     stage.ends(Ok("2"));
     stage.until(|state| state.uploads.there().0 == 1);
 
-    // A name in the file makes it a little longer. A cut one is another clip.
-    stage.change(|clips| clips[0].bytes += 5000);
+    // A name in the file makes it a little longer. A cut one is another clip,
+    // and so is one without its microphone.
+    stage.change(|clips| clips[0].bytes += 500);
     assert_eq!(stage.mark(2), Some(Mark::There));
-    stage.change(|clips| (clips[0].secs, clips[0].bytes) = (4.0, 400_000));
+    stage.change(|clips| clips[0].bytes = 940_000);
     assert_eq!(stage.mark(2), None);
+    stage.change(|clips| (clips[0].secs, clips[0].bytes) = (4.0, 1_000_000));
+    assert_eq!(stage.mark(2), None);
+}
+
+/// A library that is read anew from its files counts from 1 again.
+#[test]
+fn another_clip_may_have_the_same_number() {
+    let mut stage = Stage::new(None);
+    let before = |stage: &Stage| {
+        let uploads = &stage.state.uploads;
+        let job = Job::new(stage.state.any_clip(1).unwrap(), false);
+        Progress { shared: &uploads.shared, job: &job, place: &uploads.place, key: String::new(), asked: Instant::now() }.key_before()
+    };
+    stage.state.upload_clips(&[1, 2, 3], 0.0);
+    stage.message();
+    stage.begins(1);
+    stage.ends(Ok("Rewarp/1.mp4"));
+    stage.begins(2);
+    assert_eq!((stage.mark(1), before(&stage).as_deref()), (Some(Mark::There), Some("Rewarp/1.mp4")));
+    stage.change(|clips| clips.iter_mut().for_each(|clip| clip.made_at += 1000));
+    stage.until(|state| state.uploads.on_their_way() == (0, None) && state.uploads.shared.lock().now.is_none());
+    stage.stays_quiet();
+    assert!([1, 2, 3].into_iter().all(|clip| stage.mark(clip).is_none()));
+    assert_eq!(before(&stage), None, "or it would take the place of the old one");
+    // What was stopped was another clip as well.
+    stage.automatic(1300);
+    stage.begins(3);
+    stage.state.uploads.stop(&[3]);
+    stage.until(|state| state.uploads.shared.lock().now.is_none());
+    stage.change(|_| {});
+    stage.stays_quiet();
+    stage.change(|clips| clips[2].made_at += 1000);
+    stage.begins(3);
+}
+
+#[test]
+fn new_clips_stay_here_once_it_is_switched_off() {
+    let mut stage = Stage::new(None);
+    stage.automatic(200);
+    stage.begins(2);
+    stage.state.upload_clips(&[1], 0.0);
+    stage.message();
+    stage.automatic(0);
+    stage.begins(1);
+    assert_eq!((stage.mark(2), stage.mark(3)), (None, None));
+    stage.ends(Ok("1"));
+    stage.until(|state| state.banner.is_some());
+    assert_eq!(stage.message(), "Clip uploaded");
+    stage.stays_quiet();
 }
 
 #[test]
@@ -334,7 +384,7 @@ fn it_goes_on_the_next_time() {
     stage.ends(Ok("Rewarp/1.mp4"));
     stage.begins(2);
     // As if the PC had been switched off now.
-    wait_until(|| std::fs::read_to_string(&file).is_ok_and(|text| text.contains("Rewarp/1.mp4") && text.contains("\"wanted\":[2]")));
+    wait_until(|| std::fs::read_to_string(&file).is_ok_and(|text| text.contains("Rewarp/1.mp4") && text.contains("\"wanted\":{\"2\":200}")));
     let kept = std::fs::read(&file).unwrap();
     drop(stage);
     std::fs::write(&file, kept).unwrap();
@@ -344,6 +394,20 @@ fn it_goes_on_the_next_time() {
     stage.begins(2);
     stage.ends(Ok("2"));
     stage.until(|state| state.uploads.there().0 == 2);
+    std::fs::remove_file(&file).unwrap();
+}
+
+#[test]
+fn a_stop_is_kept_at_once() {
+    let file = std::env::temp_dir().join(format!("rewarp-uploads-stop-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let mut stage = Stage::new(Some(file.clone()));
+    // A game runs, so nothing else is written.
+    stage.game.store(true, Ordering::Relaxed);
+    stage.automatic(200);
+    stage.until(|state| state.uploads.on_their_way() == (2, None));
+    stage.state.uploads.stop(&[2]);
+    wait_until(|| std::fs::read_to_string(&file).is_ok_and(|text| text.contains("\"unwanted\":{\"2\":200}")));
     std::fs::remove_file(&file).unwrap();
 }
 

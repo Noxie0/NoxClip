@@ -43,7 +43,7 @@ pub fn render(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) {
 }
 
 fn about_upload(ctx: &egui::Context, state: &mut RewarpUiState) {
-    let answer = ConfirmDialog::new("close_upload", tr_ui("Close Rewarp while it uploads?"), tr_ui("The upload continues when you open Rewarp again."))
+    let answer = ConfirmDialog::new("close_upload", tr_ui("Close Rewarp while it uploads?"), tr_ui("The upload starts over when you open Rewarp again."))
         .confirm(tr_ui("Close window"))
         .cancel(tr_ui("Cancel"))
         .show(ctx);
