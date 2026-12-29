@@ -717,6 +717,10 @@ mod tests {
     fn it_opens_and_closes() {
         let core = super::super::super::testing::TestCore::new();
         let shared = core.arc();
+        // It is as large as it should be on the screen with the pointer, wherever it opens.
+        let mut pointer = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut pointer) };
+        let scale = scale_at(pointer).0;
         let shown = thread::spawn(move || run(&shared, "F7".into(), false).map(|film| film.is_none()));
         let hwnd = loop {
             if let Some(hwnd) = find() {
@@ -724,7 +728,7 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(5));
         };
-        let place = middle(&tool(unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd) } as f32 / 96.0), Part::Choice(Button::Text));
+        let place = middle(&tool(scale), Part::Choice(Button::Text));
         let at = LPARAM(((place.y << 16) | place.x) as isize);
         for (message, at) in [(WM_MOUSEMOVE, at), (WM_LBUTTONDOWN, at), (WM_LBUTTONUP, at), (WM_CLOSE, LPARAM(0))] {
             unsafe { PostMessageW(hwnd, message, WPARAM(0), at) }.unwrap();
