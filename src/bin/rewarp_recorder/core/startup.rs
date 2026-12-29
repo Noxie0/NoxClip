@@ -101,18 +101,27 @@ struct Opened {
 }
 
 /// Gives a database another name, with what waits to be written into it.
-/// Replaces the one that has it.
+/// Replaces the one that has it. After an error it is where it was.
 fn rename_database(from: &Path, to: &Path) -> std::io::Result<()> {
-    fs::rename(from, to)?;
     let waiting = |database: &Path| {
         let mut name = database.as_os_str().to_owned();
         name.push("-wal");
         std::path::PathBuf::from(name)
     };
-    // Usually nothing waits.
-    let _ = fs::remove_file(waiting(to));
-    let _ = fs::rename(waiting(from), waiting(to));
-    Ok(())
+    let was_there = |done: std::io::Result<()>| match done {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        done => done.map(|()| true),
+    };
+    let (waits, place) = (waiting(from), waiting(to));
+    // First, because without it the newest changes would be lost. And that of
+    // another database would be written into this one.
+    was_there(fs::remove_file(&place))?;
+    let moved = was_there(fs::rename(&waits, &place))?;
+    fs::rename(from, to).inspect_err(|_| {
+        if moved {
+            let _ = fs::rename(&place, &waits);
+        }
+    })
 }
 
 /// Opens the clip list. A damaged one is put aside, and if there is no way to
@@ -134,7 +143,9 @@ fn open_library(data_dir: &Path) -> Opened {
         ClipLibrary::open(&path).inspect_err(|e| {
             // Not the old one's fault then, for example a full drive.
             log::error("library", &format!("a new clips.db cannot be opened either, so the old one stays: {e}"));
-            let _ = rename_database(&backup, &path);
+            if let Err(e) = rename_database(&backup, &path) {
+                log::error("library", &format!("the old clips.db is still clips.db.corrupt: {e}"));
+            }
         })
     });
     match retried {
@@ -216,6 +227,29 @@ mod tests {
         fs::write(file("c"), "c").unwrap();
         rename_database(&file("c"), &file("b")).unwrap();
         assert!(!file("b-wal").exists());
+    }
+
+    #[test]
+    fn a_database_that_cannot_take_what_waits_stays() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = TestDir::new();
+        let file = |name: &str| dir.path().join(name);
+        let read = |name: &str| fs::read_to_string(file(name)).unwrap();
+        for (name, text) in [("a", "a"), ("a-wal", "waits"), ("b", "old")] {
+            fs::write(file(name), text).unwrap();
+        }
+        // Something is in the way of it, it is open somewhere, or the database is.
+        fs::create_dir(file("b-wal")).unwrap();
+        assert!(rename_database(&file("a"), &file("b")).is_err());
+        fs::remove_dir(file("b-wal")).unwrap();
+        for open in ["a-wal", "a"] {
+            let held = fs::OpenOptions::new().read(true).share_mode(1).open(file(open)).unwrap();
+            assert!(rename_database(&file("a"), &file("b")).is_err());
+            drop(held);
+        }
+        assert_eq!((read("a"), read("a-wal"), read("b")), ("a".into(), "waits".into(), "old".into()));
+        rename_database(&file("a"), &file("b")).unwrap();
+        assert_eq!((read("b"), read("b-wal")), ("a".into(), "waits".into()));
     }
 
     #[test]
