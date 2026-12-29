@@ -26,6 +26,10 @@ pub(super) fn likely_size(native: bool, source: &Source, shown: Option<(u32, u32
 /// What the settings and the encoder say about the size of a video.
 #[derive(Clone, Copy)]
 pub(super) struct Sizing {
+    /// The screen the source is on, if it is a window.
+    pub(super) screen: Option<(u32, u32)>,
+    /// The source is a window with a title bar. Nothing stretches that.
+    pub(super) in_window: bool,
     /// As large as the source.
     pub(super) native: bool,
     /// Enlarge a small source to the preset. Only for measuring.
@@ -38,14 +42,22 @@ pub(super) struct Sizing {
 
 impl Sizing {
     pub(super) fn video(&self, source: (u32, u32)) -> (u32, u32) {
+        let source = self.screen.filter(|screen| fills(source, *screen)).unwrap_or(source);
         if self.native {
             within(self.longest, source)
         } else if self.upscale {
             self.preset
         } else {
-            fit(self.preset, source)
+            fit(self.preset, source, !self.in_window)
         }
     }
+}
+
+/// Windows says of a game that fills the screen that it is a line or two smaller while another
+/// window is in front. A video of that size would blur the game from then on.
+fn fills(source: (u32, u32), screen: (u32, u32)) -> bool {
+    let missing = |source: u32, screen: u32| screen.checked_sub(source).is_some_and(|missing| missing <= 4);
+    missing(source.0, screen.0) && missing(source.1, screen.1)
 }
 
 /// The longest side a codec can have on today's graphics cards.
@@ -93,7 +105,7 @@ pub(super) fn area_video_size(native: bool, preset: (u32, u32), area: (u32, u32)
 
 /// Wide sources (3:2, 16:10, 21:9) keep their shape, and so do upright ones.
 /// What is between them, such as 4:3, gets that of the preset: many play it
-/// stretched over a 16:9 screen.
+/// stretched over a 16:9 screen. Not in a window, though.
 pub(super) fn keeps_shape(source: (u32, u32)) -> bool {
     const NARROWEST: f64 = 1.49;
     let shape = f64::from(source.0) / f64::from(source.1.max(1));
@@ -137,10 +149,14 @@ fn pixels((width, height): (u32, u32)) -> u64 {
     u64::from(width) * u64::from(height)
 }
 
-/// The largest size within `preset` that does not enlarge the source.
-pub(super) fn fit(preset: (u32, u32), source: (u32, u32)) -> (u32, u32) {
+/// The largest size within `preset` that does not enlarge the source. If that is `stretched`
+/// over the screen, it gets as wide as it looks there, so that no line is lost.
+pub(super) fn fit(preset: (u32, u32), source: (u32, u32), stretched: bool) -> (u32, u32) {
     let preset = turned_like(source, preset);
-    if source.1 > 0 && keeps_shape(source) {
+    let has_its_shape = same_shape(source, preset, 0.01);
+    // A few pixels more or less are no reason to scale, which would only blur it.
+    let as_it_is = has_its_shape && source.0 <= preset.0 && source.1 <= preset.1;
+    if source.1 > 0 && (as_it_is || keeps_shape(source) || !stretched && !has_its_shape) {
         let (w, h) = (f64::from(source.0), f64::from(source.1));
         let most = (f64::from(preset.0) / w).min(f64::from(preset.1) / h);
         // Some encoders take nothing smaller than 146.
@@ -149,12 +165,11 @@ pub(super) fn fit(preset: (u32, u32), source: (u32, u32)) -> (u32, u32) {
         return (size(w), size(h));
     }
     // From here on in the shape of the preset.
-    if source.0 == 0 || source.1 == 0 || (preset.0 <= source.0 && preset.1 <= source.1) {
+    if source.0 == 0 || source.1 == 0 {
         return preset;
     }
     let [pw, ph, sw, sh] = [preset.0, preset.1, source.0, source.1].map(u64::from);
-    let (width, height) =
-        if sw * ph <= sh * pw { (sw, ph * sw / pw.max(1)) } else { (pw * sh / ph.max(1), sh) };
-    let (width, height) = even((width as u32, height as u32));
+    let (width, height) = if sw * ph <= sh * pw { (pw * sh / ph.max(1), sh) } else { (sw, ph * sw / pw.max(1)) };
+    let (width, height) = even((width.min(pw) as u32, height.min(ph) as u32));
     (width.max(2), height.max(2))
 }

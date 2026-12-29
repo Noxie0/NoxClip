@@ -75,7 +75,7 @@ use sizes::*;
 use stage::*;
 
 use crate::enhance::GpuEffect;
-use crate::game_detector::{is_window_alive, monitor_for_hwnd, monitor_size_of};
+use crate::game_detector::{has_title_bar, is_window_alive, monitor_for_hwnd, monitor_size_of};
 use crate::read_text::built_in::Area;
 use crate::screenshot::{begin_readback, FrameSender, GpuReadback, ReadbackPoll};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -156,7 +156,14 @@ impl GpuCapturePipeline {
         let codec = choose_supported_codec(cfg.video.codec, hw);
         let native = cfg.video.resolution.is_native();
         let preset = cfg.video.resolution.resolved_dimensions((1920, 1080));
-        let mut sizing = Sizing { native, upscale: source.upscale, preset, longest: longest_side(codec) };
+        let mut sizing = Sizing {
+            screen: source.window.and_then(monitor_size_of),
+            in_window: source.window.is_some_and(has_title_bar),
+            native,
+            upscale: source.upscale,
+            preset,
+            longest: longest_side(codec),
+        };
         // Without its window a game would have the size of the screen.
         let is_there = source.window.is_none_or(is_window_alive);
         let shown = sources.size();
@@ -492,13 +499,16 @@ mod tests {
     #[test]
     fn video_sizes() {
         let full_hd = (1920, 1080);
+        let fit = |preset, source| sizes::fit(preset, source, true);
         assert_eq!(fit(full_hd, (2560, 1440)), full_hd);
         assert_eq!(fit(full_hd, (1280, 720)), (1280, 720));
-        assert_eq!(fit(full_hd, (1600, 1200)), (1600, 900));
         assert_eq!(fit(full_hd, (0, 0)), full_hd);
         assert_eq!(fit(full_hd, (1, 1)), (2, 2));
         assert_eq!(fit((1280, 720), (1366, 768)), (1280, 720), "nearly 16:9");
-        let sizing = |native, upscale| Sizing { native, upscale, preset: full_hd, longest: 4096 };
+        for sharp in [(1366, 768), (1360, 768), (1920, 1078), (1912, 1080)] {
+            assert_eq!(fit(full_hd, sharp), sharp, "not scaled by a few pixels");
+        }
+        let sizing = |native, upscale| Sizing { screen: None, in_window: false, native, upscale, preset: full_hd, longest: 4096 };
         assert_eq!(sizing(true, false).video((1366, 768)), (1366, 768));
         assert_eq!(sizing(false, true).video((1366, 768)), full_hd);
         assert_eq!(sizing(false, true).video((3440, 1440)), full_hd);
@@ -507,7 +517,14 @@ mod tests {
 
     #[test]
     fn native_stays_within_what_the_encoder_takes() {
-        let native = |codec| Sizing { native: true, upscale: false, preset: (1920, 1080), longest: longest_side(codec) };
+        let native = |codec| Sizing {
+            screen: None,
+            in_window: false,
+            native: true,
+            upscale: false,
+            preset: (1920, 1080),
+            longest: longest_side(codec),
+        };
         let (h264, hevc) = (native(VideoCodec::H264), native(VideoCodec::Hevc));
         assert_eq!(h264.video((5120, 1440)), (4096, 1152));
         assert_eq!(h264.video((1440, 5120)), (1152, 4096));
@@ -519,6 +536,7 @@ mod tests {
     #[test]
     fn wide_sources_keep_their_shape() {
         let full_hd = (1920, 1080);
+        let fit = |preset, source| sizes::fit(preset, source, true);
         assert_eq!(fit(full_hd, (2560, 1600)), (1728, 1080));
         assert_eq!(fit(full_hd, (1280, 800)), (1280, 800), "never enlarged");
         assert_eq!(fit(full_hd, (2160, 1440)), (1620, 1080));
@@ -527,14 +545,50 @@ mod tests {
         assert_eq!(fit(full_hd, (5120, 1440)), (1920, 540));
         assert_eq!(fit((1280, 720), (3000, 240)), (1280, 146), "large enough for encoders");
         assert_eq!(fit((1280, 720), (250, 100)), (364, 146), "and in its shape");
-        // Narrow ones are stretched as before.
-        assert_eq!(fit(full_hd, (1440, 1080)), (1440, 810));
-        assert_eq!(fit(full_hd, (1280, 1024)), (1280, 720));
+    }
+
+    #[test]
+    fn narrow_ones_are_stretched_and_lose_no_line() {
+        let full_hd = (1920, 1080);
+        let fit = |preset, source| sizes::fit(preset, source, true);
+        assert_eq!(fit(full_hd, (1440, 1080)), full_hd);
+        assert_eq!(fit(full_hd, (1280, 960)), (1706, 960));
+        assert_eq!(fit(full_hd, (1280, 1024)), (1820, 1024));
+        assert_eq!(fit(full_hd, (1600, 1200)), full_hd);
+        assert_eq!(fit((1280, 720), (1440, 1080)), (1280, 720));
+    }
+
+    #[test]
+    fn a_window_is_never_stretched() {
+        let full_hd = (1920, 1080);
+        let fit = |preset, source| sizes::fit(preset, source, false);
+        assert_eq!(fit(full_hd, (1000, 800)), (1000, 800));
+        assert_eq!(fit(full_hd, (1720, 1392)), (1334, 1080), "half of a 21:9 screen");
+        assert_eq!(fit(full_hd, (1920, 1032)), (1920, 1032));
+        assert_eq!(fit(full_hd, (2560, 1440)), full_hd);
+        assert_eq!(fit((1280, 720), (1366, 768)), (1280, 720), "nearly 16:9");
+        assert_eq!(fit(full_hd, (0, 0)), full_hd);
+    }
+
+    #[test]
+    fn a_game_that_fills_the_screen_is_as_large_as_the_screen() {
+        let full_hd = (1920, 1080);
+        for native in [false, true] {
+            let on = |screen| Sizing { screen: Some(screen), in_window: false, native, upscale: false, preset: full_hd, longest: 8192 };
+            for source in [(1920, 1078), (1918, 1078), full_hd] {
+                assert_eq!(on(full_hd).video(source), full_hd, "{source:?}");
+                assert!(!needs_new_video(native, full_hd, on(full_hd).video(source)));
+            }
+            assert_eq!(on(full_hd).video((1920, 1032)), (1920, 1032), "beside the taskbar");
+            assert_eq!(on((1280, 720)).video((1276, 716)), (1280, 720));
+            assert_eq!(on((1280, 800)).video(full_hd), full_hd, "larger than its screen");
+        }
     }
 
     #[test]
     fn an_upright_screen_gives_an_upright_video() {
         let full_hd = (1920, 1080);
+        let fit = |preset, source| sizes::fit(preset, source, true);
         assert_eq!(fit(full_hd, (1080, 1920)), (1080, 1920));
         assert_eq!(fit(full_hd, (1440, 2560)), (1080, 1920));
         assert_eq!(fit((1280, 720), (1080, 1920)), (720, 1280));
@@ -565,7 +619,7 @@ mod tests {
         let full_hd = (1920, 1080);
         // From full screen to a window, on a 4K screen too.
         for source in [(1920, 1032), (3840, 2090), (3440, 1400), (1280, 720)] {
-            assert!(keeps_size(full_hd, fit(full_hd, source)), "{source:?}");
+            assert!(keeps_size(full_hd, fit(full_hd, source, false)), "{source:?}");
         }
         assert!(keeps_size((1600, 900), full_hd));
         assert!(!keeps_size((640, 400), full_hd), "a small start window");

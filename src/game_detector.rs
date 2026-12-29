@@ -28,8 +28,8 @@ use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVE
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
     GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindow, IsWindowVisible,
-    EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-    WS_EX_TOOLWINDOW,
+    EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GWL_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    WS_CAPTION, WS_EX_TOOLWINDOW,
 };
 
 use crate::win_ffi::{monitor_rect, window_pid};
@@ -244,6 +244,13 @@ pub fn choose_capture_game(
 pub fn is_window_alive(hwnd: isize) -> bool {
     // SAFETY: made for handles that may be gone.
     unsafe { IsWindow(HWND(hwnd as *mut c_void)) }.as_bool()
+}
+
+/// Not a game that fills the screen.
+pub fn has_title_bar(hwnd: isize) -> bool {
+    // SAFETY: only reads; a window that is gone has no style.
+    let style = unsafe { GetWindowLongPtrW(HWND(hwnd as *mut c_void), GWL_STYLE) } as u32;
+    style & WS_CAPTION.0 == WS_CAPTION.0
 }
 
 /// The screen a window is mostly on, or the nearest one.

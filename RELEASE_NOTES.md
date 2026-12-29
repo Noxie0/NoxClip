@@ -24,6 +24,8 @@ Cloud storage, custom frame rates and a snipping tool.
 - Browser and other apps recorded on the Game Audio track
 - Recording split into several videos when a game changes its resolution
 - Blurry clips from games that start in a small window
+- Lower clip quality with stretched 4:3 resolutions
+- Distorted clips of some games in a window
 - Instant replay turning itself back on after a restart
 - Clips without sound on some PCs
 - Phone videos shown sideways
