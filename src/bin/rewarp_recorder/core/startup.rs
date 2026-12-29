@@ -103,25 +103,31 @@ struct Opened {
 /// Gives a database another name, with what waits to be written into it.
 /// Replaces the one that has it. After an error it is where it was.
 fn rename_database(from: &Path, to: &Path) -> std::io::Result<()> {
-    let waiting = |database: &Path| {
+    let beside = |database: &Path, ending: &str| {
         let mut name = database.as_os_str().to_owned();
-        name.push("-wal");
+        name.push(ending);
         std::path::PathBuf::from(name)
     };
     let was_there = |done: std::io::Result<()>| match done {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         done => done.map(|()| true),
     };
-    let (waits, place) = (waiting(from), waiting(to));
-    // First, because without it the newest changes would be lost. And that of
-    // another database would be written into this one.
-    was_there(fs::remove_file(&place))?;
-    let moved = was_there(fs::rename(&waits, &place))?;
-    fs::rename(from, to).inspect_err(|_| {
-        if moved {
-            let _ = fs::rename(&place, &waits);
-        }
-    })
+    let (waits, place, aside) = (beside(from, "-wal"), beside(to, "-wal"), beside(to, "-wal.old"));
+    // That of the other database would be written into this one. It belongs to
+    // the one that is replaced, so it stays until that has happened.
+    let had = was_there(fs::rename(&place, &aside))?;
+    // Before the database, because without it the newest changes would be lost.
+    let done = was_there(fs::rename(&waits, &place)).and_then(|moved| {
+        fs::rename(from, to).inspect_err(|_| {
+            if moved {
+                let _ = fs::rename(&place, &waits);
+            }
+        })
+    });
+    if had {
+        let _ = if done.is_ok() { fs::remove_file(&aside) } else { fs::rename(&aside, &place) };
+    }
+    done
 }
 
 /// Opens the clip list. A damaged one is put aside, and if there is no way to
@@ -235,21 +241,19 @@ mod tests {
         let dir = TestDir::new();
         let file = |name: &str| dir.path().join(name);
         let read = |name: &str| fs::read_to_string(file(name)).unwrap();
-        for (name, text) in [("a", "a"), ("a-wal", "waits"), ("b", "old")] {
+        let all = [("a", "a"), ("a-wal", "waits"), ("b", "old"), ("b-wal", "waits for old")];
+        for (name, text) in all {
             fs::write(file(name), text).unwrap();
         }
-        // Something is in the way of it, it is open somewhere, or the database is.
-        fs::create_dir(file("b-wal")).unwrap();
-        assert!(rename_database(&file("a"), &file("b")).is_err());
-        fs::remove_dir(file("b-wal")).unwrap();
-        for open in ["a-wal", "a"] {
+        for (open, _) in all {
             let held = fs::OpenOptions::new().read(true).share_mode(1).open(file(open)).unwrap();
-            assert!(rename_database(&file("a"), &file("b")).is_err());
+            assert!(rename_database(&file("a"), &file("b")).is_err(), "{open} is open somewhere");
             drop(held);
+            assert_eq!(all.map(|(name, _)| read(name)), all.map(|(_, text)| text), "nothing was changed");
         }
-        assert_eq!((read("a"), read("a-wal"), read("b")), ("a".into(), "waits".into(), "old".into()));
         rename_database(&file("a"), &file("b")).unwrap();
         assert_eq!((read("b"), read("b-wal")), ("a".into(), "waits".into()));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]
