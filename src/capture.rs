@@ -4,6 +4,7 @@
 //! Nothing here repairs a lost device. Calls then fail quietly, no more
 //! packets come out, and the recorder opens a new pipeline.
 
+mod asked;
 mod encoder;
 mod hardware;
 mod laps;

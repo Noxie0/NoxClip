@@ -4,6 +4,7 @@
 //! seen. Exclusive full screen bypasses Windows' window pictures: then they
 //! are black or stop, and the screen is copied until the game leaves that mode.
 
+use super::asked::Asked;
 use super::hardware::other_card_showing;
 use super::surface::{is_hdr_by, BlackCheck, TURNED};
 use super::*;
@@ -40,6 +41,7 @@ pub(super) struct Sources {
     cursor: bool,
     hdr: bool,
     full_screen: FullScreen,
+    asked: Asked,
     health: Health,
     black: BlackCheck,
     next_black_check: i64,
@@ -125,6 +127,7 @@ impl Sources {
             cursor,
             hdr,
             full_screen: FullScreen::default(),
+            asked: Asked::new(d3d_full_screen),
             health: Health::new(now),
             black: BlackCheck::default(),
             next_black_check: now,
@@ -171,8 +174,11 @@ impl Sources {
     ) -> Option<T> {
         let now = qpc_now_100ns();
         let in_front = is_in_front(self.window, GetForegroundWindow().0 as isize);
-        let full = self.full_screen.check(now, in_front, d3d_full_screen);
-        lap("asking about full screen");
+        let full = self.full_screen.check(in_front, self.asked.answer());
+        if in_front && self.full_screen.ask_now(now) {
+            self.asked.ask();
+        }
+        lap("the window in front");
         self.switch_if_needed(now, seen_any, in_front, full);
         lap("changing the source");
 
@@ -323,28 +329,37 @@ fn copy_ends(still_full: bool, gave_up: bool) -> Option<CopyEnd> {
 struct FullScreen {
     on: bool,
     nos: u32,
-    next_check: Option<i64>,
+    next_question: Option<i64>,
 }
 
 impl FullScreen {
-    fn check(&mut self, now: i64, in_front: bool, ask_windows: impl FnOnce() -> bool) -> bool {
+    /// `answer`: what Windows said since the last call.
+    fn check(&mut self, in_front: bool, answer: Option<bool>) -> bool {
         if !in_front {
             *self = Self::default();
             return false;
         }
-        // Asking costs a little, so not at every picture.
-        if self.next_check.is_some_and(|at| now < at) {
-            return self.on;
-        }
-        self.next_check = Some(now + FULL_SCREEN_CHECK_EVERY);
-        if ask_windows() {
-            self.on = true;
-            self.nos = 0;
-        } else if self.on {
-            self.nos += 1;
-            self.on = self.nos <= IGNORED_NOS;
+        match answer {
+            Some(true) => {
+                self.on = true;
+                self.nos = 0;
+            }
+            Some(false) if self.on => {
+                self.nos += 1;
+                self.on = self.nos <= IGNORED_NOS;
+            }
+            _ => {}
         }
         self.on
+    }
+
+    /// Asking costs a little, so not at every picture.
+    fn ask_now(&mut self, now: i64) -> bool {
+        if self.next_question.is_some_and(|at| now < at) {
+            return false;
+        }
+        self.next_question = Some(now + FULL_SCREEN_CHECK_EVERY);
+        true
     }
 }
 
@@ -648,19 +663,30 @@ mod tests {
     #[test]
     fn full_screen_ignores_three_nos() {
         let mut full = FullScreen::default();
-        let step = FULL_SCREEN_CHECK_EVERY;
-        assert!(!full.check(0, true, || false));
-        assert!(full.check(step, true, || true));
-        // Not asked again before its time.
-        assert!(full.check(step + 1, true, || panic!("asked too early")));
-        for i in 2..5 {
-            assert!(full.check(i * step, true, || false));
+        assert!(!full.check(true, None) && !full.check(true, Some(false)));
+        assert!(full.check(true, Some(true)));
+        for _ in 0..3 {
+            assert!(full.check(true, None), "no answer changes nothing");
+            assert!(full.check(true, Some(false)));
         }
-        assert!(!full.check(5 * step, true, || false));
+        assert!(!full.check(true, Some(false)));
         // Another window in front ends it at once.
-        assert!(full.check(6 * step, true, || true));
-        assert!(!full.check(6 * step + 1, false, || true));
-        assert!(full.check(6 * step + 2, true, || true));
+        assert!(full.check(true, Some(true)));
+        assert!(!full.check(false, Some(true)));
+        assert!(!full.check(true, None));
+        assert!(full.check(true, Some(true)));
+    }
+
+    #[test]
+    fn windows_is_not_asked_for_every_picture() {
+        let mut full = FullScreen::default();
+        let step = FULL_SCREEN_CHECK_EVERY;
+        assert!(full.ask_now(7));
+        assert!(!full.ask_now(8) && !full.ask_now(6 + step));
+        assert!(full.ask_now(7 + step));
+        // Back in front: at once.
+        full.check(false, None);
+        assert!(full.ask_now(8 + step));
     }
 
     #[test]

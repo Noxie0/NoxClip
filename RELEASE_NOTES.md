@@ -27,6 +27,7 @@ Cloud storage, custom frame rates and a snipping tool.
 - Blurry or distorted clips of some games
 - Recording split into several videos when a game changes its resolution
 - Desktop recorded for 15 seconds after the game closes
+- Stutter in clips when a game enters or leaves full screen
 - Clips lost when Windows shuts down while they are saved
 - Two clips deleted by a double-click on Delete
 - Clips in folders missing from search in Library
