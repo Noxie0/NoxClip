@@ -51,7 +51,7 @@ impl Choice {
     pub(super) fn point(&mut self, at: POINT) {
         self.pointer = at;
         if let Some(from) = self.pressed {
-            self.drawing |= self.shape == Shape::Area && ((at.x - from.x).abs() >= DRAWN || (at.y - from.y).abs() >= DRAWN);
+            self.drawing |= self.shape == Shape::Area && moved(from, at);
         }
     }
 
@@ -104,8 +104,18 @@ impl Choice {
     }
 }
 
+/// The mouse went from one to the other on purpose.
+pub(super) fn moved(from: POINT, to: POINT) -> bool {
+    (to.x - from.x).abs() >= DRAWN || (to.y - from.y).abs() >= DRAWN
+}
+
 fn holds(area: &RECT, at: POINT) -> bool {
     (area.left..area.right).contains(&at.x) && (area.top..area.bottom).contains(&at.y)
+}
+
+/// Just large enough for the two.
+pub(super) fn both(a: RECT, b: RECT) -> RECT {
+    RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) }
 }
 
 /// The part both have, if any.

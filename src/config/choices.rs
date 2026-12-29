@@ -86,6 +86,16 @@ choices! {
 }
 
 choices! {
+    /// How the bar looks while a screenshot is taken.
+    SnipBar {
+        /// A button for everything.
+        Full = "Full",
+        /// What belongs together is in a menu.
+        Small = "Compact",
+    }
+}
+
+choices! {
     /// Everything a hotkey can be set for.
     Hotkey {
         SaveClip = "Save clip",

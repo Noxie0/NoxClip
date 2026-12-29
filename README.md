@@ -38,7 +38,7 @@ TikTok and Shorts in one click.
 Press <kbd>F7</kbd> and pick an area, a window or the whole screen. Take a picture, record it, or
 copy the text in it. If you like, it opens with <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> too.
 
-<img src="docs/images/snipping-tool.png" alt="The snipping tool: a small bar at the top, and a window marked in green" width="100%" />
+<img src="docs/images/snipping-tool.png" alt="The snipping tool: a bar with photo, video and copy text, and a window marked in green" width="100%" />
 
 ### Photo editor
 

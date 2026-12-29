@@ -11,6 +11,7 @@ mod last;
 mod overlay;
 mod popup;
 mod sheet;
+mod tip;
 mod tool;
 mod waiting;
 
@@ -22,7 +23,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rewarp::audio::{play, Chime};
-use rewarp::config::ScreenshotCard;
+use rewarp::config::{ScreenshotCard, SnipBar};
 use rewarp::library::StorageWarning;
 use rewarp::screenshot::app::Wish;
 use rewarp::screenshot::{
@@ -295,7 +296,7 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
     let scales = screens.iter().map(|r| (from_all(r), scale_at(middle(r)).0)).collect();
     let screens = screens.iter().map(from_all).collect();
     let choice = choice::Choice::new(from_all(&all), &windows, screens, POINT { x: at.x - all.left, y: at.y - all.top });
-    let overlay = overlay::Overlay::new(&frozen, choice, scale_at(at).0)?.starting_with(chosen).with_scales(scales);
+    let overlay = overlay::Overlay::new(&frozen, choice, scale_at(at).0)?.in_style(look.bar == SnipBar::Small).starting_with(chosen).with_scales(scales);
     // SAFETY: only asks.
     let front = unsafe { GetForegroundWindow() };
     rewarp::log::info("screenshot", &format!("bar opens after {} ms", asked.elapsed().as_millis()));
@@ -554,7 +555,7 @@ mod tests {
     }
 
     /// As Windows would show it over a lighter desktop.
-    fn on_grey((all, pixels): (RECT, Vec<u8>)) -> RawFrame {
+    pub(super) fn on_grey((all, pixels): (RECT, Vec<u8>)) -> RawFrame {
         let bgra = pixels.chunks_exact(4).flat_map(|p| [0, 1, 2, 3].map(|c| if c == 3 { 255 } else { p[c] + ((255 - u32::from(p[3])) * 120 / 255) as u8 })).collect();
         RawFrame { width: all.right as u32, height: all.bottom as u32, bgra }
     }
@@ -574,7 +575,7 @@ mod tests {
         let at: Vec<i32> = std::env::var("REWARP_WINDOW").unwrap_or_default().split(',').filter_map(|n| n.parse().ok()).collect();
         let [left, top, right, bottom] = at.try_into().unwrap_or([200, 150, 900, 600]);
         let window = RECT { left, top, right, bottom };
-        for (name, scale, draw) in [("window", 1.0, false), ("area", 1.0, true), ("large", 1.5, false)] {
+        for (name, scale, draw) in [("window", 1.0, false), ("area", 1.0, true), ("large", 1.5, false), ("moved", 1.0, false)] {
             let mut choice = choice::Choice::new(whole, &[window], vec![whole], POINT { x: (left + right) / 2, y: (top + bottom) / 2 });
             if !draw {
                 choice.set_shape(choice::Shape::Window);
@@ -584,7 +585,12 @@ mod tests {
             }
             let mut overlay = overlay::Overlay::new(&frame, choice, scale).unwrap();
             if name == "large" {
-                overlay.open_menu();
+                overlay = overlay.in_style(true);
+                overlay.open_menu(bar::Menu::Kind);
+            }
+            if name == "moved" {
+                overlay.drag_bar(POINT { x: 400, y: h as i32 - 60 });
+                overlay.open_menu(bar::Menu::Delay);
             }
             let start = std::time::Instant::now();
             overlay.compose(whole);

@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use egui::Ui;
-use rewarp::config::{ScreenshotCard, ScreenshotSettings};
+use rewarp::config::{ScreenshotCard, ScreenshotSettings, SnipBar};
 use rewarp::read_text::{self, Stand};
 use rewarp::screenshot::app;
 use rewarp::ui_kit::theme::color;
@@ -20,6 +20,14 @@ const SECONDS: [(u32, &str); 3] = [(3, "3 s"), (5, "5 s"), (10, "10 s")];
 pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     card(ui, "Capture", |ui| {
         default_app_row(ui, now);
+        divider(ui);
+        row(ui, "Toolbar", tr_ui("The bar at the top while you take a screenshot."), |ui| {
+            let options = SnipBar::ALL.map(|b| (b, b.label()));
+            if let Some(chosen) = kit::segmented(ui, "snip_bar", &options, state.snapshot.config.screenshots.bar) {
+                state.snapshot.config.screenshots.bar = chosen;
+                commit(state, now);
+            }
+        });
         divider(ui);
         switch(ui, state, now, "Show mouse cursor", "Shows your cursor in the screenshot.", |s| &mut s.pointer);
     });

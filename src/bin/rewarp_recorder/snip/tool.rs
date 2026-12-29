@@ -1,5 +1,6 @@
 //! The window of the snipping tool, which the Start menu opens. "New" freezes the screen;
-//! what to make, what to take and a delay can be chosen before. The key does without it.
+//! what to make, what to take and a delay can be chosen before. All in one line of icons, whose
+//! names appear when the pointer rests on them. The key does without the window.
 
 use std::cell::RefCell;
 use std::mem::size_of;
@@ -18,7 +19,7 @@ use windows::Win32::Graphics::Dwm::{
     DwmFlush, DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE,
     DWMWINDOWATTRIBUTE,
 };
-use windows::Win32::Graphics::Gdi::{BeginPaint, BitBlt, EndPaint, InvalidateRect, DT_CENTER, DT_LEFT, PAINTSTRUCT, SRCCOPY};
+use windows::Win32::Graphics::Gdi::{BeginPaint, BitBlt, ClientToScreen, EndPaint, InvalidateRect, DT_CENTER, DT_LEFT, PAINTSTRUCT, SRCCOPY};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
@@ -30,8 +31,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::super::core::{hold, Core};
 use super::super::lifecycle::{catching, Claim};
-use super::bar::{Bar, Button, Look, Take, APART, BACK, GROOVE, HIGH, HOW, ICON, KINDS, LIME, MUTED, PLACES};
+use super::bar::{Bar, Button, Look, Take, BACK, GROOVE, HOW, KINDS, LIME, PLACES, RIM, TEXT};
 use super::choice::Shape;
+use super::tip::Tip;
 use super::{card, last, scale_at, snip, tell_failure, Film, Made, SNIPPING};
 
 /// Setup looks for it too. Tests must not find the one of the user.
@@ -43,12 +45,19 @@ const NEW: u32 = WM_APP + 1;
 const TO_FRONT: u32 = WM_APP + 2;
 
 /// In points.
-const MARGIN: f32 = 12.0;
-const NEW_WIDE: f32 = 84.0;
-const DELAY_WIDE: f32 = 66.0;
-const HINT: f32 = 32.0;
-/// Between the icon and the word of "New".
+const MARGIN: f32 = 8.0;
+const HIGH: f32 = 34.0;
+const APART: f32 = 8.0;
+const NEW_WIDE: f32 = 74.0;
+const ICON_WIDE: f32 = 34.0;
+const DELAY_WIDE: f32 = 58.0;
+/// The plus sign, and from there to the word.
+const SIGN: f32 = 16.0;
 const BESIDE: f32 = 5.0;
+
+/// How long the pointer rests on something, in milliseconds, before its name appears.
+const RESTS: u32 = 400;
+const TIP: usize = 1;
 
 /// How long one can wait, in seconds. Each click on the delay takes the next one.
 const WAITS: [u32; 4] = [0, 3, 5, 10];
@@ -68,22 +77,27 @@ struct Places {
     size: (i32, i32),
     grooves: [RECT; 2],
     parts: Vec<(Part, RECT)>,
-    hint: RECT,
 }
 
 impl Places {
-    /// One row, and a line of words below it.
     fn new(bar: &Bar) -> Self {
-        let [margin, gap, high, hint] = [MARGIN, APART, HIGH, HINT].map(|points| bar.px(points));
-        let place = |left: i32, wide: f32| RECT { left, top: margin, right: left + bar.px(wide), bottom: margin + high };
-        let new = place(margin, NEW_WIDE);
-        let (kinds, first) = bar.group(new.right + gap, margin, KINDS);
-        let (places, second) = bar.group(kinds.right + gap, margin, PLACES);
-        let delay = place(places.right + gap, DELAY_WIDE);
-        let choices = first.into_iter().chain(second).chain([(Button::Delay, delay)]);
-        let parts = std::iter::once((Part::New, new)).chain(choices.map(|(button, place)| (Part::Choice(button), place))).collect();
-        let hint = RECT { left: 0, top: margin + high, right: delay.right + margin, bottom: margin + high + hint };
-        Self { size: (hint.right, hint.bottom), grooves: [kinds, places], parts, hint }
+        let [margin, gap, high, rim, icon] = [MARGIN, APART, HIGH, RIM, ICON_WIDE].map(|points| bar.px(points));
+        let place = |left: i32, wide: i32| RECT { left, top: margin, right: left + wide, bottom: margin + high };
+        let new = place(margin, bar.px(NEW_WIDE));
+        let mut parts = vec![(Part::New, new)];
+        // Side by side in their groove.
+        let mut group = |left: i32, buttons: [Button; 3]| {
+            for (n, button) in buttons.into_iter().enumerate() {
+                let all = place(left + rim + icon * n as i32, icon);
+                parts.push((Part::Choice(button), RECT { top: all.top + rim, bottom: all.bottom - rim, ..all }));
+            }
+            place(left, rim * 2 + icon * buttons.len() as i32)
+        };
+        let kinds = group(new.right + gap, KINDS);
+        let places = group(kinds.right + gap, PLACES);
+        let delay = place(places.right + gap, bar.px(DELAY_WIDE));
+        parts.push((Part::Choice(Button::Delay), delay));
+        Self { size: (delay.right + margin, high + margin * 2), grooves: [kinds, places], parts }
     }
 }
 
@@ -104,6 +118,8 @@ struct Tool {
     /// The key that does the same, if the recorder listens to it.
     key: String,
     under: Option<Part>,
+    /// The name of it, once the pointer rests there.
+    tip: Option<Tip>,
     /// "New" is held down.
     held: bool,
     /// A screenshot or a recording is being made.
@@ -115,11 +131,11 @@ struct Tool {
 
 impl Tool {
     fn new(scale: f32, (take, shape): (Take, Shape), key: String) -> Result<Self, String> {
-        let bar = Bar::new(scale);
+        let bar = Bar::new(scale, false);
         let places = Places::new(&bar);
         let canvas = Canvas::new(places.size.0, places.size.1)?;
         let mut tool =
-            Self { bar, canvas, places, scale, take, shape, wait: 0, key, under: None, held: false, busy: false, in_front: true, asks: None };
+            Self { bar, canvas, places, scale, take, shape, wait: 0, key, under: None, tip: None, held: false, busy: false, in_front: true, asks: None };
         tool.compose();
         Ok(tool)
     }
@@ -150,23 +166,26 @@ impl Tool {
                 let next = WAITS.into_iter().find(|secs| *secs > self.wait);
                 self.wait = next.unwrap_or(0);
             }
-            Button::Wait(_) | Button::Close => {}
+            _ => {}
         }
         last::keep((self.take, self.shape));
     }
 
-    /// What the button under the pointer is, or what to do.
-    fn hint(&self) -> String {
-        if let Some(Part::Choice(button)) = self.under {
-            return button.name().to_owned();
+    /// What it is called, which appears beside it.
+    fn name(&self, part: Part) -> String {
+        match part {
+            Part::New => {
+                let what = match self.take {
+                    Take::Photo => "New screenshot",
+                    Take::Video => "New recording",
+                    Take::Text => "Copy text from the screen",
+                };
+                if self.key.is_empty() { what.to_owned() } else { format!("{what} ({})", self.key) }
+            }
+            Part::Choice(Button::Delay) if self.wait > 0 => format!("Delay: {} seconds", self.wait),
+            Part::Choice(Button::Delay) => "No delay".to_owned(),
+            Part::Choice(button) => button.name().to_owned(),
         }
-        let what = match self.take {
-            Take::Photo => "take a screenshot",
-            Take::Video => "record your screen",
-            Take::Text => "copy text from your screen",
-        };
-        let or = if self.key.is_empty() { String::new() } else { format!(" or {}", self.key) };
-        format!("Press New{or} to {what}")
     }
 
     fn compose(&mut self) {
@@ -176,14 +195,14 @@ impl Tool {
         for groove in self.places.grooves {
             self.canvas.fill(groove, round, GROOVE, 1.0);
         }
-        let look = Look { take: self.take, shape: self.shape, open: false };
+        let look = Look { take: self.take, shape: self.shape, open: None };
         for (part, place) in &self.places.parts {
             let lit = self.under == Some(*part);
             match *part {
                 Part::New => {
                     let back = if self.held && lit { LIME_HELD } else if lit { LIME_LIT } else { LIME };
                     self.canvas.fill(*place, round, back, 1.0);
-                    let (sign, between) = (self.bar.px(ICON), self.bar.px(BESIDE));
+                    let (sign, between) = (self.bar.px(SIGN), self.bar.px(BESIDE));
                     let word = self.canvas.measure("New", &self.bar.font).0;
                     let left = (place.left + place.right - sign - between - word) / 2;
                     let there = RECT { left, right: left + sign, ..*place };
@@ -191,14 +210,20 @@ impl Tool {
                     let there = RECT { left: there.right + between, ..*place };
                     self.canvas.write("New", &self.bar.font, there, DT_LEFT | HOW, ON_LIME);
                 }
-                Part::Choice(Button::Delay) => {
-                    self.bar.worded(&mut self.canvas, Button::Delay, &format!("{} s", self.wait), *place, self.wait > 0, lit);
+                Part::Choice(button) => {
+                    let delay = button == Button::Delay;
+                    let chosen = if delay { self.wait > 0 } else { button.is_chosen(look) };
+                    let ink = self.bar.back(&mut self.canvas, *place, chosen && !delay, lit);
+                    let (icon, font) = self.bar.icon(button);
+                    let there = if delay { RECT { left: place.left + self.bar.px(4.0), right: place.left + self.bar.px(30.0), ..*place } } else { *place };
+                    self.canvas.write(icon, font, there, DT_CENTER | HOW, if chosen { LIME } else { ink });
+                    if delay {
+                        let there = RECT { left: there.right + self.bar.px(2.0), ..*place };
+                        self.canvas.write(&format!("{} s", self.wait), &self.bar.font, there, DT_LEFT | HOW, if chosen { TEXT } else { ink });
+                    }
                 }
-                Part::Choice(button) => self.bar.button(&mut self.canvas, button, *place, button.is_chosen(look), lit),
             }
         }
-        let words = self.hint();
-        self.canvas.write(&words, &self.bar.small, self.places.hint, DT_CENTER | HOW, MUTED);
     }
 }
 
@@ -348,6 +373,7 @@ fn set_look(hwnd: HWND, what: DWMWINDOWATTRIBUTE, value: u32) {
 
 /// At once, and gone from the screen when this returns.
 fn hide(hwnd: HWND) {
+    drop_tip(hwnd);
     set_look(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, 1);
     // SAFETY: the window belongs to this thread.
     unsafe {
@@ -490,9 +516,45 @@ fn pointer(lparam: LPARAM) -> POINT {
 
 /// `under` is what the pointer is on now.
 fn point(hwnd: HWND, under: Option<Part>) {
-    if with_tool(|tool| tool.under != under) == Some(true) {
-        change(hwnd, |tool| tool.under = under);
+    if with_tool(|tool| tool.under != under) != Some(true) {
+        return;
     }
+    change(hwnd, |tool| tool.under = under);
+    // At once when there was one already.
+    let at_once = drop_tip(hwnd);
+    if under.is_some() && at_once {
+        show_tip(hwnd);
+    } else if under.is_some() {
+        // SAFETY: the window belongs to this thread.
+        unsafe { SetTimer(hwnd, TIP, RESTS, None) };
+    }
+}
+
+/// True if there was one.
+fn drop_tip(hwnd: HWND) -> bool {
+    // SAFETY: fails if there is no such timer, which is fine.
+    let _ = unsafe { KillTimer(hwnd, TIP) };
+    // Its window ends after the tool is given back.
+    let tip = with_tool(|tool| tool.tip.take()).flatten();
+    tip.is_some()
+}
+
+/// Says what the pointer rests on.
+fn show_tip(hwnd: HWND) {
+    drop_tip(hwnd);
+    let wanted = with_tool(|tool| {
+        let part = tool.under.filter(|_| !tool.busy)?;
+        let place = tool.places.parts.iter().find(|(p, _)| *p == part)?.1;
+        // Below the window and not in it.
+        Some((tool.name(part), RECT { top: 0, bottom: tool.places.size.1, ..place }, tool.scale))
+    });
+    let Some((words, place, scale)) = wanted.flatten() else { return };
+    let mut corner = POINT::default();
+    // SAFETY: the window belongs to this thread, and the corner outlives the call.
+    let _ = unsafe { ClientToScreen(hwnd, &mut corner) };
+    let place = RECT { left: place.left + corner.x, right: place.right + corner.x, top: place.top + corner.y, bottom: place.bottom + corner.y };
+    let tip = Tip::open(&words, place, scale_at(corner).1, scale).ok();
+    with_tool(|tool| tool.tip = tip);
 }
 
 /// While a screenshot is made, that one comes first.
@@ -533,15 +595,19 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, l
             point(hwnd, with_tool(|tool| tool.at(pointer(lparam))).flatten());
         }
         WM_MOUSELEAVE => point(hwnd, None),
-        WM_LBUTTONDOWN => match with_tool(|tool| tool.at(pointer(lparam))).flatten() {
-            Some(Part::New) => {
-                // SAFETY: the window belongs to this thread.
-                unsafe { SetCapture(hwnd) };
-                change(hwnd, |tool| (tool.held, tool.under) = (true, Some(Part::New)));
+        WM_TIMER if wparam.0 == TIP => show_tip(hwnd),
+        WM_LBUTTONDOWN => {
+            drop_tip(hwnd);
+            match with_tool(|tool| tool.at(pointer(lparam))).flatten() {
+                Some(Part::New) => {
+                    // SAFETY: the window belongs to this thread.
+                    unsafe { SetCapture(hwnd) };
+                    change(hwnd, |tool| (tool.held, tool.under) = (true, Some(Part::New)));
+                }
+                Some(Part::Choice(button)) => change(hwnd, |tool| tool.pick(button)),
+                None => {}
             }
-            Some(Part::Choice(button)) => change(hwnd, |tool| tool.pick(button)),
-            None => {}
-        },
+        }
         WM_LBUTTONUP => {
             let clicked = with_tool(|tool| tool.held && tool.at(pointer(lparam)) == Some(Part::New)) == Some(true);
             // SAFETY: gives up what was taken above.
@@ -566,6 +632,7 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, l
             }
         }
         WM_CLOSE => {
+            drop_tip(hwnd);
             with_tool(|tool| tool.asks = Some(Asks::Close));
             // SAFETY: the window belongs to this thread. A card may still be there for a moment.
             let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
@@ -595,7 +662,7 @@ mod tests {
             let tool = tool(scale);
             let (parts, (width, height)) = (&tool.places.parts, tool.places.size);
             assert_eq!(parts.len(), 8);
-            assert!(width as f32 <= 430.0 * scale && height as f32 <= 80.0 * scale, "{width} x {height}");
+            assert!(width as f32 <= 400.0 * scale && height as f32 <= 51.0 * scale, "{width} x {height}");
             for (i, (part, a)) in parts.iter().enumerate() {
                 assert!(a.left >= 0 && a.right <= width && a.top >= 0 && a.bottom <= height, "{part:?}");
                 assert!(parts[..i].iter().all(|(_, b)| super::super::choice::overlap(*a, *b).is_none()), "{part:?}");
@@ -604,14 +671,23 @@ mod tests {
             // "New" is the largest.
             let new = parts[0].1;
             assert!(parts[1..].iter().all(|(_, r)| r.right - r.left < new.right - new.left));
-            assert_eq!((tool.at(POINT { x: 1, y: 1 }), tool.at(POINT { x: new.left, y: height - 5 })), (None, None));
+            assert_eq!((tool.at(POINT { x: 1, y: 1 }), tool.at(POINT { x: new.left, y: height - 2 })), (None, None));
+            // One line, and what is written in it has room.
+            let middles = parts.iter().map(|(_, r)| r.top + r.bottom).collect::<Vec<_>>();
+            assert!(middles.iter().all(|m| *m == height), "{middles:?} {height}");
+            let wide = |words: &str| tool.canvas.measure(words, &tool.bar.font).0;
+            assert!(wide("New") + tool.bar.px(SIGN + BESIDE + 12.0) <= new.right - new.left);
+            let delay = parts[7].1;
+            assert!(wide("10 s") + tool.bar.px(32.0) <= delay.right - delay.left, "at {scale}");
         }
     }
 
     #[test]
-    fn the_hint_says_what_new_does() {
+    fn everything_has_a_name() {
         let mut tool = tool(1.0);
-        assert_eq!(tool.hint(), "Press New or F7 to take a screenshot");
+        let delay = Part::Choice(Button::Delay);
+        assert_eq!((tool.name(Part::New), tool.name(delay)), ("New screenshot (F7)".into(), "No delay".into()));
+        assert!(tool.places.parts.iter().all(|(part, _)| !tool.name(*part).is_empty()));
         tool.pick(Button::Video);
         tool.pick(Button::Screen);
         tool.pick(Button::Delay);
@@ -620,16 +696,10 @@ mod tests {
         // On another screen nothing of that is lost.
         tool.resize(1.5).unwrap();
         assert_eq!((tool.take, tool.shape, tool.wait, tool.scale), (Take::Video, Shape::Screen, 5, 1.5));
-        assert_eq!(tool.hint(), "Press New or F7 to record your screen");
+        assert_eq!((tool.name(Part::New), tool.name(delay)), ("New recording (F7)".into(), "Delay: 5 seconds".into()));
         tool.key.clear();
-        assert_eq!(tool.hint(), "Press New to record your screen");
-        for button in KINDS {
-            tool.pick(button);
-            let wide = tool.canvas.measure(&tool.hint(), &tool.bar.small).0;
-            assert!(wide < tool.places.size.0);
-        }
-        tool.under = Some(Part::Choice(Button::Text));
-        assert_eq!(tool.hint(), "Copy text");
+        tool.pick(Button::Text);
+        assert_eq!(tool.name(Part::New), "Copy text from the screen");
     }
 
     #[test]

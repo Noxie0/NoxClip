@@ -63,6 +63,8 @@ pub const MIC: &str = glyph::MICROPHONE;
 pub const EXPORT: &str = glyph::EXPORT;
 pub const COMPRESS: &str = glyph::FILE_ARCHIVE;
 pub const MORE: &str = bold::DOTS_THREE;
+/// Where something can be taken hold of and moved.
+pub const GRIP: &str = bold::DOTS_SIX_VERTICAL;
 pub const WARNING: &str = glyph::WARNING;
 pub const CHECK: &str = bold::CHECK;
 pub const CHEVRON_DOWN: &str = bold::CARET_DOWN;
@@ -115,7 +117,7 @@ pub const SHOWN: &str = glyph::EYE;
 pub const HIDDEN: &str = glyph::EYE_SLASH;
 pub const PICK: &str = glyph::EYEDROPPER;
 
-const LINE_ICONS: [&str; 26] = [LINK, FLIP, AREA, ARROW, LINE, SQUARE, CIRCLE, SNAP, DETACH, UNDO, REDO, TURN, FIT, TEXT, FRAME, CLOSE, ADD, MINUS, MORE, CHECK, CHEVRON_DOWN, CHEVRON_UP, BACK, FORWARD, GO, SEARCH];
+const LINE_ICONS: [&str; 27] = [LINK, FLIP, AREA, ARROW, LINE, SQUARE, CIRCLE, SNAP, DETACH, UNDO, REDO, TURN, FIT, TEXT, FRAME, CLOSE, ADD, MINUS, MORE, GRIP, CHECK, CHEVRON_DOWN, CHEVRON_UP, BACK, FORWARD, GO, SEARCH];
 
 /// The font an icon must be drawn with.
 pub fn font(icon: &str, size: f32) -> FontId {
