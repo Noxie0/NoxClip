@@ -114,7 +114,7 @@ fn facts(ctx: &egui::Context, state: &RewarpUiState) -> Facts {
         saving_edit: state.editor_save.is_some(),
         allowed: state.frame.may_close,
         uploading: state.uploads.asked_for() > 0,
-        worth_a_notice: state.link.up
+        worth_a_notice: state.link.works()
             && (snapshot.capture.wanted || snapshot.recording.on)
             && !snapshot.config.app.close_without_notice,
     }

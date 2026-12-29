@@ -26,7 +26,7 @@ impl Layers {
             viewer: state.viewer.clip.is_some(),
             editor: state.editor.is_some(),
             photo: state.photo.is_some() || state.pages.screenshots.is_showing_one(),
-            setup: state.link.up && setup_wanted(state),
+            setup: state.link.works() && setup_wanted(state),
             import: state.import.open,
             rename: state.rename.clip.is_some(),
             close_notice: state.frame.close_notice,
@@ -98,10 +98,14 @@ mod tests {
     fn setup_needs_the_recorder_but_blocks_without_it() {
         let mut state = RewarpUiState::for_tests();
         state.snapshot.config.app.welcomed = false;
+        for (answered, lost) in [(false, false), (true, true)] {
+            (state.link.answered, state.link.lost) = (answered, lost);
+            let open = Layers::of(&state);
+            assert!(!open.setup && open.block_shell(&state));
+        }
+        state.link.lost = false;
+        // A late answer does not close it.
         state.link.up = false;
-        let open = Layers::of(&state);
-        assert!(!open.setup && open.block_shell(&state));
-        state.link.up = true;
         assert!(Layers::of(&state).setup);
         state.snapshot.config.app.welcomed = true;
         let open = Layers::of(&state);

@@ -17,6 +17,9 @@ use rewarp::library::{ClipRecord, ExternalClipSource};
 use super::{RewarpUiState, Waker};
 
 const RESTART_RECORDER_AFTER_SECS: f64 = 10.0;
+/// Before the window says that the recorder is gone. One answer can take 3
+/// seconds on a busy PC, and a recorder that crashed is back sooner.
+const LOST_AFTER_SECS: f64 = 4.0;
 /// Sliders change the settings many times a second; only the end result counts.
 const SETTINGS_SETTLE_SECS: f64 = 0.35;
 
@@ -106,9 +109,15 @@ impl RecorderLink {
     fn connect(first_answer: Option<&RecorderState>, waker: Waker) -> Self {
         let (request_tx, request_rx) = channel::<Outgoing>();
         let (answer_tx, answer_rx) = channel();
+        // At the start it may not run yet.
+        let mut silent = first_answer.is_none();
         thread::spawn(move || {
             for outgoing in request_rx {
                 let result = rewarp::ipc::send_request(&outgoing.request);
+                let was_silent = std::mem::replace(&mut silent, result.is_err());
+                if let (Err(e), false) = (&result, was_silent) {
+                    rewarp::log::warn("ipc", &format!("no answer from the recorder: {e}"));
+                }
                 let answer = outgoing.answered(result);
                 let routine = answer.is_routine();
                 if answer_tx.send(answer).is_err() {
@@ -223,6 +232,7 @@ impl RewarpUiState {
             ctx.request_repaint();
         }
 
+        self.notice_silence(now_secs);
         self.restart_lost_recorder(now_secs);
         self.send_settled_settings(ctx, now_secs);
         self.poll_updates();
@@ -580,6 +590,20 @@ impl RewarpUiState {
             self.forget_all_thumbnails();
         }
         self.show_banner(message, now_secs);
+    }
+
+    pub(super) fn notice_silence(&mut self, now_secs: f64) {
+        let link = &mut self.link;
+        if !link.answered {
+            return;
+        }
+        if !link.up {
+            let since = *link.silent_since.get_or_insert(now_secs);
+            link.lost = now_secs - since >= LOST_AFTER_SECS;
+        } else if let Some(since) = link.silent_since.take() {
+            link.lost = false;
+            rewarp::log::info("ipc", &format!("the recorder answers again after {:.1} s", now_secs - since));
+        }
     }
 
     fn restart_lost_recorder(&mut self, now_secs: f64) {

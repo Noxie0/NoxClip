@@ -10,6 +10,7 @@ Cloud storage, custom frame rates and a snipping tool.
 - Move, minimize and maximize the window while a clip is open
 - Maximize button in Setup and in the first-run setup
 - Help is now in Settings > About
+- Clearer capture status in the top bar and in the tray menu
 - Screenshots with Win + Shift + S no longer start the recorder
 - English only for now
 

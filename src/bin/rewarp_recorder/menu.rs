@@ -76,7 +76,7 @@ impl Status {
             let secs = (unix_now_secs() - start).max(0);
             (format!("Recording {:02}:{:02}", secs / 60, secs % 60), color::RECORD)
         } else if !cfg.replay.on {
-            ("Replay is off".to_owned(), color::WARNING)
+            ("Capture is disabled".to_owned(), color::TEXT_DIM)
         } else if let Some(game) = g.recorded_game() {
             (game.to_owned(), color::ACCENT_DEFAULT)
         } else if desktop {
@@ -501,7 +501,7 @@ mod tests {
         let menus = [
             status("Valorant", color::ACCENT_DEFAULT, false, true),
             status("Recording 01:24", color::RECORD, true, true),
-            status("Replay is off", color::WARNING, false, false),
+            status("Capture is disabled", color::TEXT_DIM, false, false),
         ];
         let mut sheet = image::RgbaImage::from_pixel(1500, 720, image::Rgba([60, 60, 64, 255]));
         for (i, m) in menus.iter().enumerate() {
