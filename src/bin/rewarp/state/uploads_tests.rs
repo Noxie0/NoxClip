@@ -251,6 +251,81 @@ fn what_is_stopped_does_not_come_back() {
 }
 
 #[test]
+fn a_stopped_one_does_not_come_back_as_a_new_one() {
+    let mut stage = Stage::new(None);
+    stage.automatic(200);
+    stage.begins(2);
+    // Asked for as well, one on its way and one that waits.
+    stage.state.upload_clips(&[2, 3], 0.0);
+    stage.state.uploads.stop(&[2, 3]);
+    {
+        let all = stage.state.uploads.shared.lock();
+        assert_eq!((all.kept.wanted.len(), all.kept.unwanted.len()), (0, 2), "at once, the window may close now");
+    }
+    assert_eq!((stage.mark(2), stage.mark(3), stage.state.uploads.asked_for()), (None, None, 0));
+    stage.until(|state| state.uploads.shared.lock().now.is_none());
+    stage.change(|_| {});
+    stage.stays_quiet();
+    // Stopped by mistake, and asked for again before it has let go.
+    stage.state.upload_clips(&[3], 0.0);
+    stage.begins(3);
+    stage.state.uploads.stop(&[3]);
+    stage.state.upload_clips(&[3], 0.0);
+    stage.begins(3);
+    assert!(stage.state.uploads.shared.lock().kept.wanted.contains_key(&3));
+    stage.ends(Ok("3"));
+    stage.until(|state| state.uploads.there().0 == 1);
+}
+
+/// It lets go for a game, and before it has something else happens.
+#[test]
+fn letting_go_for_a_game() {
+    let lets_go = || {
+        let mut stage = Stage::new(None);
+        stage.automatic(300);
+        stage.begins(3);
+        stage.state.uploads.shared.lock().now.as_mut().unwrap().stop = Some(Stop::ForGame);
+        stage
+    };
+
+    // The library is looked through: it is not to go there twice.
+    let mut stage = lets_go();
+    stage.change(|_| {});
+    assert_eq!(stage.state.uploads.on_their_way().0, 1);
+    stage.begins(3);
+    stage.ends(Ok("3"));
+    stage.until(|state| state.uploads.there().0 == 1);
+    stage.stays_quiet();
+
+    // The user asks for it: once, and beside the game.
+    let mut stage = lets_go();
+    stage.game.store(true, Ordering::Relaxed);
+    stage.state.upload_clips(&[3], 0.0);
+    stage.begins(3);
+    assert_eq!((stage.state.uploads.on_their_way().0, stage.state.uploads.asked_for()), (1, 1));
+
+    // The user stops it, switches it off, deletes the clip or takes another storage.
+    let ways: [fn(&mut Stage); 4] = [
+        |stage| stage.state.uploads.stop(&[3]),
+        |stage| stage.automatic(0),
+        |stage| stage.change(|clips| clips.truncate(2)),
+        |stage| {
+            stage.state.snapshot.config.cloud = storage("other");
+            stage.state.poll_uploads(0.0);
+        },
+    ];
+    for (n, way) in ways.into_iter().enumerate() {
+        let mut stage = lets_go();
+        way(&mut stage);
+        stage.until(|state| state.uploads.shared.lock().now.is_none());
+        // It may have begun once more before that.
+        while stage.began.try_recv().is_ok() {}
+        stage.stays_quiet();
+        assert_eq!(stage.state.uploads.on_their_way(), (0, None), "{n}");
+    }
+}
+
+#[test]
 fn a_problem_is_told_once_and_tried_again_later() {
     let mut stage = Stage::new(None);
     stage.automatic(200);

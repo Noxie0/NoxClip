@@ -51,6 +51,9 @@ pub struct CaptureState {
     /// The game to prefer while several run.
     pub preferred: Option<String>,
     pub games: Vec<String>,
+    /// A game is open that was in front, also while the desktop is recorded.
+    #[serde(default)]
+    pub playing: bool,
     /// Memory in use for the last seconds.
     pub held_bytes: usize,
 }

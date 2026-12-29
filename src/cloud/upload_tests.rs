@@ -217,7 +217,7 @@ fn a_link_that_would_not_open() {
     assert_eq!(here.storage.can_open(NAME), Ok(true));
     // The first no has no words with it.
     for (words, problem) in [
-        ("HTTP/1.1 403 Forbidden\r\nContent-Length: 40\r\n\r\n<Error><Code>AccessDenied</Code></Error>", Problem::Said("This access key can't read files, which links need.".into())),
+        ("HTTP/1.1 403 Forbidden\r\nContent-Length: 40\r\n\r\n<Error><Code>AccessDenied</Code></Error>", Problem::Said("The file is gone, or this access key can't read files.".into())),
         ("HTTP/1.1 403 Forbidden\r\nContent-Length: 48\r\n\r\n<Error><Code>RequestTimeTooSkewed</Code></Error>", Problem::WrongClock),
         ("HTTP/1.1 403 Forbidden\r\nContent-Length: 46\r\n\r\n<Error><Code>InvalidAccessKeyId</Code></Error>", Problem::WrongKey),
     ] {

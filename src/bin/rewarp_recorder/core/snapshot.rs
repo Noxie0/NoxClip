@@ -39,6 +39,7 @@ impl DaemonCore {
                 source: self.manual_source.clone(),
                 preferred: self.preferred_game.clone(),
                 games: self.running_games.clone(),
+                playing: self.active_game.is_some(),
                 held_bytes: self.ring_buffer_bytes.load(Ordering::Relaxed) as usize,
             },
             recording: self.recording_state(),
@@ -149,7 +150,12 @@ mod tests {
         c.track_game(&game(1, "Quake"));
         assert_eq!(c.snapshot().capture.game.as_deref(), Some("Quake"));
         c.manual_source = Some("Desktop".into());
-        assert_eq!(c.snapshot().capture.game, None);
+        let capture = c.snapshot().capture;
+        assert_eq!((capture.game, capture.playing), (None, true));
+        c.forget_game();
+        // Only a window that looks like one.
+        c.running_games = vec!["Friends List".into()];
+        assert!(!c.snapshot().capture.playing);
     }
 
     #[test]

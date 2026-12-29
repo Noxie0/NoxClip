@@ -113,12 +113,10 @@ impl Job {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stop {
-    /// The user does not want it any more.
-    Unwanted,
-    /// The clip is not in the library any more.
-    Gone,
-    /// A game has started.
-    Game,
+    /// It is not to go there any more.
+    ForGood,
+    /// A game has started. It goes on afterwards.
+    ForGame,
 }
 
 struct Now {
@@ -163,13 +161,18 @@ struct All {
 }
 
 impl All {
+    /// The one that is uploaded, unless that is over.
+    fn current(&self) -> Option<&Now> {
+        self.now.as_ref().filter(|now| now.stop != Some(Stop::ForGood))
+    }
+
     fn is_on_its_way(&self, clip: i64) -> bool {
-        self.queue.iter().any(|job| job.clip == clip) || self.now.as_ref().is_some_and(|now| now.clip == clip && now.stop.is_none())
+        self.queue.iter().any(|job| job.clip == clip) || self.current().is_some_and(|now| now.clip == clip)
     }
 
     /// How many the user waits for.
     fn asked_for(&self) -> usize {
-        self.queue.iter().filter(|job| !job.by_itself).count() + usize::from(self.now.as_ref().is_some_and(|now| !now.by_itself))
+        self.queue.iter().filter(|job| !job.by_itself).count() + usize::from(self.current().is_some_and(|now| !now.by_itself))
     }
 }
 
@@ -253,16 +256,11 @@ impl Shared {
                     all.done.push(job.clip);
                 }
             }
-            Err(Problem::Stopped) => match stop {
-                Some(Stop::Game) => all.queue.push_front(Job { by_itself, ..job }),
-                Some(Stop::Unwanted) => {
-                    all.kept.wanted.remove(&job.clip);
-                    if by_itself {
-                        all.kept.unwanted.insert(job.clip, job.made_at);
-                    }
+            Err(Problem::Stopped) => {
+                if stop == Some(Stop::ForGame) {
+                    all.queue.push_front(Job { by_itself, ..job });
                 }
-                Some(Stop::Gone) | None => {}
-            },
+            }
             Err(why) => {
                 // The others would do no better, unless it is the clip itself.
                 let others = if why == Problem::NoFile { VecDeque::new() } else { std::mem::take(&mut all.queue) };
@@ -366,7 +364,7 @@ impl Watch for Progress<'_> {
             self.asked = Instant::now();
             if (self.shared.game_runs)() {
                 if let Some(now) = &mut self.shared.lock().now {
-                    now.stop.get_or_insert(Stop::Game);
+                    now.stop.get_or_insert(Stop::ForGame);
                 }
                 return false;
             }
@@ -421,8 +419,7 @@ fn ask_for_games() -> impl Fn() -> bool {
         let answer = rewarp::ipc::send_request(&Request::StateSince(known.load(Ordering::Relaxed)));
         answer.ok().and_then(|answer| answer.state).is_some_and(|state| {
             known.store(state.library.rev, Ordering::Relaxed);
-            // Also while the desktop is recorded.
-            state.capture.game.is_some() || !state.capture.games.is_empty()
+            state.capture.playing
         })
     }
 }
@@ -467,7 +464,7 @@ impl Uploads {
         }
         let place = cloud::place(cloud).map(|place| place.id()).unwrap_or_default();
         if place != self.place {
-            self.stop_all(Stop::Gone);
+            self.stop_all();
             self.place = place;
         }
         if self.cloud.new_clips_from > 0 && cloud.new_clips_from == 0 {
@@ -505,7 +502,7 @@ impl Uploads {
         let all = self.shared.lock();
         match &all.now {
             Some(now) if now.clip == clip.id && now.stop.is_none() => Some(Mark::Going(now.percent)),
-            _ if all.queue.iter().any(|job| job.clip == clip.id) => Some(Mark::Waiting),
+            _ if all.is_on_its_way(clip.id) => Some(Mark::Waiting),
             _ => all.kept.has(clip, &self.place).then_some(Mark::There),
         }
     }
@@ -514,8 +511,8 @@ impl Uploads {
     /// all wait.
     pub fn on_their_way(&self) -> (usize, Option<u32>) {
         let all = self.shared.lock();
-        let now = all.now.as_ref().filter(|now| now.stop.is_none());
-        (all.queue.len() + usize::from(now.is_some()), now.map(|now| now.percent))
+        let now = all.current();
+        (all.queue.len() + usize::from(now.is_some()), now.filter(|now| now.stop.is_none()).map(|now| now.percent))
     }
 
     /// How many clips are in this storage, and their size.
@@ -542,7 +539,7 @@ impl Uploads {
                 all.kept.unwanted.remove(&job.clip);
                 all.unsaved = true;
             }
-            if let Some(now) = all.now.as_mut().filter(|now| now.clip == job.clip && now.stop.is_none()) {
+            if let Some(now) = all.now.as_mut().filter(|now| now.clip == job.clip && now.stop != Some(Stop::ForGood)) {
                 now.by_itself &= job.by_itself;
             } else if let Some(waiting) = all.queue.iter_mut().find(|waiting| waiting.clip == job.clip) {
                 waiting.by_itself &= job.by_itself;
@@ -579,18 +576,25 @@ impl Uploads {
 
     pub fn stop(&self, clips: &[i64]) {
         let mut all = self.shared.lock();
-        let all = &mut *all;
-        if let Some(now) = all.now.as_mut().filter(|now| clips.contains(&now.clip)) {
-            now.stop.get_or_insert(Stop::Unwanted);
+        let All { queue, now, kept, unsaved, .. } = &mut *all;
+        let mut stopped: Vec<(i64, i64)> = Vec::new();
+        if let Some(now) = now.as_mut().filter(|now| clips.contains(&now.clip)) {
+            now.stop = Some(Stop::ForGood);
+            stopped.push((now.clip, now.made_at));
         }
-        for job in all.queue.iter().filter(|job| clips.contains(&job.clip)) {
-            all.kept.wanted.remove(&job.clip);
-            if job.by_itself {
-                all.kept.unwanted.insert(job.clip, job.made_at);
+        queue.retain(|job| {
+            let stays = !clips.contains(&job.clip);
+            if !stays {
+                stopped.push((job.clip, job.made_at));
             }
+            stays
+        });
+        for (clip, made_at) in stopped {
+            kept.wanted.remove(&clip);
+            // New ones would go there by themselves again.
+            kept.unwanted.insert(clip, made_at);
         }
-        all.queue.retain(|job| !clips.contains(&job.clip));
-        all.unsaved = true;
+        *unsaved = true;
         self.shared.more.notify_all();
         // Or they would come back if the window is closed now.
         let shared = self.shared.clone();
@@ -605,7 +609,7 @@ impl Uploads {
         let is_wanted = |clip: i64, by_itself: bool| !by_itself || kept.wanted.contains_key(&clip);
         queue.retain(|job| is_wanted(job.clip, job.by_itself));
         if let Some(now) = now.as_mut().filter(|now| !is_wanted(now.clip, now.by_itself)) {
-            now.stop.get_or_insert(Stop::Gone);
+            now.stop = Some(Stop::ForGood);
         }
         self.shared.more.notify_all();
     }
@@ -618,11 +622,12 @@ impl Uploads {
         self.stop(&clips);
     }
 
-    fn stop_all(&self, why: Stop) {
+    /// The user's list of wanted ones stays.
+    fn stop_all(&self) {
         let mut all = self.shared.lock();
         all.queue.clear();
         if let Some(now) = &mut all.now {
-            now.stop.get_or_insert(why);
+            now.stop = Some(Stop::ForGood);
         }
         self.shared.more.notify_all();
     }
@@ -639,7 +644,7 @@ impl Uploads {
             }
             let known: HashMap<(i64, i64), &ClipRecord> = clips.iter().map(|clip| ((clip.id, clip.made_at), clip)).collect();
             if let Some(now) = all.now.as_mut().filter(|now| !known.contains_key(&(now.clip, now.made_at))) {
-                now.stop.get_or_insert(Stop::Gone);
+                now.stop = Some(Stop::ForGood);
             }
             all.queue.retain_mut(|job| {
                 let clip = known.get(&(job.clip, job.made_at));

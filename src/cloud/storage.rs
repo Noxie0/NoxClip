@@ -159,7 +159,8 @@ impl Storage {
             Size::Nothing => Ok(false),
             // Asked for a byte of it, the storage says why.
             Size::Secret => match self.ask("GET", key, "", &[("range", "bytes=0-0")], b"", &mut |_| true) {
-                Err(Problem::NotAllowed) => Err(Problem::Said("This access key can't read files, which links need.".into())),
+                // Amazon also says so of a file that is not there, if the key can't list files.
+                Err(Problem::NotAllowed) => Err(Problem::Said("The file is gone, or this access key can't read files.".into())),
                 answer => answer.map(|_| true),
             },
         }
