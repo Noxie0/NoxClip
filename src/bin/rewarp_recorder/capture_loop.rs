@@ -155,14 +155,6 @@ impl Live {
     }
 }
 
-/// Another size begins another file, so a recording keeps the one it has. Only
-/// a source with more than twice the pixels gets a new one, as when a small
-/// start window becomes the game: that would stay blurred to the end.
-fn keeps_size(video: (u32, u32), source: (u32, u32)) -> bool {
-    let pixels = |(w, h): (u32, u32)| u64::from(w) * u64::from(h);
-    pixels(source) <= 2 * pixels(video)
-}
-
 /// Everything the capture pipeline is opened for. Another one needs a new one.
 #[derive(PartialEq)]
 struct OpenedFor {
@@ -215,6 +207,10 @@ const LOOK_FOR_SCREEN: Duration = Duration::from_secs(1);
 /// case one was missed.
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 const RETRY: Duration = Duration::from_secs(2);
+
+fn size_of(pipeline: &GpuCapturePipeline) -> (u32, u32) {
+    (pipeline.width, pipeline.height)
+}
 
 struct Capture {
     core: Arc<Mutex<DaemonCore>>,
@@ -344,6 +340,7 @@ impl Capture {
     /// Nothing to capture. Footage of a game that was closed can be saved for
     /// a while.
     fn rest(&mut self, live: &Live) -> Option<Duration> {
+        self.follow_recording(live);
         let stopped = self.pipeline.take().is_some();
         if stopped {
             self.pace.restart();
@@ -364,6 +361,14 @@ impl Capture {
         remaining.map(|ticks| Duration::from_nanos((ticks as u64).saturating_mul(100)))
     }
 
+    /// The next recording has a size of its own. One that waits for its game
+    /// to come back goes on with the one it has.
+    fn follow_recording(&mut self, live: &Live) {
+        if !live.recording {
+            self.recorded_size = None;
+        }
+    }
+
     /// Gives the replay buffer the length that is set (a game can have its
     /// own) and the memory for it.
     fn fit_buffer(&mut self, cfg: &AppConfig) {
@@ -381,9 +386,7 @@ impl Capture {
         let wanted = OpenedFor::new(live, self.screen_of(live));
         let changed = self.opened_for.as_ref() != Some(&wanted);
         let works = self.pipeline.as_ref().is_some_and(GpuCapturePipeline::has_hardware_encoder);
-        if !live.recording {
-            self.recorded_size = None;
-        }
+        self.follow_recording(live);
         let retry = !works && self.failed_at.is_none_or(|t| t.elapsed() >= self.retry_after);
         if changed {
             self.resized_to = None;
@@ -395,7 +398,7 @@ impl Capture {
             self.opened_for = Some(wanted);
         }
         if live.recording && self.recorded_size.is_none() {
-            self.recorded_size = self.pipeline.as_ref().map(|p| (p.width, p.height));
+            self.recorded_size = self.pipeline.as_ref().map(size_of);
         }
         self.encode_frame();
         self.follow_size(live);
@@ -462,7 +465,7 @@ impl Capture {
             return;
         }
         // Waits until the recording is over.
-        if pipeline.other_card.is_none() && self.recorded_size.zip(size).is_some_and(|(video, size)| keeps_size(video, size)) {
+        if pipeline.other_card.is_none() && size.is_some() && self.recorded_size.is_some() && pipeline.suits_recording() {
             return;
         }
         if let Some(card) = pipeline.other_card.take() {
@@ -476,9 +479,6 @@ impl Capture {
             // That did not help the last time.
             pipeline.reinit_pending = false;
             return;
-        }
-        if size.is_some() {
-            self.recorded_size = None;
         }
         self.resized_to = size;
         self.resized_at = Some(Instant::now());
@@ -504,13 +504,16 @@ impl Capture {
         let source = Source {
             window: live.window,
             size_hint: size,
-            video_size: self.recorded_size,
+            recorded_size: self.recorded_size,
             area: live.area.as_ref().map(|area| area.rect),
             ..Source::default()
         };
         let own = self.screens_card.as_mut().map(|card| (config_for_card(&live.cfg, card), card));
         let (cfg, hardware) = own.as_ref().map_or((&live.cfg, &live.hardware), |(cfg, card)| (cfg, &**card));
         self.pipeline = GpuCapturePipeline::open(cfg, hardware, source);
+        if let (Some(size), Some(pipeline)) = (&mut self.recorded_size, &self.pipeline) {
+            *size = size_of(pipeline);
+        }
         let cfg = cfg.clone();
         let encodes = self.pipeline.as_ref().is_some_and(GpuCapturePipeline::has_hardware_encoder);
         self.failed_at = (!encodes).then(Instant::now);

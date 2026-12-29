@@ -90,8 +90,9 @@ pub struct Source {
     pub window: Option<isize>,
     /// Source size, when the caller knows better than Windows.
     pub size_hint: Option<(u32, u32)>,
-    /// The video has to get this size, whatever the source has.
-    pub video_size: Option<(u32, u32)>,
+    /// The size of the recording that runs. The video keeps it, unless that
+    /// would be much too small.
+    pub recorded_size: Option<(u32, u32)>,
     /// Only this part of the screen: left, top, right, bottom in pixels.
     pub area: Option<[u32; 4]>,
     /// Enlarge a small source to the chosen size. Only for measuring.
@@ -111,6 +112,10 @@ pub struct GpuCapturePipeline {
     upscale: bool,
     /// The chosen resolution.
     preset: (u32, u32),
+    /// The size the video would have if no recording ran.
+    natural: (u32, u32),
+    /// It has the size of a recording instead of its own.
+    keeps_recorded: bool,
     grid: TimeGrid,
     pub active_codec: VideoCodec,
     pub width: u32,
@@ -146,16 +151,19 @@ impl GpuCapturePipeline {
 
         let native = cfg.video.resolution.is_native();
         let preset = cfg.video.resolution.resolved_dimensions((1920, 1080));
-        let (from, (width, height)) = match source.area.map(size_of_area) {
-            Some(size) => (size, area_video_size(native, preset, size)),
-            None => {
-                let from = source_size(native, &source, sources.size(), preset);
-                (from, video_size(native, source.upscale, preset, even(from)))
-            }
+        // Without its window a game would have the size of the screen.
+        let is_there = source.window.is_none_or(is_window_alive);
+        let own = sources.size().filter(|_| is_there);
+        let known = source.area.map(size_of_area).or_else(|| source_size(native, &source, own));
+        let from = known.unwrap_or_else(|| likely_size(native, &source, preset));
+        let natural = match source.area {
+            Some(_) => area_video_size(native, preset, from),
+            None => video_size(native, source.upscale, preset, even(from)),
         };
-        let natural = (width, height);
-        let (width, height) = source.video_size.unwrap_or(natural);
-        let other_size = needs_new_video(native, (width, height), natural);
+        // A guess is no reason to give a recording another size.
+        let kept = source.recorded_size.filter(|size| known.is_none() || keeps_size(*size, natural));
+        let (width, height) = kept.unwrap_or(natural);
+        let other_size = known.is_some() && (width, height) != natural;
         let fps = cfg.video.fps.as_u32().max(1);
         let name = sources.name();
         let (window, (in_w, in_h)) = (source.window, even(from));
@@ -212,6 +220,8 @@ impl GpuCapturePipeline {
             native,
             upscale: source.upscale,
             preset,
+            natural,
+            keeps_recorded: kept.is_some(),
             grid: TimeGrid::new(fps),
             active_codec,
             width,
@@ -223,6 +233,12 @@ impl GpuCapturePipeline {
             other_card: None,
             recorded_on: hardware::named(&card_name, by_card),
         })
+    }
+
+    /// Whether a recording that runs goes on in this size although the source
+    /// would rather have another one. Then that waits until it is over.
+    pub fn suits_recording(&self) -> bool {
+        keeps_size((self.width, self.height), self.natural)
     }
 
     /// Whether an encoder is running, also Windows' software one.
@@ -272,9 +288,12 @@ impl GpuCapturePipeline {
     /// A new picture, or the last one again: a steady rate needs one per tick.
     fn next_picture(&mut self) -> Option<Picture> {
         let stage = &mut self.stage;
+        let seen_before = stage.seen_any;
         // SAFETY: `sources` and `stage` were made for the same device.
-        let new = unsafe { self.sources.latest(stage.seen_any, |tex| stage.take_in(tex)) };
-        if let Some(size) = stage.resized.take() {
+        let new = unsafe { self.sources.latest(seen_before, |tex| stage.take_in(tex)) };
+        // Before the first picture the size may have been a guess.
+        let first = (!seen_before && stage.seen_any && stage.area.is_none()).then_some(stage.scaling.from);
+        if let Some(size) = stage.resized.take().or(first) {
             self.source_resized(even(size));
         }
         if let Some(card) = self.sources.other_card() {
@@ -286,8 +305,9 @@ impl GpuCapturePipeline {
 
     /// The video follows the source where it has to, which needs a new pipeline.
     fn source_resized(&mut self, size: (u32, u32)) {
-        let wanted = video_size(self.native, self.upscale, self.preset, size);
-        self.reinit_pending = needs_new_video(self.native, (self.width, self.height), wanted);
+        let now = (self.width, self.height);
+        self.natural = video_size(self.native, self.upscale, self.preset, size);
+        self.reinit_pending = needs_new_video(self.native, now, self.natural) || self.keeps_recorded && now != self.natural;
         self.reinit_dims = self.reinit_pending.then_some(size);
     }
 
@@ -483,9 +503,23 @@ mod tests {
         let full_hd = (1920, 1080);
         assert!(needs_new_video(false, (1280, 720), (1920, 804)));
         assert!(!needs_new_video(false, full_hd, (1280, 720)), "only smaller");
+        assert!(needs_new_video(false, (1280, 720), full_hd), "it would be blurred");
+        assert!(!needs_new_video(false, (1280, 720), (1296, 730)), "nobody sees that");
         assert!(!needs_new_video(false, (1920, 804), (1720, 720)));
         assert!(needs_new_video(true, full_hd, (1280, 720)));
         assert!(!needs_new_video(true, full_hd, full_hd));
+    }
+
+    #[test]
+    fn a_recording_keeps_its_size() {
+        let full_hd = (1920, 1080);
+        // From full screen to a window, on a 4K screen too.
+        for source in [(1920, 1032), (3840, 2090), (3440, 1400), (1280, 720)] {
+            assert!(keeps_size(full_hd, fit(full_hd, source)), "{source:?}");
+        }
+        assert!(keeps_size((1600, 900), full_hd));
+        assert!(!keeps_size((640, 400), full_hd), "a small start window");
+        assert!(!keeps_size((1280, 720), full_hd));
     }
 
     #[test]
@@ -530,10 +564,11 @@ mod tests {
     fn source_sizes() {
         let preset = (1920, 1080);
         let source = Source { size_hint: Some((2560, 1440)), ..Source::default() };
-        assert_eq!(source_size(true, &source, Some((800, 600)), preset), (2560, 1440));
-        assert_eq!(source_size(false, &source, Some((800, 600)), preset), (800, 600));
-        assert_eq!(source_size(false, &source, Some((160, 28)), preset), preset);
-        assert_eq!(source_size(true, &Source::default(), None, preset), preset);
+        assert_eq!(source_size(true, &source, Some((800, 600))), Some((2560, 1440)));
+        assert_eq!(source_size(false, &source, Some((800, 600))), Some((800, 600)));
+        assert_eq!(source_size(false, &source, Some((160, 28))), None);
+        assert_eq!(source_size(true, &Source::default(), None), None);
+        assert_eq!(likely_size(true, &Source::default(), preset), preset);
     }
 
     #[test]

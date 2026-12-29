@@ -10,16 +10,16 @@ pub(super) fn usable(size: (u32, u32)) -> bool {
     size.0 >= MIN_SOURCE.0 && size.1 >= MIN_SOURCE.1
 }
 
-/// The best guess at the source's size before its first picture.
-pub(super) fn source_size(native: bool, source: &Source, own: Option<(u32, u32)>, preset: (u32, u32)) -> (u32, u32) {
+/// The source's size before its first picture, if it can be known.
+pub(super) fn source_size(native: bool, source: &Source, own: Option<(u32, u32)>) -> Option<(u32, u32)> {
     let hint = source.size_hint.filter(|_| native);
-    let screen = || source.window.filter(|_| native).and_then(monitor_size_of);
-    [hint, own]
-        .into_iter()
-        .flatten()
-        .find(|size| usable(*size))
-        .or_else(|| screen().filter(|size| usable(*size)))
-        .unwrap_or(preset)
+    [hint, own].into_iter().flatten().find(|size| usable(*size))
+}
+
+/// The best guess when it cannot.
+pub(super) fn likely_size(native: bool, source: &Source, preset: (u32, u32)) -> (u32, u32) {
+    let screen = source.window.filter(|_| native).and_then(monitor_size_of);
+    screen.filter(|size| usable(*size)).unwrap_or(preset)
 }
 
 pub(super) fn video_size(native: bool, upscale: bool, preset: (u32, u32), source: (u32, u32)) -> (u32, u32) {
@@ -77,9 +77,21 @@ pub(super) fn shown_in(video: (u32, u32), wanted: (u32, u32)) -> (u32, u32) {
 }
 
 /// Whether a video of the size `now` will not do for a source that wants
-/// `wanted`. Below "Native" only another shape counts, not another size.
+/// `wanted`. Below "Native" a smaller source still does, and so does one that
+/// is only a little larger.
 pub(super) fn needs_new_video(native: bool, now: (u32, u32), wanted: (u32, u32)) -> bool {
-    if native { now != wanted } else { !same_shape(now, wanted, 0.02) }
+    if native { now != wanted } else { !same_shape(now, wanted, 0.02) || 10 * pixels(wanted) > 11 * pixels(now) }
+}
+
+/// Another size begins another file, so a recording keeps the one it has.
+/// Unless the video could have more than twice the pixels, as when a small
+/// start window becomes the game: that would stay blurred to the end.
+pub(super) fn keeps_size(recorded: (u32, u32), wanted: (u32, u32)) -> bool {
+    pixels(wanted) <= 2 * pixels(recorded)
+}
+
+fn pixels((width, height): (u32, u32)) -> u64 {
+    u64::from(width) * u64::from(height)
 }
 
 /// The largest size within `preset` that does not enlarge the source.
