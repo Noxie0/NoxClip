@@ -148,7 +148,7 @@ impl App {
             window_place::move_window_to(rect);
         }
 
-        let mut state = RewarpUiState::connect_and_init();
+        let mut state = RewarpUiState::connect_and_init(photo.is_some());
         dev::boot_mark("recorder answered");
         if let Some(path) = &photo {
             state.photo = Some(Box::new(ui::photo::PhotoEditor::open_file(ctx, path.clone())));

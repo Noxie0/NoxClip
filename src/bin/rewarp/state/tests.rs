@@ -754,6 +754,17 @@ fn update_check_results() {
 }
 
 #[test]
+fn the_window_of_a_screenshot_starts_nothing() {
+    let (mut state, _recorder) = test_state();
+    state.only_photo = true;
+    state.link.up = false;
+    state.trigger_update_check(false);
+    assert!(state.updates.check.is_none() && !state.update_check_due());
+    let calm = Pace { ask_every_secs: 1.5, repaint_ms: 1500 };
+    assert_eq!(state.pace(false), calm, "without the recorder it does not hurry either");
+}
+
+#[test]
 fn an_install_waits_for_the_editor() {
     static STARTED: AtomicUsize = AtomicUsize::new(0);
     let started = || STARTED.load(std::sync::atomic::Ordering::SeqCst);

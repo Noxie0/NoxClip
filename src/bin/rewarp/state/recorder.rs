@@ -106,7 +106,7 @@ impl RecorderLink {
     }
 
     /// Starts the thread that does the talking. It ends when the link is dropped.
-    fn connect(first_answer: Option<&RecorderState>, waker: Waker) -> Self {
+    fn connect(first_answer: Option<&RecorderState>, waker: Waker, start_recorder: fn()) -> Self {
         let (request_tx, request_rx) = channel::<Outgoing>();
         let (answer_tx, answer_rx) = channel();
         // At the start it may not run yet.
@@ -132,7 +132,7 @@ impl RecorderLink {
             request_tx,
             answer_rx,
             first_answer,
-            rewarp::ipc::ensure_daemon_running,
+            start_recorder,
         )
     }
 
@@ -203,11 +203,14 @@ pub(super) struct Pace {
 }
 
 impl RewarpUiState {
-    pub fn connect_and_init() -> Self {
+    /// `only_photo`: the window of a single screenshot. The recorder may be off
+    /// on purpose then, and the main window looks for updates.
+    pub fn connect_and_init(only_photo: bool) -> Self {
         let waker = Waker::default();
         let first = rewarp::ipc::current_state();
         let answered = first.is_some();
-        let recorder = RecorderLink::connect(first.as_ref(), waker.clone());
+        let start: fn() = if only_photo { || () } else { rewarp::ipc::ensure_daemon_running };
+        let recorder = RecorderLink::connect(first.as_ref(), waker.clone(), start);
         if !answered {
             recorder.start_in_background();
         }
@@ -215,6 +218,7 @@ impl RewarpUiState {
             empty_snapshot(AppConfig::load_from_dir(&AppConfig::app_data_dir()))
         });
         let mut state = Self::new(snapshot, answered, recorder, waker);
+        state.only_photo = only_photo;
         state.trigger_update_check(false);
         state
     }
@@ -633,7 +637,10 @@ impl RewarpUiState {
 
     pub(super) fn pace(&self, in_background: bool) -> Pace {
         let snapshot = &self.snapshot;
-        let (ask_every_secs, repaint_ms) = if !self.link.up {
+        let (ask_every_secs, repaint_ms) = if self.only_photo {
+            // It only follows the settings.
+            (1.5, 1500)
+        } else if !self.link.up {
             (0.25, 120)
         } else if in_background {
             (1.5, 1500)
