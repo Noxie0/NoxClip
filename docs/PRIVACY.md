@@ -43,9 +43,9 @@ unless you press Send, and **View log** shows exactly what goes.
 
 The log says what Rewarp did: versions, your graphics cards and screens, your
 settings, which games and full-screen programs were open, and errors. Your
-Windows user name, your user folder and the names of your clips are taken out
-first. A random code made on your PC once is sent along, so reports from one PC
-can be kept together; it says nothing about you.
+Windows user name, your user folder, the names of your clips and the titles of
+windows are taken out first. A random code made on your PC once is sent along,
+so reports from one PC can be kept together; it says nothing about you.
 
 Reports go through rewarp.app to the Rewarp Discord bot, which posts them in a
 private channel only the team can read. The bot keeps nothing else about them.

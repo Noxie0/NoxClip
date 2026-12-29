@@ -219,7 +219,10 @@ impl RewarpUiState {
         self.waiting.copy = None;
         match result {
             Ok(()) => self.show_banner("Edited clip copied", now_secs),
-            Err(error) => self.show_banner(format!("Nothing was copied: {error}"), now_secs),
+            Err(error) => {
+                rewarp::log::warn("ui", &format!("the edited clip was not copied: {error}"));
+                self.show_banner(format!("Nothing was copied: {error}"), now_secs);
+            }
         }
     }
 }
@@ -412,7 +415,10 @@ impl RewarpUiState {
         let (text, extra_secs) = match result {
             Ok(done) => (compressed_text(&done), 2.5),
             Err(error) if error == "Cancelled" => ("Stopped".to_owned(), 2.0),
-            Err(error) => (format!("Could not compress: {error}"), 2.0),
+            Err(error) => {
+                rewarp::log::warn("ui", &format!("not compressed: {error}"));
+                (format!("Could not compress: {error}"), 2.0)
+            }
         };
         self.show_banner(text, now_secs + extra_secs);
     }

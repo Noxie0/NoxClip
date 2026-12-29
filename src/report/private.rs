@@ -1,8 +1,10 @@
-//! What a report leaves out: the user name, and what clips, screenshots and
-//! the folders they are in are called.
+//! What a report leaves out: the user name, what clips, screenshots and the
+//! folders they are in are called, and the titles of windows.
 
-/// What comes after these is the name of a clip or a screenshot.
-const NAMED: [&str; 7] = [
+use crate::game_detector::is_our_name;
+
+/// What comes after these is the name of a clip, a screenshot or a folder.
+const NAMED: [&str; 9] = [
     "Saved clip: ",
     "Recording saved: ",
     "Renamed clip to ",
@@ -10,6 +12,8 @@ const NAMED: [&str; 7] = [
     "Exported edited clip: ",
     "Edited clip saved: ",
     "Screenshot saved: ",
+    "Moved to ",
+    "clips moved to ",
 ];
 
 /// Endings of files that people name. Their names and folders are left out
@@ -34,23 +38,60 @@ pub(super) fn words() -> Vec<(String, &'static str)> {
     words
 }
 
+/// Where the name begins that ends this message or line.
+fn name_in(line: &str) -> Option<usize> {
+    NAMED.iter().find_map(|n| line.find(n).map(|at| at + n.len()))
+}
+
+/// What a message says before the name in it, if it has one.
+pub fn without_name(message: &str) -> &str {
+    name_in(message).map_or(message, |at| message[..at].trim_end())
+}
+
 /// Takes out these words, clip names and everything else that is private.
 pub(super) fn scrub(log: &str, private: &[(String, &str)]) -> String {
+    let titles = titles(log);
+    // The user name goes last: "Edi" is also in "Saved edits to", and the rest
+    // is found by such words.
+    let (homes, names): (Vec<_>, Vec<_>) = private.iter().partition(|(_, instead)| *instead == HOME);
+    let replaced = |line: String, words: &[&(String, &str)]| words.iter().fold(line, |line, (word, instead)| replace_ignoring_case(&line, word, instead));
     let mut out = String::with_capacity(log.len());
     for whole in log.split_inclusive('\n') {
         let mut line = whole.trim_end_matches(['\r', '\n']).to_owned();
         let ending = &whole[line.len()..];
-        for (word, instead) in private {
-            line = replace_ignoring_case(&line, word, instead);
-        }
-        if let Some(start) = NAMED.iter().find_map(|n| line.find(n).map(|i| i + n.len())) {
+        if let Some(start) = name_in(&line) {
             line.truncate(start);
             line.push_str("<name>");
         }
-        out.push_str(&without_files(&without_device(line)));
+        for (title, instead) in &titles {
+            if line.contains(title) {
+                line = line.replace(title, instead);
+            }
+        }
+        line = without_files(&replaced(without_device(line), &homes));
+        out.push_str(&replaced(line, &names));
         out.push_str(ending);
     }
     out
+}
+
+/// Games we do not know are called what their window says, and anything can
+/// stand in there. With what is shown instead: the program.
+fn titles(log: &str) -> Vec<(String, String)> {
+    const WINDOW: [&str; 2] = [" (full screen, window class ", " (in a window, window class "];
+    let mut titles = Vec::new();
+    for (_, found) in log.lines().filter_map(|line| line.split_once("[game] found ")) {
+        let known = WINDOW.iter().find_map(|about| found.split_once(about)).and_then(|(game, _)| game.rsplit_once(": "));
+        // Before 2.6 only with the class of the window.
+        let Some((name, program)) = known.or_else(|| found.rsplit_once(" (").map(|(name, class)| (name, class.trim_end_matches(')')))) else { continue };
+        let instead = if program.to_ascii_lowercase().ends_with(".exe") { program } else { "<title>" };
+        if name.chars().count() > 3 && !is_our_name(name, program) && !titles.iter().any(|(title, _)| title == name) {
+            titles.push((name.to_owned(), instead.to_owned()));
+        }
+    }
+    // One title can be the beginning of another.
+    titles.sort_by_key(|(title, _)| std::cmp::Reverse(title.len()));
+    titles
 }
 
 /// Versions before 2.6 wrote down which speakers were chosen, and headphones
@@ -145,6 +186,47 @@ mod tests {
         assert!(clean.contains("Saved clip: <name>\r\n") && clean.contains("Saved edits to <name>\n"), "{clean}");
         assert!(!clean.to_lowercase().contains("marlo"), "{clean}");
         assert!(clean.ends_with("app starting\n"));
+    }
+
+    /// "Edi" is in "edits", "Ren" in "Renamed", and "User" in the place that
+    /// stands for the user folder.
+    #[test]
+    fn a_user_name_can_be_a_part_of_other_words() {
+        for (user, line, clean) in [
+            ("Edi", "[event] Saved edits to Edi and Alice", "[event] Saved <user>ts to <name>"),
+            ("Ren", "[event] Renamed clip to ace of Alice", "[event] <user>amed clip to <name>"),
+            ("Dev", "[sound] Quake: device 'Alice's AirPods', separate tracks true", "[sound] Quake: <user>ice 'chosen', separate tracks true"),
+            ("User", r"[x] C:\Users\User\Videos\ace.mp4 is gone", r"[x] %<user>PROFILE%\…\<name>.mp4 is gone"),
+        ] {
+            let private = [(format!(r"C:\Users\{user}"), HOME), (user.to_owned(), "<user>")];
+            assert_eq!(scrub(line, &private), clean);
+        }
+    }
+
+    #[test]
+    fn a_message_ends_before_a_name() {
+        assert_eq!(without_name("Moved to Failed attempts with Alice"), "Moved to");
+        assert_eq!(without_name("3 clips moved to Alice"), "3 clips moved to");
+        assert_eq!(without_name("Could not compress: disk full"), "Could not compress: disk full");
+    }
+
+    #[test]
+    fn titles_of_windows_are_left_out() {
+        let log = "a [game] found Letter to Alice - Writer: writer.exe (full screen, window class Writer)\n\
+                   a [game] closed Letter to Alice - Writer\n\
+                   a [game] found Valorant: VALORANT-Win64-Shipping.exe (full screen, window class UnrealWindow)\n\
+                   a [game] found My Tool: My_Tool-Win64.exe (in a window, window class x)\n\
+                   a [game] found Old Game (UnityWndClass)\n\
+                   a [game] closed Old Game\n\
+                   a [game] closed Valorant\n";
+        let clean = "a [game] found writer.exe: writer.exe (full screen, window class Writer)\n\
+                     a [game] closed writer.exe\n\
+                     a [game] found Valorant: VALORANT-Win64-Shipping.exe (full screen, window class UnrealWindow)\n\
+                     a [game] found My Tool: My_Tool-Win64.exe (in a window, window class x)\n\
+                     a [game] found <title> (UnityWndClass)\n\
+                     a [game] closed <title>\n\
+                     a [game] closed Valorant\n";
+        assert_eq!(scrub(log, &[]), clean);
     }
 
     #[test]

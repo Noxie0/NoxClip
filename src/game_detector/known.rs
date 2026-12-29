@@ -53,6 +53,11 @@ pub fn by_title(title: &str) -> Option<&'static str> {
     Some(game.name)
 }
 
+/// Whether a game is called exactly this.
+pub fn is_name(name: &str) -> bool {
+    GAMES.iter().any(|game| game.name == name)
+}
+
 /// The game a file is named after. Only whole words count, or every "trust"
 /// would be a clip of Rust. A number may follow directly, as in "Overwatch2"
 /// or "fortnite2026".

@@ -48,26 +48,62 @@ impl Toast {
 }
 
 /// Messages are plain strings (many come from the daemon); the ones that
-/// report a failure all start alike.
+/// report a failure all start alike. What a clip or folder is called says
+/// nothing about that.
 fn is_problem(msg: &str) -> bool {
     const STARTS: [&str; 12] = [
         "Windows uses", "Hotkey already", "Saved, but not", "Could", "Failed", "Nothing was", "Cannot", "Can't", "No ", "Edits only", "Already", "Error",
     ];
     const WITHIN: [&str; 7] = ["failed", "cannot", "could not", "couldn't", "is in use", "there is no", "not found"];
+    let msg = rewarp::report::without_name(msg);
     let small = msg.to_lowercase();
     STARTS.iter().any(|s| msg.starts_with(s)) || WITHIN.iter().any(|w| small.contains(w))
 }
 
 /// What the user was told went wrong, once each, so that a report has it too.
-fn log_problem(ctx: &egui::Context, text: &str, at: f64) {
+/// Names and what others said may follow the first words. Where it went wrong
+/// writes down the reason.
+fn log_problem(ctx: &egui::Context, msg: &str, at: f64) {
     let id = Id::new("toast_logged");
+    let msg = rewarp::report::without_name(msg);
+    let text = msg.split_once(": ").map_or(msg, |(what, _)| what);
     if ctx.data(|d| d.get_temp::<f64>(id)) != Some(at) {
         ctx.data_mut(|d| d.insert_temp(id, at));
         rewarp::log::warn("ui", &format!("message shown: {text}"));
     }
 }
 
+/// What was said last, until its time is over.
+fn said(ctx: &egui::Context, state: &mut RewarpUiState, undo: Option<i64>, now: f64) -> Option<Toast> {
+    let (msg, at) = state.banner.as_ref()?;
+    let left = STAY_SECS - (now - at);
+    if left <= 0.0 {
+        state.banner = None;
+        return None;
+    }
+    ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.min(60.0)));
+    let deleted = undo.is_some() && msg.starts_with("Clip deleted");
+    let kind = match msg.as_str() {
+        _ if deleted => Kind::Deleted,
+        crate::state::UPLOADING => Kind::Uploading,
+        _ if is_problem(msg) || state.refused.as_deref() == Some(msg) => Kind::Problem,
+        _ => Kind::Done,
+    };
+    if kind == Kind::Problem {
+        log_problem(ctx, msg, *at);
+    }
+    let links = state.uploads.said(msg).map(<[i64]>::to_vec).unwrap_or_default();
+    Some(Toast { undo: undo.filter(|_| deleted), links, ..Toast::new(tr_ui(msg), kind) })
+}
+
 fn current(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) -> Option<Toast> {
+    let hidden = ctx.data(|d| d.get_temp::<i64>(Id::new(HIDDEN_UNDO)));
+    let undo = state.snapshot.library.undo.filter(|id| Some(*id) != hidden);
+    let said = said(ctx, state, undo, now);
+    // Before what is under way: its time would be over by then.
+    if said.as_ref().is_some_and(|toast| toast.kind == Kind::Problem) {
+        return said;
+    }
     if let Some(p) = &state.waiting.compress {
         let pct = p.load(std::sync::atomic::Ordering::Acquire).min(100);
         ctx.request_repaint_after(std::time::Duration::from_millis(80));
@@ -83,26 +119,8 @@ fn current(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) -> Option<T
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
         return Some(Toast::new(format!("{} {left}", tr_ui("Recording starts in")), Kind::Counting));
     }
-    let hidden = ctx.data(|d| d.get_temp::<i64>(Id::new(HIDDEN_UNDO)));
-    let undo = state.snapshot.library.undo.filter(|id| Some(*id) != hidden);
-    if let Some((msg, at)) = &state.banner {
-        let left = STAY_SECS - (now - at);
-        if left > 0.0 {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.min(60.0)));
-            let deleted = undo.is_some() && msg.starts_with("Clip deleted");
-            let kind = match msg.as_str() {
-                _ if deleted => Kind::Deleted,
-                crate::state::UPLOADING => Kind::Uploading,
-                _ if is_problem(msg) || state.refused.as_deref() == Some(msg) => Kind::Problem,
-                _ => Kind::Done,
-            };
-            if kind == Kind::Problem {
-                log_problem(ctx, msg, *at);
-            }
-            let links = state.uploads.said(msg).map(<[i64]>::to_vec).unwrap_or_default();
-            return Some(Toast { undo: undo.filter(|_| deleted), links, ..Toast::new(tr_ui(msg), kind) });
-        }
-        state.banner = None;
+    if said.is_some() {
+        return said;
     }
     if let Some(id) = undo {
         return Some(Toast { undo: Some(id), ..Toast::new(tr_ui("Clip deleted"), Kind::Deleted) });
@@ -338,6 +356,22 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_does_not_wait_for_what_is_under_way() {
+        let ctx = egui::Context::default();
+        let mut state = RewarpUiState::for_tests();
+        state.waiting.compress = Some(std::sync::Arc::new(40.into()));
+        let mut kind = |msg: &str, now: f64| {
+            state.banner = Some((msg.to_owned(), 0.0));
+            let mut toast = None;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| toast = current(ctx, &mut state, now));
+            toast.unwrap().kind
+        };
+        assert!(kind("Could not rename the clip", 1.0) == Kind::Problem);
+        assert!(kind("Could not rename the clip", 1.0 + STAY_SECS) == Kind::Working(40));
+        assert!(kind("Clip saved", 1.0) == Kind::Working(40));
+    }
+
+    #[test]
     fn failures_are_told_from_successes() {
         assert!(is_problem("Could not compress: disk full"));
         assert!(is_problem("Copied 3 clips, 1 failed"));
@@ -347,6 +381,9 @@ mod tests {
         assert!(!is_problem("Clip deleted"));
         assert!(is_problem("Restored 3 clips (1 from the backup were not found)"));
         assert!(!is_problem("Notes saved"));
+        for name in ["Moved to Failed attempts", "3 clips moved to Not found", "Saved clip: I cannot aim"] {
+            assert!(!is_problem(name), "{name}");
+        }
         assert!(!is_problem("Ready: 18.2 MB, copied. Paste it with Ctrl+V"));
     }
 }

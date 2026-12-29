@@ -9,6 +9,8 @@
 mod pc;
 mod private;
 
+pub use private::without_name;
+
 use std::path::Path;
 
 use serde_json::json;

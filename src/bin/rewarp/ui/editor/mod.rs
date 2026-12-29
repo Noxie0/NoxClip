@@ -510,7 +510,10 @@ impl Editor {
                     self.h.settle();
                     self.sel = Some(id);
                 }
-                Err(e) => state.banner = Some((format!("Could not add the file: {e}"), now)),
+                Err(e) => {
+                    rewarp::log::warn("editor", &format!("file not added: {e}"));
+                    state.banner = Some((format!("Could not add the file: {e}"), now));
+                }
             }
         }
     }

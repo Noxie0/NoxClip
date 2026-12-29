@@ -170,6 +170,12 @@ pub fn normalize_game_entry(raw: &str) -> String {
     raw.rsplit(['\\', '/']).next().unwrap_or(raw).trim().to_owned()
 }
 
+/// Whether a game has this name from us or from its program. Any other is the
+/// title of its window.
+pub fn is_our_name(name: &str, program: &str) -> bool {
+    known::is_name(name) || name == readable_name(program)
+}
+
 /// Makes a program's file name fit to show.
 fn readable_name(entry: &str) -> String {
     let entry = normalize_game_entry(entry);
