@@ -135,15 +135,15 @@ mod tests {
 
     #[test]
     fn private_words_and_clip_names_are_taken_out() {
-        let private = vec![(r"C:\Users\Deltu".to_owned(), HOME), ("deltu".to_owned(), "<user>")];
-        let log = "2026-12-21 17:00:38 WARN  recorder [library] all clips are missing in c:\\users\\DELTU\\Desktop\\vid\n\
-                   2026-12-21 17:00:39 INFO  recorder [event] Saved clip: deltu's ace on Bind\r\n\
+        let private = vec![(r"C:\Users\Marlo".to_owned(), HOME), ("marlo".to_owned(), "<user>")];
+        let log = "2026-12-21 17:00:38 WARN  recorder [library] all clips are missing in c:\\users\\MARLO\\Desktop\\vid\n\
+                   2026-12-21 17:00:39 INFO  recorder [event] Saved clip: marlo's ace on Bind\r\n\
                    2026-12-21 17:00:39 INFO  recorder [event] Saved edits to my 1v4\n\
                    2026-12-21 17:00:40 INFO  app      [start] Rewarp 2.1.2 app starting\n";
         let clean = scrub(log, &private);
         assert!(clean.contains("missing in %USERPROFILE%\\Desktop\\vid\n"), "{clean}");
         assert!(clean.contains("Saved clip: <name>\r\n") && clean.contains("Saved edits to <name>\n"), "{clean}");
-        assert!(!clean.to_lowercase().contains("deltu"), "{clean}");
+        assert!(!clean.to_lowercase().contains("marlo"), "{clean}");
         assert!(clean.ends_with("app starting\n"));
     }
 
@@ -170,7 +170,7 @@ mod tests {
     #[test]
     fn the_chosen_speakers_are_left_out() {
         let line = |name: &str| format!("[sound] Quake: device '{name}', separate tracks true, 1920x1080");
-        assert_eq!(scrub(&line("Deltu's AirPods"), &[]), line("chosen"));
+        assert_eq!(scrub(&line("Marlo's AirPods"), &[]), line("chosen"));
         assert_eq!(scrub(&line("default"), &[]), line("default"));
     }
 }

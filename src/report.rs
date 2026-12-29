@@ -269,7 +269,7 @@ mod tests {
     #[test]
     fn settings_say_nothing_about_who_it_is() {
         use crate::config::{AppConfig, AppSettings, CloudSettings, LibrarySettings, OwnSound, UiSound};
-        let who = "deltu".to_owned();
+        let who = "marlo".to_owned();
         let own_sounds = vec![OwnSound { sound: UiSound::ALL[0], name: who.clone(), file: format!("{who}.mp3") }];
         let config = AppConfig {
             library: LibrarySettings { folder: who.clone(), folders: vec![who.clone()], ..Default::default() },
