@@ -43,6 +43,10 @@ pub(super) fn write_sound(
     let session = MediaFoundation::start().ok();
     // The encoder needs a whole packet to begin with.
     let aac = session.as_ref().filter(|_| samples >= PACKET).and_then(|_| AacEncoder::new(BEST_BYTES_PER_SEC));
+    if aac.is_none() && samples >= PACKET {
+        // Some editions of Windows come without it.
+        crate::log::warn_once("sound", "Windows has no AAC encoder, so the sound is saved as it is");
+    }
     if let Some(mut aac) = aac {
         let mut packets = Vec::new();
         play(&mut |pcm| {
@@ -78,7 +82,7 @@ fn track_name(names: &AppNames, slot: u8) -> &str {
 }
 
 /// Whether there is more in it than the noise of a program that plays nothing.
-fn can_be_heard(packet: &EncodedPacket) -> bool {
+pub fn can_be_heard(packet: &EncodedPacket) -> bool {
     const NOISE: u16 = 8;
     let loud = |pcm: &[u8]| pcm.as_chunks::<2>().0.iter().any(|v| i16::from_le_bytes(*v).unsigned_abs() > NOISE);
     packet.data.read().map_or(true, |pcm| loud(&pcm))

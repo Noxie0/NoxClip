@@ -18,7 +18,13 @@ pub(in super::super) fn sync_library(core: &Core) {
         Ok(()) => {
             let _ = core.lock().map(|mut g| g.clips_dirty = true);
         }
-        Err(e) => rewarp::log::warn("library", &format!("sync failed: {e}")),
+        Err(e) => log_failed(Err(e)),
+    }
+}
+
+fn log_failed(synced: Result<(), String>) {
+    if let Err(e) = synced {
+        rewarp::log::warn("library", &format!("sync failed: {e}"));
     }
 }
 
@@ -51,6 +57,13 @@ pub(super) fn change_many(core: &Core, ids: &[i64], change: &ClipChange) -> Answ
             library.all_at_once(all)
         }
     });
+    let what = match change {
+        ClipChange::ToTrash => "moved to the Trash",
+        ClipChange::OutOfTrash => "taken out of the Trash",
+        ClipChange::Folder(_) => "put into another folder",
+        _ => "changed",
+    };
+    rewarp::log::info("request", &format!("{} clips {what}", ids.len()));
     let mut c = hold(core);
     c.clips_dirty = true;
     let message = match change {
@@ -85,7 +98,8 @@ pub(super) fn set_folder(core: &Core, path: String) -> Answer {
         g.use_clips_folder(path.clone());
         g.save_settings();
     }
-    let _ = sync(Path::new(&path));
+    rewarp::log::info("request", "another clips folder was chosen");
+    log_failed(sync(Path::new(&path)));
     let mut g = lock(core)?;
     g.clips_dirty = true;
     done(&mut g, "Clips folder updated".to_owned())
@@ -126,7 +140,7 @@ pub(super) fn restore(core: &Core, file: &Path, real_folders: bool) -> Answer {
         Some(root) => root,
         None => PathBuf::from(&lock(core)?.config.library.folder),
     };
-    let _ = sync(&root);
+    log_failed(sync(&root));
     // With many clips this takes a while, so the recorder's state is free.
     let (restored, missing) = with_library(core, |library| {
         rewarp::backup::apply_backup(library, &backup, &root)

@@ -231,7 +231,7 @@ impl Shared {
             match &result {
                 Ok(_) => rewarp::log::info("cloud", &format!("{:.1} MB there after {:.0} s", job.bytes as f64 / 1e6, began.elapsed().as_secs_f32())),
                 Err(Problem::Stopped) => {}
-                Err(why) => rewarp::log::warn("cloud", &format!("not uploaded: {}", format!("{why:?}").replace(&cloud.bucket, "<bucket>"))),
+                Err(why) => rewarp::log::warn("cloud", &format!("not uploaded: {}", why.for_log(&cloud))),
             }
             self.finish(job, result, place);
             self.save();
@@ -481,7 +481,11 @@ impl Uploads {
             let shared = self.shared.clone();
             thread::spawn(move || {
                 let text = shared.file.as_ref().and_then(|file| std::fs::read(file).ok());
-                let kept = text.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+                let kept = text.map(|text| serde_json::from_slice(&text)).unwrap_or_else(|| Ok(Default::default()));
+                let kept = kept.unwrap_or_else(|e| {
+                    rewarp::log::warn("cloud", &format!("the list of uploaded clips cannot be read: {e}"));
+                    Default::default()
+                });
                 {
                     let mut all = shared.lock();
                     if !all.ready {

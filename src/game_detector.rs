@@ -210,6 +210,33 @@ pub fn detect_foreground_game(custom: &[String], ignored: &[String]) -> Option<D
     Window::read(hwnd).as_game(custom, ignored, true)
 }
 
+/// The window in front, whatever it is; 0 for none.
+pub fn window_in_front() -> isize {
+    // SAFETY: takes nothing; may return no window.
+    unsafe { GetForegroundWindow() }.0 as isize
+}
+
+/// A window for the log: why was it not taken for a game? Without its title, in
+/// which anything can stand.
+pub fn describe_window(hwnd: isize) -> String {
+    let window = Window::read(HWND(hwnd as *mut c_void));
+    let program = shown_pid(hwnd).and_then(resolve_pid_exe_name);
+    format!(
+        "{} ({}, window class {})",
+        program.as_deref().unwrap_or("an unknown program"),
+        if window.fullscreen { "full screen" } else { "in a window" },
+        window.class,
+    )
+}
+
+/// Whether a program of somebody else fills its screen. The desktop does too,
+/// but is none.
+pub fn is_full_screen_program(hwnd: isize) -> bool {
+    let window = HWND(hwnd as *mut c_void);
+    let is_program = |exe: String| !names::is_ours(&exe) && !names::is_desktop(&class_of(window));
+    fills_its_screen(window) && shown_pid(hwnd).and_then(resolve_pid_exe_name).is_some_and(is_program)
+}
+
 /// All open games, each name once.
 pub fn enumerate_running_games(custom: &[String], ignored: &[String]) -> Vec<DetectedGame> {
     let mut games: Vec<DetectedGame> = Vec::new();

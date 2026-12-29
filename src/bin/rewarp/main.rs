@@ -34,17 +34,13 @@ fn main() {
     let role = match photo_to_edit(&args) {
         Some(path) => Role::Photo(path),
         None if scripted || win_ffi::become_the_window() => Role::Window,
+        // The one that is open has come to the front.
         None => return,
     };
     rewarp::log::install_panic_hook("ui");
     rewarp::log::starting();
-    std::thread::spawn(|| {
-        let mut health = rewarp::health::Health::default();
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(60));
-            health.look(String::new);
-        }
-    });
+    rewarp::crash::log_crashes_of_the_window();
+    std::thread::spawn(rewarp::health::watch_the_window);
     app::run(role, scripted, setup_step(&args));
 }
 

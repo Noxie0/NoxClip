@@ -149,9 +149,7 @@ pub fn install_panic_hook(component: &'static str) {
             component,
             &describe_panic(place.as_deref(), panic.payload()),
         );
-        if !is_test_program() {
-            leave_crash_mark();
-        }
+        leave_crash_mark();
         previous(panic);
     }));
 }
@@ -183,7 +181,11 @@ fn is_finished_log(name: &str) -> bool {
     name.starts_with("rewarp-") && name.ends_with(".log")
 }
 
-fn leave_crash_mark() {
+/// The window offers to send a report the next time it is opened.
+pub(crate) fn leave_crash_mark() {
+    if is_test_program() {
+        return;
+    }
     let dir = log_dir();
     let _ = fs::create_dir_all(&dir);
     let _ = File::create(dir.join(CRASH_MARK));

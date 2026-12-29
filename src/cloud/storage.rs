@@ -1,5 +1,6 @@
 //! Asks the storage for things, and understands what it says.
 
+use crate::config::CloudSettings;
 use crate::https::{Answer, Ask, Fail, Line};
 use crate::win_ffi::{hex, sha256, unix_now_secs};
 
@@ -66,6 +67,12 @@ impl Problem {
             Self::Stopped => "Stopped",
             Self::Said(words) => words,
         }
+    }
+
+    /// For the log, which must not say where the storage is.
+    pub fn for_log(&self, cloud: &CloudSettings) -> String {
+        let private = [&cloud.address, &cloud.public_address, &cloud.bucket, &cloud.key_id];
+        private.iter().filter(|word| !word.is_empty()).fold(format!("{self:?}"), |text, word| text.replace(word.as_str(), "…"))
     }
 
     /// Whether it may work a moment later.
@@ -236,7 +243,14 @@ impl Storage {
             None => Line::to(&self.place.server(), self.place.port, self.place.secure, self.place.is_near())?,
         };
         let path = if query.is_empty() { path } else { format!("{path}?{query}") };
-        let answer = line.ask(&Ask { verb, path: &path, headers: &headers, body }, sent)?;
+        let asked = line.ask(&Ask { verb, path: &path, headers: &headers, body }, sent);
+        // Without the address, which says whose storage it is.
+        let answer = asked.inspect_err(|why| crate::log::info("cloud", &format!("{verb}: no answer: {why}")))?;
+        if !answer.is_fine() {
+            let code = tag(&String::from_utf8_lossy(&answer.body), "Code").unwrap_or_default();
+            let code: String = code.chars().filter(char::is_ascii_alphanumeric).take(40).collect();
+            crate::log::info("cloud", &format!("{verb}: the storage answered {} {code}", answer.status));
+        }
         // After an error the next one starts anew.
         self.line = Some(line);
         Ok(answer)

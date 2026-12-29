@@ -39,7 +39,9 @@ fn plain(core: &mut DaemonCore) -> Answer {
     done(core, None::<String>)
 }
 
+/// Something the user asked for was done.
 fn say(core: &mut DaemonCore, message: &str) -> Answer {
+    rewarp::log::info("request", message);
     done(core, message.to_owned())
 }
 

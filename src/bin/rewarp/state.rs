@@ -194,6 +194,8 @@ pub struct RewarpUiState {
     pub uploads: Uploads,
     /// Text and the time it was set; shown for 3.5 s from that time.
     pub banner: Option<(String, f64)>,
+    /// What the recorder said last when it did not do something.
+    pub refused: Option<String>,
     /// Result of "show in Explorer".
     pub reveal_tx: Sender<bool>,
 
@@ -246,6 +248,7 @@ impl RewarpUiState {
             waiting: Default::default(),
             uploads: Uploads::new(waker.clone()),
             banner: None,
+            refused: None,
             reveal_tx,
 
             thumbs: pictures::ThumbLoader::new(waker.clone()),

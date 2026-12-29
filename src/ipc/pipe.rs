@@ -86,6 +86,7 @@ fn serve(
     answer: impl Fn(Request) -> Reply + Sync,
 ) {
     let Some(access) = Access::this_user_only() else {
+        crate::log::error("ipc", "Windows does not tell who the user is, so the window gets no answers");
         return;
     };
     let open = AtomicUsize::new(0);
@@ -98,7 +99,10 @@ fn serve(
                 let first = open.load(Ordering::Acquire) == 0;
                 match Pipe::create(name, &access, first) {
                     Ok(pipe) => listening = Some(pipe),
-                    Err(_) => std::thread::sleep(CREATE_AGAIN),
+                    Err(e) => {
+                        crate::log::warn_once("ipc", &format!("the pipe for the window cannot be made: {e}"));
+                        std::thread::sleep(CREATE_AGAIN);
+                    }
                 }
                 continue;
             };
@@ -166,6 +170,8 @@ impl Connection<'_> {
     ) {
         if is_trusted(&self.pipe) {
             talk(&self.pipe, stop, answer);
+        } else {
+            crate::log::warn_once("ipc", "a program that does not belong to Rewarp was turned away");
         }
     }
 }

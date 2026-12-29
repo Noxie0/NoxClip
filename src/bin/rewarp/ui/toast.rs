@@ -53,9 +53,18 @@ fn is_problem(msg: &str) -> bool {
     const STARTS: [&str; 12] = [
         "Windows uses", "Hotkey already", "Saved, but not", "Could", "Failed", "Nothing was", "Cannot", "Can't", "No ", "Edits only", "Already", "Error",
     ];
-    const WITHIN: [&str; 6] = ["failed", "cannot", "could not", "couldn't", "is in use", "there is no"];
+    const WITHIN: [&str; 7] = ["failed", "cannot", "could not", "couldn't", "is in use", "there is no", "not found"];
     let small = msg.to_lowercase();
     STARTS.iter().any(|s| msg.starts_with(s)) || WITHIN.iter().any(|w| small.contains(w))
+}
+
+/// What the user was told went wrong, once each, so that a report has it too.
+fn log_problem(ctx: &egui::Context, text: &str, at: f64) {
+    let id = Id::new("toast_logged");
+    if ctx.data(|d| d.get_temp::<f64>(id)) != Some(at) {
+        ctx.data_mut(|d| d.insert_temp(id, at));
+        rewarp::log::warn("ui", &format!("message shown: {text}"));
+    }
 }
 
 fn current(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) -> Option<Toast> {
@@ -84,9 +93,12 @@ fn current(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) -> Option<T
             let kind = match msg.as_str() {
                 _ if deleted => Kind::Deleted,
                 crate::state::UPLOADING => Kind::Uploading,
-                _ if is_problem(msg) => Kind::Problem,
+                _ if is_problem(msg) || state.refused.as_deref() == Some(msg) => Kind::Problem,
                 _ => Kind::Done,
             };
+            if kind == Kind::Problem {
+                log_problem(ctx, msg, *at);
+            }
             let links = state.uploads.said(msg).map(<[i64]>::to_vec).unwrap_or_default();
             return Some(Toast { undo: undo.filter(|_| deleted), links, ..Toast::new(tr_ui(msg), kind) });
         }
@@ -311,6 +323,21 @@ mod tests {
     }
 
     #[test]
+    fn what_the_recorder_refuses_is_a_problem() {
+        let ctx = egui::Context::default();
+        let kind = |msg: &str, refused: Option<&str>| {
+            let mut state = RewarpUiState::for_tests();
+            (state.banner, state.refused) = (Some((msg.to_owned(), 0.0)), refused.map(str::to_owned));
+            let mut toast = None;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| toast = current(ctx, &mut state, 1.0));
+            toast.unwrap().kind
+        };
+        let busy = "Save already in progress";
+        assert!(kind(busy, Some(busy)) == Kind::Problem);
+        assert!(kind(busy, None) == Kind::Done && kind("Clip renamed", Some(busy)) == Kind::Done);
+    }
+
+    #[test]
     fn failures_are_told_from_successes() {
         assert!(is_problem("Could not compress: disk full"));
         assert!(is_problem("Copied 3 clips, 1 failed"));
@@ -318,6 +345,7 @@ mod tests {
             assert!(is_problem(msg), "{msg}");
         }
         assert!(!is_problem("Clip deleted"));
+        assert!(is_problem("Restored 3 clips (1 from the backup were not found)"));
         assert!(!is_problem("Notes saved"));
         assert!(!is_problem("Ready: 18.2 MB, copied. Paste it with Ctrl+V"));
     }

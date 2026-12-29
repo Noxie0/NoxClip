@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumThreadWindows, GetClientRect, GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect,
-    InternalGetWindowText, IsIconic, IsWindowVisible, IsZoomed, SetForegroundWindow,
+    InternalGetWindowText, IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed, SetForegroundWindow,
     SetWindowLongW, SetWindowPlacement, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, GW_OWNER,
     HWND_NOTOPMOST, HWND_TOP, SET_WINDOW_POS_FLAGS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOOWNERZORDER, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_MAXIMIZE, SW_RESTORE, WINDOWPLACEMENT,
@@ -83,6 +83,13 @@ pub(super) fn find_own_main_hwnd() -> Option<HWND> {
         FOUND.store(hwnd.0 as isize, Ordering::Relaxed);
     }
     titled.or_else(|| first_largest(candidates.into_iter().map(|hwnd| (hwnd, client_area(hwnd)))))
+}
+
+/// Whether Windows says that our window does not react. For any thread; false
+/// until the window was found.
+pub fn own_window_is_stuck() -> bool {
+    // SAFETY: only asks, and Windows checks the handle.
+    find_own_main_hwnd().is_some_and(|hwnd| unsafe { IsHungAppWindow(hwnd) }.as_bool())
 }
 
 /// All top-level windows of the calling thread.

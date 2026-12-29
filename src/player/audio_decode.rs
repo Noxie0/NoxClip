@@ -27,12 +27,20 @@ pub(super) struct Span {
     pub(super) to: f64,
 }
 
+/// "The clip has no sound" is easier to find with the reason in the log.
+fn noted<T>(what: &str, result: Result<T, impl std::fmt::Display>) -> Option<T> {
+    result.inspect_err(|e| crate::log::warn_once("player", &format!("{what}: {e}"))).ok()
+}
+
+const NOT_READ: &str = "the sound of a clip cannot be read";
+const NOT_DECODED: &str = "the sound of a clip cannot be decoded";
+
 /// The sound of one stream, from `span.from` on. Media Foundation must run on
 /// this thread. With `gently` it pauses again and again, to leave time for the
 /// picture.
 fn decode_stream(path: &Path, stream: u32, span: Span, gently: bool, cancel: &AtomicBool) -> Option<Vec<u8>> {
-    let reader = open_reader(path, None).ok()?;
-    choose_pcm(&reader, stream).ok()?;
+    let reader = noted(NOT_READ, open_reader(path, None))?;
+    noted(NOT_DECODED, choose_pcm(&reader, stream))?;
     let most = byte_at(span.to - span.from);
     let mut pcm = Vec::new();
     pcm.try_reserve_exact(most.checked_add(byte_at(1.0))?).ok()?;
@@ -150,9 +158,9 @@ impl TrackSound {
     }
 
     fn open(path: &Path, spec: TrackSpec) -> Option<Self> {
-        let mf = MediaFoundation::start().ok()?;
-        let reader = open_reader(path, None).ok()?;
-        choose_pcm(&reader, spec.stream).ok()?;
+        let mf = noted("Media Foundation does not start", MediaFoundation::start())?;
+        let reader = noted(NOT_READ, open_reader(path, None))?;
+        noted(NOT_DECODED, choose_pcm(&reader, spec.stream))?;
         Some(Self {
             label: spec.label,
             reader,
@@ -252,8 +260,8 @@ pub(super) fn probe_audio_track_specs(path: &Path, cancel: &AtomicBool) -> Vec<T
     }
     let names = crate::remuxer::probe_mp4_audio_track_names(path);
     let mut streams = {
-        let Ok(_mf) = MediaFoundation::start() else { return Vec::new() };
-        let Ok(reader) = open_reader(path, None) else { return Vec::new() };
+        let Some(_mf) = noted("Media Foundation does not start", MediaFoundation::start()) else { return Vec::new() };
+        let Some(reader) = noted(NOT_READ, open_reader(path, None)) else { return Vec::new() };
         let is_sound = |i: &u32| {
             // SAFETY: plain calls.
             unsafe { reader.GetNativeMediaType(*i, 0).and_then(|t| t.GetMajorType()) }.is_ok_and(|t| t == MFMediaType_Audio)

@@ -115,7 +115,10 @@ fn main() {
         return;
     }
     let restarted = crash::was_restarted();
-    let Some(_only_one) = OnlyOne::claim(scripted, restarted) else { return };
+    let Some(_only_one) = OnlyOne::claim(scripted, restarted) else {
+        rewarp::log::info("daemon", "another recorder runs already");
+        return;
+    };
 
     rewarp::log::install_panic_hook("rewarp-recorder");
     rewarp::log::starting();

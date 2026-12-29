@@ -6,6 +6,9 @@
 //! that cost their sender about a second of work (see `proof`), and only a
 //! few per hour.
 
+mod pc;
+mod private;
+
 use std::path::Path;
 
 use serde_json::json;
@@ -46,11 +49,11 @@ pub fn prepare() -> Prepared {
             whole.push_str(&String::from_utf8_lossy(&bytes));
         }
     }
-    let private = private_words();
-    let log = scrub(tail(&whole, MOST_LOG), &private);
+    let private = private::words();
+    let log = private::scrub(tail(&whole, MOST_LOG), &private);
     let graphics = graphics_in(&log);
     let windows = crate::log::windows_name();
-    let head = scrub(&summary(&windows, &graphics, &log), &private);
+    let head = private::scrub(&summary(&windows, &graphics, &log), &private);
     Prepared { log: format!("{head}\n{log}"), windows, graphics }
 }
 
@@ -60,6 +63,10 @@ fn graphics_in(log: &str) -> String {
     let hardware = lines().find_map(|l| l.split_once("[hardware] ").map(|(_, rest)| rest.split(" (").next().unwrap_or(rest).to_owned()));
     let player = || lines().find_map(|l| l.split_once("renderer=").map(|(_, rest)| rest.split(&['/', ','][..]).next().unwrap_or(rest).to_owned()));
     hardware.or_else(player).unwrap_or_default()
+}
+
+fn is_crash(line: &str) -> bool {
+    line.contains("PANIC") || line.contains("] CRASH 0x")
 }
 
 /// What a report starts with: this PC, the settings, the clips, and which
@@ -72,15 +79,21 @@ fn summary(windows: &str, graphics: &str, log: &str) -> String {
     let days = |mut lines: Box<dyn Iterator<Item = &str> + '_>| lines.find(|l| l.len() > 10 && l.as_bytes()[4] == b'-').map(|l| l[..10].to_owned());
     let first = days(Box::new(log.lines())).unwrap_or_default();
     let last = days(Box::new(log.lines().rev())).unwrap_or_default();
-    let crashes = log.lines().filter(|l| l.contains("PANIC")).count();
+    let crashes = log.lines().filter(|l| is_crash(l)).count();
     let problems = log.lines().filter(|l| l.contains(" ERROR ") || l.contains(" WARN ")).count();
+    let store = if crate::store::is_store_app() { " (Store)" } else { "" };
+    let recorder = std::env::current_exe().map(|me| me.with_file_name(crate::ipc::RECORDER_EXE)).unwrap_or_default();
+    let with_windows = if crate::win_ffi::is_start_with_windows_enabled(&recorder) { "yes" } else { "no" };
     [
-        format!("Rewarp {} report, made {}", env!("CARGO_PKG_VERSION"), crate::log::now_text()),
+        format!("Rewarp {}{store} report, made {}", env!("CARGO_PKG_VERSION"), crate::log::now_text()),
         format!("Sender: {} (a random code, the same in each report of this PC)", sender_code()),
         format!("Windows: {windows}"),
         format!("Graphics: {graphics}"),
+        format!("Cards and screens: {}", pc::cards_and_screens().join("; ")),
+        format!("Starts with Windows: {with_windows}"),
         format!("Clips folder: on {drive}, {free} free"),
         format!("Log: {first} to {last}, {problems} warnings or errors, {crashes} crashes"),
+        format!("Last crash: {}", log.lines().rev().find(|l| is_crash(l)).unwrap_or("none")),
         format!("Settings: {}", settings(&config)),
         "-".repeat(72),
     ]
@@ -102,6 +115,10 @@ pub fn settings(config: &crate::config::AppConfig) -> String {
             let set = !(value.is_null() || value.as_str() == Some("") || value.as_array().is_some_and(Vec::is_empty));
             *value = serde_json::Value::from(if set { "set" } else { "default" });
         }
+    }
+    // Which sounds were replaced, but not with which files.
+    if let Some(own) = all.pointer_mut("/app/own_sounds").and_then(serde_json::Value::as_array_mut) {
+        own.iter_mut().for_each(|sound| *sound = sound["sound"].take());
     }
     if let Some(all) = all.as_object_mut() {
         all.remove("window");
@@ -140,65 +157,6 @@ fn tail(text: &str, most: usize) -> &str {
     }
     let rest = &text[from..];
     rest.find('\n').map_or(rest, |i| &rest[i + 1..])
-}
-
-/// The user folder and the Windows user name of this PC.
-fn private_words() -> Vec<(String, &'static str)> {
-    let mut words = Vec::new();
-    if let Some(home) = std::env::var_os("USERPROFILE").map(|h| h.to_string_lossy().into_owned()) {
-        words.push((home.replace('/', "\\"), "%USERPROFILE%"));
-        words.push((home.replace('\\', "/"), "%USERPROFILE%"));
-    }
-    if let Some(name) = std::env::var_os("USERNAME").map(|n| n.to_string_lossy().into_owned()) {
-        // A very short name would also hit ordinary words.
-        if name.chars().count() >= 3 {
-            words.push((name, "<user>"));
-        }
-    }
-    words
-}
-
-/// What people named their clips, and lines saying what a file is called.
-const NAMED: [&str; 6] = ["Saved clip: ", "Recording saved: ", "Renamed clip to ", "Exported edited clip: ", "Edited clip saved: ", "Screenshot saved: "];
-
-/// Takes out the user name, the user folder and clip names.
-pub fn scrub(log: &str, private: &[(String, &str)]) -> String {
-    let mut out = String::with_capacity(log.len());
-    for line in log.split_inclusive('\n') {
-        let mut line = line.to_owned();
-        for (word, instead) in private {
-            line = replace_ignoring_case(&line, word, instead);
-        }
-        if let Some(start) = NAMED.iter().find_map(|n| line.find(n).map(|i| i + n.len())) {
-            let end = if line.ends_with('\n') { "\n" } else { "" };
-            line = format!("{}<name>{end}", &line[..start]);
-        }
-        out.push_str(&line);
-    }
-    out
-}
-
-fn replace_ignoring_case(text: &str, word: &str, instead: &str) -> String {
-    if word.is_empty() {
-        return text.to_owned();
-    }
-    let (low_text, low_word) = (text.to_lowercase(), word.to_lowercase());
-    // Lowercase can change lengths outside ASCII; then only exact matches.
-    if low_text.len() != text.len() || low_word.len() != word.len() {
-        return text.replace(word, instead);
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut last = 0;
-    for (i, _) in low_text.match_indices(&low_word) {
-        if i < last || !text.is_char_boundary(i) || !text.is_char_boundary(i + word.len()) {
-            continue;
-        }
-        out.push_str(&text[last..i]);
-        out.push_str(instead);
-        last = i + word.len();
-    }
-    out.push_str(&text[last..]);
-    out
 }
 
 /// A random id made once on this PC. It says nothing about the PC or who
@@ -291,10 +249,17 @@ pub fn send(report: &Prepared, note: &str, crash: bool) -> Result<(), String> {
 
 /// On failure: what to tell, and what went wrong.
 fn post(body: &[u8]) -> Result<(), (String, String)> {
-    crate::https::post_json(REPORT_URL, body, 40).map_err(|fail| {
-        let said = if fail == Fail::Status(429) { "Too many reports right now. Try again later." } else { "Couldn't send. Check your internet connection." };
-        (said.to_owned(), fail.to_string())
-    })
+    crate::https::post_json(REPORT_URL, body, 40).map_err(|fail| (words_for(&fail).to_owned(), fail.to_string()))
+}
+
+fn words_for(fail: &Fail) -> &'static str {
+    match fail {
+        Fail::Status(429) => "Too many reports right now. Try again later.",
+        // Mostly the time in it is too far off.
+        Fail::Status(400) => "Couldn't send. Check the date and time on your PC.",
+        Fail::Status(_) => "Couldn't send right now. Try again later.",
+        _ => "Couldn't send. Check your internet connection.",
+    }
 }
 
 #[cfg(test)]
@@ -302,25 +267,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn private_words_and_clip_names_are_taken_out() {
-        let private = vec![(r"C:\Users\Deltu".to_owned(), "%USERPROFILE%"), ("deltu".to_owned(), "<user>")];
-        let log = "2026-12-21 17:00:38 WARN  recorder [library] all clips are missing in c:\\users\\DELTU\\Desktop\\vid\n\
-                   2026-12-21 17:00:39 INFO  recorder [event] Saved clip: deltu's ace on Bind\n\
-                   2026-12-21 17:00:40 INFO  app      [start] Rewarp 2.1.2 app starting\n";
-        let clean = scrub(log, &private);
-        assert!(clean.contains(r"missing in %USERPROFILE%\Desktop\vid"), "{clean}");
-        assert!(clean.contains("Saved clip: <name>\n"), "{clean}");
-        assert!(!clean.to_lowercase().contains("deltu"), "{clean}");
-        assert!(clean.ends_with("app starting\n"));
-    }
-
-    #[test]
     fn settings_say_nothing_about_who_it_is() {
-        use crate::config::{AppConfig, AppSettings, CloudSettings, LibrarySettings};
+        use crate::config::{AppConfig, AppSettings, CloudSettings, LibrarySettings, OwnSound, UiSound};
         let who = "deltu".to_owned();
+        let own_sounds = vec![OwnSound { sound: UiSound::ALL[0], name: who.clone(), file: format!("{who}.mp3") }];
         let config = AppConfig {
             library: LibrarySettings { folder: who.clone(), folders: vec![who.clone()], ..Default::default() },
-            app: AppSettings { discord_id: who.clone(), ..Default::default() },
+            app: AppSettings { discord_id: who.clone(), own_sounds, ..Default::default() },
             cloud: CloudSettings {
                 address: format!("https://{who}.example.com"),
                 region: who.clone(),
@@ -335,6 +288,22 @@ mod tests {
         let sent = settings(&config);
         assert!(!sent.contains(&who), "{sent}");
         assert!(sent.contains(r#""bucket":"set""#) && sent.contains(r#""new_clips_from":5"#), "{sent}");
+        assert!(sent.contains(&format!(r#""own_sounds":["{:?}"]"#, UiSound::ALL[0])), "{sent}");
+    }
+
+    #[test]
+    fn a_report_that_is_refused_says_why() {
+        let said = [Fail::Status(429), Fail::Status(400), Fail::Status(503), Fail::Windows(12_029)].map(|fail| words_for(&fail));
+        for (words, part) in said.iter().zip(["Too many", "date and time", "Try again later", "internet"]) {
+            assert!(words.contains(part), "{words}");
+        }
+    }
+
+    #[test]
+    fn both_kinds_of_crash_are_counted() {
+        assert!(is_crash("2026-12-29 21:05:32 ERROR app      [ui] PANIC at src/a.rs:1:1: b"));
+        assert!(is_crash("2026-12-29 21:05:32 ERROR recorder [daemon] CRASH 0xc0000005 in nvwgf2umx.dll+0x1; starting again"));
+        assert!(!is_crash("2026-12-29 21:05:32 INFO  recorder [event] A crash of the game"));
     }
 
     #[test]

@@ -85,16 +85,18 @@ fn run(job: Job) -> Done {
         Job::Favorite(path, on) => {
             match names::set_favorite(&path, on) {
                 Ok(()) => Done::Nothing,
-                Err(_) => Done::Say("Couldn't save the favorite"),
+                Err(e) => problem("Couldn't save the favorite", e),
             }
         }
         Job::Name(path, name, game) => match names::rename(&path, &name, &game) {
             Ok(new) => Done::Moved(path, new),
-            Err(_) => Done::Say("Couldn't rename the screenshot"),
+            Err(e) => problem("Couldn't rename the screenshot", e),
         },
         Job::Delete(paths) => {
-            let gone = paths.iter().filter(|p| trash::discard(p).is_ok()).count();
-            Done::Say(if gone == paths.len() { "Moved to the Trash" } else { "Couldn't delete the screenshot" })
+            match paths.iter().filter_map(|p| trash::discard(p).err()).last() {
+                None => Done::Say("Moved to the Trash"),
+                Some(e) => problem("Couldn't delete the screenshot", e),
+            }
         }
         Job::Deleted(folder) => {
             let mut when: HashMap<_, _> = trash::waiting(&folder).into_iter().collect();
@@ -102,15 +104,21 @@ fn run(job: Job) -> Done {
             list.sort_by_cached_key(|s| std::cmp::Reverse(when.remove(&s.path)));
             Done::Deleted(list)
         }
-        Job::Restore(path) => Done::Say(match trash::restore(&path) {
-            Ok(_) => "Screenshot restored",
-            Err(_) => "Couldn't restore the screenshot",
-        }),
+        Job::Restore(path) => match trash::restore(&path) {
+            Ok(_) => Done::Say("Screenshot restored"),
+            Err(e) => problem("Couldn't restore the screenshot", e),
+        },
         Job::Forever(paths) => {
             let gone = paths.iter().filter(|p| trash::delete(p)).count();
             if gone == paths.len() { Done::Nothing } else { Done::Say("Couldn't delete the screenshot") }
         }
     }
+}
+
+/// Says it in the window; the reason is in the log.
+fn problem(what: &'static str, why: impl std::fmt::Display) -> Done {
+    rewarp::log::warn("screenshots", &format!("{what}: {why}"));
+    Done::Say(what)
 }
 
 /// Newest first.

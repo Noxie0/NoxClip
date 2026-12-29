@@ -9,7 +9,7 @@ use rewarp::auto_clip::Highlight;
 use rewarp::config::{AppNames, ContainerFormat};
 use rewarp::library::{ensure_thumbnail, free_disk_space_bytes, thumb_path_for, Layout, Mark};
 use rewarp::log;
-use rewarp::remuxer::{probe_mp4_metadata, save_packets, Mp4Metadata};
+use rewarp::remuxer::{can_be_heard, probe_mp4_metadata, save_packets, Mp4Metadata};
 use rewarp::ring_buffer::{FootagePart, PacketTrack};
 
 use super::names::{claim_path, made_up_title};
@@ -99,7 +99,7 @@ fn make_file(job: &ClipJob, part: &FootagePart, created_unix: i64) -> Result<(Pa
         let _ = fs::remove_file(&path);
     })?;
 
-    let read = probe_mp4_metadata(&path).ok();
+    let read = probe_mp4_metadata(&path).inspect_err(|e| log::warn("save", &format!("the new file cannot be read: {e}"))).ok();
     let secs = read.as_ref().map(|m| m.duration_secs).filter(|s| s.is_finite() && *s > 0.0);
     let meta = Mp4Metadata {
         duration_secs: secs.unwrap_or_else(|| part.secs() as f32).max(SHORTEST_CLIP_SECS),
@@ -181,33 +181,45 @@ fn check_space(free: Option<u64>, video_bytes: u64) -> Result<(), String> {
     }
 }
 
+fn name_of(track: PacketTrack) -> &'static str {
+    match track {
+        PacketTrack::Video => "video",
+        PacketTrack::GameAudio => "game",
+        PacketTrack::OtherAudio => "other",
+        PacketTrack::MicAudio => "microphone",
+        PacketTrack::AppAudio(slot) => ["app 1", "app 2", "app 3", "app 4"].get(usize::from(slot)).copied().unwrap_or("app"),
+    }
+}
+
 /// Every track with how many packets it has.
 fn packets_by_track(part: &FootagePart) -> BTreeMap<&'static str, usize> {
     let mut counts = BTreeMap::new();
     for packet in &part.packets {
-        let name = match packet.track {
-            PacketTrack::Video => "video",
-            PacketTrack::GameAudio => "game",
-            PacketTrack::OtherAudio => "other",
-            PacketTrack::MicAudio => "microphone",
-            PacketTrack::AppAudio(slot) => ["app 1", "app 2", "app 3", "app 4"].get(usize::from(slot)).copied().unwrap_or("app"),
-        };
-        *counts.entry(name).or_insert(0) += 1;
+        *counts.entry(name_of(packet.track)).or_insert(0) += 1;
     }
     counts
 }
 
+/// Whether nothing can be heard in the `count` packets of a track, going by
+/// some of them.
+fn is_silent(part: &FootagePart, track: &str, count: usize) -> bool {
+    const LISTENED_TO: usize = 600;
+    let packets = part.packets.iter().filter(|p| p.track != PacketTrack::Video && name_of(p.track) == track);
+    track != name_of(PacketTrack::Video) && !packets.step_by((count / LISTENED_TO).max(5)).any(can_be_heard)
+}
+
 /// "My clip has no sound" is the most common report, so note what was there.
+/// Not the name of the speakers, which can have that of their owner in it.
 fn log_sound(core: &Core, job: &ClipJob, part: &FootagePart) {
-    let device = hold(core).config.sound.output.clone();
-    let packets: Vec<String> =
-        packets_by_track(part).iter().map(|(track, n)| format!("{track} {n}")).collect();
+    let is_default = hold(core).config.sound.output.is_empty();
+    let track = |(track, n): (&'static str, usize)| format!("{track} {n}{}", if is_silent(part, track, n) { " (silent)" } else { "" });
+    let packets: Vec<String> = packets_by_track(part).into_iter().map(track).collect();
     log::info(
         "sound",
         &format!(
-            "{}: device '{}', separate tracks {}, {}x{}, {:.1} s, packets: {}",
+            "{}: {} speakers, separate tracks {}, {}x{}, {:.1} s, packets: {}",
             job.game,
-            if device.is_empty() { "default" } else { &device },
+            if is_default { "default" } else { "chosen" },
             job.separate_audio.is_some(),
             part.format.width,
             part.format.height,

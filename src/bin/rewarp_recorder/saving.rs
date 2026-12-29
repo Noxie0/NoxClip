@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 use rewarp::audio::{play, Chime};
 use rewarp::config::AppConfig;
+use rewarp::game_detector::{describe_window, window_in_front};
 use rewarp::library::StorageWarning;
+use rewarp::log;
 use rewarp::ring_buffer::{useful_parts, Footage, FootagePart};
 use rewarp::win_ffi::{qpc_now_100ns, unix_now_secs};
 
@@ -75,6 +77,8 @@ pub(super) fn trigger_save_clip(core: &Core) -> Result<String, String> {
             return Err("Capture is disabled. Turn on instant replay to save clips".into());
         }
         if !c.has_capture_source() && !c.has_recent_footage() {
+            drop(c);
+            log::info("game", &format!("none to save a clip of; in front is {}", describe_window(window_in_front())));
             return Err("No game detected. Start a game or choose Desktop".into());
         }
         c.clip_flash_counter += 1;

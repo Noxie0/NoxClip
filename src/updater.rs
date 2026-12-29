@@ -78,6 +78,7 @@ pub fn is_newer_version(remote_tag: &str, current: &str) -> bool {
 pub fn check_latest_release() -> Result<Option<ReleaseInfo>, String> {
     let accept = "Accept: application/vnd.github+json";
     let json = https::get(LATEST_RELEASE_API, accept, Patience { secs: 8, retries: 0 })
+        .inspect_err(|e| log::warn("updater", &format!("looking for updates failed: {e}")))
         .map_err(|_| "Unable to reach GitHub Releases")?;
     let release = parse_release(&json)?;
     Ok(release.filter(|release| is_newer_version(&release.tag, CURRENT_VERSION)))
@@ -109,6 +110,7 @@ impl CheckedInstaller {
     /// be under way that would be lost.
     pub fn start(self) -> Result<(), String> {
         let Self { path, file } = self;
+        log::info("updater", "the update is ready; starting Setup");
         let started = launch(&path, file);
         if let Err(why) = &started {
             log::warn("updater", why);

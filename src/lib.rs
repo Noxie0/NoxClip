@@ -44,6 +44,7 @@ pub mod app_icon;
 pub mod ui_kit;
 
 // Windows and the PC.
+pub mod crash;
 pub mod gpu;
 pub mod health;
 pub mod limits;

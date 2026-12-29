@@ -517,6 +517,7 @@ impl DaemonCore {
         self.config.sound.mic.on = on;
         gate::set_mic_on(on);
         self.save_settings();
+        log::info("sound", if on { "microphone turned on" } else { "microphone muted" });
         play(if on { Chime::MicOn } else { Chime::MicOff });
     }
 

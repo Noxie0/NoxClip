@@ -99,7 +99,7 @@ impl DaemonCore {
                 self.clips_dirty = false;
             }
             // Still marked as changed, so the next snapshot tries again.
-            Err(e) => log::warn("library", &format!("the clip list cannot be read: {e}")),
+            Err(e) => log::warn_once("library", &format!("the clip list cannot be read: {e}")),
         }
     }
 }

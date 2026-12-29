@@ -370,7 +370,14 @@ fn not_saved(core: &Core, dir: &Path, picture: RawFrame, error: &str, scale: f32
 
 /// `png` is the same as a file. Not in tests: the clipboard is the user's.
 fn copy(picture: &RawFrame, png: &[u8]) -> bool {
-    !cfg!(test) && copy_picture_to_clipboard(picture.width, picture.height, &picture.bgra, png)
+    if cfg!(test) {
+        return false;
+    }
+    let copied = copy_picture_to_clipboard(picture.width, picture.height, &picture.bgra, png);
+    if !copied {
+        rewarp::log::warn("screenshot", "not copied: another program holds the clipboard");
+    }
+    copied
 }
 
 /// `area` as the capture wants it: on one screen, with even sides.

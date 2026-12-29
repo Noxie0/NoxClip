@@ -1,12 +1,13 @@
 //! The game watch: which game runs, which one is recorded, and what a game
 //! starting or closing changes.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rewarp::game_detector::{
-    choose_capture_game, detect_foreground_game, enumerate_running_games, is_window_alive,
-    resolve_pid_exe_name, shown_pid, DetectedGame,
+    choose_capture_game, describe_window, detect_foreground_game, enumerate_running_games, is_full_screen_program, is_window_alive,
+    resolve_pid_exe_name, shown_pid, window_in_front, DetectedGame,
 };
 use rewarp::local_game_icons::queue_exe_icon;
 use rewarp::log;
@@ -56,6 +57,9 @@ struct GameWatch {
     left_desktop: bool,
     /// We asked the window to close for the game that runs now.
     closed_window: bool,
+    /// The window in front at the last look, and what was logged as no game.
+    front: isize,
+    no_games: BTreeSet<String>,
 }
 
 /// What the state says before a look at the windows.
@@ -117,6 +121,7 @@ impl GameWatch {
 
         let front = detect_foreground_game(&known.custom, &known.ignored);
         super::hotkeys::game_in_front(front.is_some());
+        self.log_what_is_no_game(front.is_some());
         let chosen = choose_capture_game(known.pinned.as_deref(), front, &self.running);
         // Without a game in front the tracked one stays: its window is alive.
         if let Some(game) = chosen.filter(|game| known.hwnd != Some(game.hwnd)) {
@@ -128,6 +133,19 @@ impl GameWatch {
         }
         self.end_left_recording(core, Instant::now());
         self.looked_before = true;
+    }
+
+    /// "My game is not found" is a common question, so the log has every program
+    /// that filled a screen and was not taken for a game.
+    fn log_what_is_no_game(&mut self, is_game: bool) {
+        let front = window_in_front();
+        if std::mem::replace(&mut self.front, front) == front || is_game || !is_full_screen_program(front) {
+            return;
+        }
+        let what = describe_window(front);
+        if self.no_games.insert(what.clone()) {
+            log::info("game", &format!("not a game: {what}"));
+        }
     }
 
     /// A program that was just ignored is let go, although its window is still

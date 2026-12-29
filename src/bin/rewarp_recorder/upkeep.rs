@@ -226,7 +226,13 @@ fn empty_trash(core: &Arc<Mutex<DaemonCore>>, lib: &ClipLibrary, cfg: &AppConfig
     let now = unix_now_secs();
     let screenshots = Path::new(&cfg.library.folder).join("Screenshots");
     rewarp::screenshot::trash::throw_away(&screenshots, Duration::from_secs(cfg.trash_retention_secs().unsigned_abs()));
-    let gone = lib.purge_expired_deletes(Path::new(&cfg.library.folder), now, cfg.trash_retention_secs()).unwrap_or(0);
+    let gone = lib.purge_expired_deletes(Path::new(&cfg.library.folder), now, cfg.trash_retention_secs()).unwrap_or_else(|e| {
+        rewarp::log::warn_once("library", &format!("the Trash cannot be emptied: {e}"));
+        0
+    });
+    if gone > 0 {
+        rewarp::log::info("library", &format!("{gone} clips deleted for good: their time in the Trash was up"));
+    }
     if let Ok(mut g) = core.lock() {
         g.clips_dirty |= gone > 0;
         g.pending_undo = g.pending_undo.filter(|(_, deleted)| now - deleted < UNDO_SECS);

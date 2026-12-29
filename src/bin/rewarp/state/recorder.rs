@@ -574,6 +574,9 @@ impl RewarpUiState {
             self.take_external_sources(sources);
         }
         if let Some(message) = response.message {
+            if !response.ok {
+                self.refused = Some(message.clone());
+            }
             self.take_message(message, now_secs);
         }
     }

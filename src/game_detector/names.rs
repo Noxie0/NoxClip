@@ -110,6 +110,14 @@ pub(super) fn judge_look(
     Verdict::Game(Look { exe_name: class.to_owned(), display_name })
 }
 
+pub(super) fn is_ours(exe: &str) -> bool {
+    ["rewarp.exe", crate::ipc::RECORDER_EXE].iter().any(|own| exe.eq_ignore_ascii_case(own))
+}
+
+pub(super) fn is_desktop(class: &str) -> bool {
+    kind_of(class) == Some(Kind::Desktop)
+}
+
 /// Settles a verdict with the program's file name, when it could be found.
 pub(super) fn judge_program(
     look: Verdict,
@@ -123,8 +131,7 @@ pub(super) fn judge_program(
         Verdict::Game(look) => Some(look),
     };
     let Some(exe) = exe else { return by_look };
-    let is_ours = ["rewarp.exe", crate::ipc::RECORDER_EXE].iter().any(|own| exe.eq_ignore_ascii_case(own));
-    if is_ours || is_browser(exe) || ignored.iter().any(|entry| entry_matches(entry, exe)) {
+    if is_ours(exe) || is_browser(exe) || ignored.iter().any(|entry| entry_matches(entry, exe)) {
         return None;
     }
     let program = |display_name| Look { exe_name: normalize_game_entry(exe), display_name };
