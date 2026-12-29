@@ -126,6 +126,29 @@ fn saving_sends_the_edit_and_closes() {
 }
 
 #[test]
+fn the_editor_goes_on_with_the_trim() {
+    let opened = |change: fn(&mut Viewer)| {
+        let mut v = Viewer::new();
+        change(&mut v);
+        for _ in 0..4 {
+            v.frame(vec![]);
+        }
+        v.click(v.find("Edit").expect("edit button"));
+        assert_eq!((v.open_id(), v.state.viewer.ask_discard), (None, None));
+        let parts = crate::ui::editor::parts_of(&v.state);
+        let [part] = parts.as_slice() else { panic!("{} parts", parts.len()) };
+        (part.start, part.end, part.sound(0), part.sound(1))
+    };
+    let trimmed = opened(|v| {
+        v.trim();
+        v.state.viewer.trim.to = 9.5;
+        v.state.viewer.muted_tracks = vec![1];
+    });
+    assert_eq!(trimmed, (3.0, 9.5, Some(1.0), Some(0.0)));
+    assert_eq!(opened(|_| {}), (0.0, 15.0, Some(1.0), Some(1.0)));
+}
+
+#[test]
 fn without_the_recorder_nothing_is_saved_or_lost() {
     let mut v = Viewer::new();
     v.trim();

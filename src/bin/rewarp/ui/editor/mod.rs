@@ -167,9 +167,14 @@ fn stem(p: &std::path::Path) -> String {
 impl Editor {
     /// A new edit of a clip.
     fn new(ctx: &egui::Context, clip: &ClipRecord) -> Self {
+        Self::of(ctx, clip, Project::new(media_of(clip, &clip_name(clip))))
+    }
+
+    /// A new edit that begins with this.
+    fn of(ctx: &egui::Context, clip: &ClipRecord, project: Project) -> Self {
         let auto = rewarp::library::is_auto_title(&clip.title, &clip.game);
         let name = if auto { String::new() } else { clip_name(clip) };
-        Self::open(ctx, drafts::new_id(), clip, name, Project::new(media_of(clip, &clip_name(clip))), None)
+        Self::open(ctx, drafts::new_id(), clip, name, project, None)
     }
 
     fn open(ctx: &egui::Context, id: String, clip: &ClipRecord, name: String, project: Project, note: Option<&'static str>) -> Self {
@@ -588,6 +593,27 @@ pub(crate) fn keep_draft(state: &RewarpUiState) {
 /// Opens the editor with a new edit of a clip.
 pub(crate) fn open(ctx: &egui::Context, state: &mut RewarpUiState, clip: &ClipRecord) {
     show(state, Editor::new(ctx, clip));
+}
+
+/// Goes on with the clip in the viewer as it was trimmed there, and without
+/// the sounds that were switched off.
+pub(crate) fn go_on_with(ctx: &egui::Context, state: &mut RewarpUiState, clip: &ClipRecord) {
+    let media = media_of(clip, &clip_name(clip));
+    let kept = (f64::from(state.viewer.trim.from), f64::from(state.viewer.trim.to));
+    let mut project = Project::of_stretches(vec![(media.clone(), vec![kept])]).unwrap_or_else(|| Project::new(media));
+    if let Some(part) = project.parts.first_mut() {
+        state.viewer.muted_tracks.iter().for_each(|track| part.set_sound(*track, Some(0.0)));
+    }
+    let mut e = Editor::of(ctx, clip, project);
+    // That is work already.
+    e.saved_rev = 0;
+    show(state, e);
+}
+
+/// What is on the timeline.
+#[cfg(test)]
+pub(super) fn parts_of(state: &RewarpUiState) -> Vec<Part> {
+    state.editor.as_ref().map(|e| e.h.now().parts.clone()).unwrap_or_default()
 }
 
 fn show(state: &mut RewarpUiState, e: Editor) {

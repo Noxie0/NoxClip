@@ -25,6 +25,7 @@ impl Action {
             Action::Open(id) => {
                 request_open(state, f, id);
             }
+            Action::Edit if f.has_unsaved_edits => crate::ui::editor::go_on_with(f.ctx, state, f.clip),
             Action::Edit => crate::ui::editor::open(f.ctx, state, f.clip),
             Action::Montage => crate::ui::editor::start_montage(f.ctx, state, vec![f.clip.clone()]),
             Action::Save { overwrite } => action_row::save_edits(state, f, l, overwrite),
