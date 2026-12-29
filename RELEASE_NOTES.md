@@ -33,6 +33,7 @@ Cloud storage, custom frame rates and a snipping tool.
 - Missing game sound when the game was started from a browser
 - Apps turned off in Audio settings still heard for a moment
 - Recording split into several videos when a game changes its resolution
+- Desktop recorded for 15 seconds after the game closes
 - Blurry clips from games that start in a small window
 - Lower clip quality with stretched 4:3 resolutions
 - Distorted clips of some games in a window
