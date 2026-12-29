@@ -24,7 +24,8 @@ pub(super) static PREFERRED_GAME_CHANGED: AtomicBool = AtomicBool::new(false);
 
 const LOOK_EVERY: Duration = Duration::from_millis(350);
 const LIST_EVERY: Duration = Duration::from_secs(2);
-/// Some games close and open their window while starting.
+/// Some games close and open their window while starting, or when their
+/// resolution changes.
 const REOPENS_WITHIN: Duration = Duration::from_secs(2);
 /// A recording waits this long for its game to come back.
 const RECORDING_WAITS: Duration = Duration::from_secs(15);
@@ -55,7 +56,7 @@ struct GameWatch {
     looked_before: bool,
     /// We switched from Desktop to a game, not the user.
     left_desktop: bool,
-    /// We asked the window to close for the game that runs now.
+    /// We asked the window to close for a game, and it is not back yet.
     closed_window: bool,
     /// The window in front at the last look, and what was logged as no game.
     front: isize,
@@ -99,11 +100,8 @@ impl GameWatch {
         let mut known = Known::read(&hold(core));
 
         if known.hwnd.is_some_and(|hwnd| !is_window_alive(hwnd)) {
-            let reopen = self.game_closed(&mut hold(core));
+            self.game_closed(&mut hold(core));
             known.hwnd = None;
-            if reopen {
-                window::open();
-            }
         }
         self.drop_ignored(core, &mut known, is_ignored);
 
@@ -130,6 +128,9 @@ impl GameWatch {
             if launched {
                 notice::game_started(core, &game);
             }
+        }
+        if self.window_comes_back(&hold(core), Instant::now()) {
+            window::open();
         }
         self.end_left_recording(core, Instant::now());
         self.looked_before = true;
@@ -159,6 +160,7 @@ impl GameWatch {
         self.listed_at = None;
         if known.hwnd.is_some_and(|hwnd| is_ignored(hwnd, &known.ignored)) {
             self.game_closed(&mut hold(core));
+            self.closed_window = false;
             known.hwnd = None;
         }
     }
@@ -181,8 +183,15 @@ impl GameWatch {
         finish_recording(core, spooler);
     }
 
-    /// True if the Rewarp window should come back.
-    fn game_closed(&mut self, core: &mut DaemonCore) -> bool {
+    /// True once, when the Rewarp window should come back after a game. Not
+    /// right away: the game may only change its window, and ours would lie on it.
+    fn window_comes_back(&mut self, core: &DaemonCore, now: Instant) -> bool {
+        core.active_game.is_none()
+            && self.closed_at.is_some_and(|t| now.duration_since(t) >= REOPENS_WITHIN)
+            && std::mem::take(&mut self.closed_window)
+    }
+
+    fn game_closed(&mut self, core: &mut DaemonCore) {
         if let Some(name) = &core.active_game {
             log::info("game", &format!("closed {name}"));
         }
@@ -197,7 +206,6 @@ impl GameWatch {
         }
         self.closed_at = Some(Instant::now());
         self.recording_waits_since = self.closed_at.filter(|_| was_recorded);
-        std::mem::take(&mut self.closed_window)
     }
 
     fn listed(&mut self, core: &mut DaemonCore, running: Vec<DetectedGame>) {
@@ -450,12 +458,28 @@ mod tests {
         watch.game_found(&mut c, &game(1, "Quake"), false, true);
         watch.game_found(&mut c, &game(2, "Quake"), false, true);
         assert_eq!(c.auto_close_ui_counter, 1);
-        assert!(watch.game_closed(&mut c), "the window comes back");
+        watch.game_closed(&mut c);
+        assert!(!watch.window_comes_back(&c, Instant::now()), "the game may come back");
 
         // Reopened at once: still the same launch.
-        watch.game_found(&mut c, &game(3, "Quake"), false, true);
+        watch.game_found(&mut c, &game(3, "Quake"), false, false);
         assert_eq!(c.auto_close_ui_counter, 1);
-        assert!(!watch.game_closed(&mut c));
+        assert!(!watch.window_comes_back(&c, Instant::now() + REOPENS_WITHIN), "it did");
+
+        watch.game_closed(&mut c);
+        assert!(watch.window_comes_back(&c, Instant::now() + REOPENS_WITHIN));
+        assert!(!watch.window_comes_back(&c, Instant::now() + REOPENS_WITHIN), "only once");
+    }
+
+    #[test]
+    fn the_window_does_not_come_back_when_it_was_not_closed_for_a_game() {
+        let core = TestCore::new();
+        let mut c = core.hold();
+        let mut watch = watching();
+        assert!(!watch.window_comes_back(&c, Instant::now()));
+        watch.game_found(&mut c, &game(1, "Quake"), false, true);
+        watch.game_closed(&mut c);
+        assert!(!watch.window_comes_back(&c, Instant::now() + REOPENS_WITHIN));
     }
 
     #[test]
