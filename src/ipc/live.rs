@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::config::{FrameRate, Resolution};
+use std::process::{Child, Command};
 use std::time::Instant;
 
 fn secs(n: u64) {
@@ -55,11 +56,105 @@ fn records_and_saves() {
     secs(4);
     ask(&Request::Record);
     let all = wait_for("the clips of every size", |s| !s.recording.on && s.library.clips.len() >= 5);
-    for clip in &all.library.clips {
+    tell(&all);
+}
+
+fn tell(state: &RecorderState) {
+    for clip in &state.library.clips {
         println!("{:.2} s {}x{} {} fps {}", clip.secs, clip.width, clip.height, clip.fps, clip.file);
     }
-    for event in &all.recorder.events {
+    for event in &state.recorder.events {
         println!("event: {}", event.message);
     }
-    println!("memory: {:.0} MB", all.recorder.ram_mb);
+    println!("memory: {:.0} MB", state.recorder.ram_mb);
+}
+
+/// A program of its own that takes the whole main screen, like a game.
+struct Game(Child);
+
+impl Game {
+    fn start(how: &str) -> Self {
+        let us = std::env::current_exe().unwrap();
+        let program = us.with_file_name("Bouncing Ball.exe");
+        if !program.is_file() {
+            std::fs::copy(&us, &program).unwrap();
+        }
+        let screen = crate::win_ffi::monitors().into_iter().find(|screen| screen.main).unwrap();
+        let mut run = Command::new(program);
+        run.args(["capture::fullscreen_test::game", "--exact", "--ignored", "--nocapture"])
+            .env("REWARP_TEST_GAME", how)
+            .env("GW", screen.width.to_string())
+            .env("GH", screen.height.to_string())
+            // Should this test not end it.
+            .env("GS", "60");
+        if how == "Exclusive" {
+            run.env("__COMPAT_LAYER", "DISABLEDXMAXIMIZEDWINDOWEDMODE");
+        }
+        Self(run.spawn().unwrap())
+    }
+}
+
+impl Drop for Game {
+    /// At once, like a crash.
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Clips and recordings while a game closes and comes back. For about a minute it takes
+/// the whole screen, as `REWARP_TEST_GAME` says: Borderless, Optimized or Exclusive. With
+/// `REWARP_TEST_DESKTOP` the desktop is recorded between the games.
+#[test]
+#[ignore = "needs a recorder made for it"]
+fn games_come_and_go() {
+    assert!(crate::scripted::alone(), "this would drive the installed recorder");
+    let how = crate::scripted::var("REWARP_TEST_GAME").unwrap_or_else(|| "Borderless".into());
+    let desktop = crate::scripted::var("REWARP_TEST_DESKTOP").is_some();
+    let mut settings = wait_for("the measurement", |s| s.hardware.pixels_per_sec > 0).config;
+    // The desktop between the games, or only games.
+    (settings.replay.desktop, settings.replay.follow_games) = (desktop, true);
+    ask(&Request::Settings(settings));
+    let alone = |s: &RecorderState| s.capture.game.is_none() && s.capture.running == desktop;
+    let played = |s: &RecorderState| s.capture.game.is_some() && s.capture.running;
+    wait_for("nothing but the desktop", alone);
+
+    let game = Game::start(&how);
+    wait_for("the game", played);
+    secs(5);
+    ask(&Request::SaveClip);
+    let one = wait_for("the clip", |s| s.library.clips.len() == 1);
+    // The desktop before the game may be on it.
+    assert!(one.library.clips[0].secs > 3.0, "{}", one.library.clips[0].secs);
+
+    println!("the game closes during a recording");
+    ask(&Request::Record);
+    wait_for("the recording", |s| s.recording.on);
+    secs(4);
+    drop(game);
+    let closed = Instant::now();
+    let two = wait_for("the end of the recording", |s| !s.recording.on && s.library.clips.len() == 2);
+    println!("saved {:.1} s after the game", closed.elapsed().as_secs_f32());
+    tell(&two);
+    assert!(two.library.clips[0].secs < 7.0, "the desktop is on it");
+    wait_for("nothing but the desktop", alone);
+
+    println!("the game comes back during a recording");
+    let game = Game::start(&how);
+    wait_for("the game", played);
+    ask(&Request::Record);
+    wait_for("the recording", |s| s.recording.on);
+    secs(4);
+    drop(game);
+    secs(4);
+    let game = Game::start(&how);
+    wait_for("the game again", played);
+    secs(4);
+    assert!(current_state().unwrap().recording.on, "it goes on");
+    ask(&Request::Record);
+    let all = wait_for("the last clips", |s| !s.recording.on && s.library.clips.len() > 2);
+    drop(game);
+    wait_for("nothing but the desktop", alone);
+    secs(1);
+    tell(&current_state().unwrap_or(all));
 }
