@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use rewarp::audio::{play, Chime};
 use rewarp::config::{ScreenshotCard, SnipBar};
+use rewarp::library::StorageWarning;
 use rewarp::screenshot::{
     capture_screens, local_time_now, save_png, screenshot_file_name, unique_screenshot_path, RawFrame,
 };
@@ -138,8 +139,7 @@ pub(super) fn film_now(core: &Core, film: Film) {
 /// and only there for a moment. It never takes the keyboard or the mouse.
 fn show_after(core: &Core, picture: RawFrame, path: PathBuf) {
     let look = hold(core).config.screenshots.clone();
-    let png = std::fs::read(&path).unwrap_or_default();
-    let copied = look.copy && copy_picture_to_clipboard(picture.width, picture.height, &picture.bgra, &png);
+    let copied = look.copy && copy(&picture, &std::fs::read(&path).unwrap_or_default());
     if look.card == ScreenshotCard::Off || has_screen_to_itself() {
         if !look.save {
             drop_or_keep(core, &path, copied);
@@ -283,9 +283,12 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
         let card = card::Card::for_words(picture, words, copied, scale)?;
         return Ok(Asked::Made(card.map(|card| Made::Shot(card, room))));
     }
-    let path = save_shot(core, &dir, &screenshot_file_name(DESKTOP, local_time_now()), &picture)?;
-    let png = std::fs::read(&path).unwrap_or_default();
-    let copied = look.copy && copy_picture_to_clipboard(picture.width, picture.height, &picture.bgra, &png);
+    let shown = |card| Asked::Made(Some(Made::Shot(card, room)));
+    let path = match write_shot(&dir, &screenshot_file_name(DESKTOP, local_time_now()), &picture) {
+        Ok(path) => path,
+        Err(e) => return not_saved(core, &dir, picture, &e, scale).map(shown),
+    };
+    let copied = look.copy && copy(&picture, &std::fs::read(&path).unwrap_or_default());
     if look.save {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let mut c = hold(core);
@@ -294,9 +297,14 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
     }
     play(Chime::Screenshot);
     if look.edit {
-        let kept = if look.save { path } else { move_to(&path, &kept_in(core))? };
-        card::edit(&kept);
-        return Ok(Asked::Made(None));
+        let folder = kept_in(core);
+        return match if look.save { Ok(path) } else { move_to(&path, &folder) } {
+            Ok(kept) => {
+                card::edit(&kept);
+                Ok(Asked::Made(None))
+            }
+            Err(e) => not_saved(core, &folder, picture, &e, scale).map(shown),
+        };
     }
     if look.card == ScreenshotCard::Off && !look.save {
         drop_or_keep(core, &path, copied);
@@ -304,7 +312,20 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
     }
     let card = card::Card::new(look.card, picture, path, copied, scale)?.map(|card| card.stays(look.card_secs));
     let card = card.map(|card| if look.save { card } else { card.unsaved(kept_in(core)) });
-    Ok(Asked::Made(card.map(|card| Made::Shot(card, room))))
+    Ok(card.map_or(Asked::Made(None), shown))
+}
+
+/// The clipboard has the only copy then, also when nothing is to be copied.
+fn not_saved(core: &Core, dir: &Path, picture: RawFrame, error: &str, scale: f32) -> Result<card::Card, String> {
+    tell_failure(core, error);
+    let copied = copy(&picture, &[]);
+    let why = StorageWarning::look(dir, 0, false, 0).map_or("Check your clips folder", StorageWarning::title);
+    card::Card::for_trouble(picture, why, copied, scale)
+}
+
+/// `png` is the same as a file. Not in tests: the clipboard is the user's.
+fn copy(picture: &RawFrame, png: &[u8]) -> bool {
+    !cfg!(test) && copy_picture_to_clipboard(picture.width, picture.height, &picture.bgra, png)
 }
 
 /// `area` as the capture wants it: on one screen, with even sides.
@@ -368,9 +389,12 @@ fn write_shot(dir: &Path, name: &str, picture: &RawFrame) -> Result<PathBuf, Str
     Ok(path)
 }
 
-/// Writes a screenshot into `dir`, or tells the user that it did not work.
+/// Writes a screenshot into `dir`. If that does not work it is copied, and the
+/// user is told.
 pub(super) fn save_shot(core: &Core, dir: &Path, name: &str, picture: &RawFrame) -> Result<PathBuf, String> {
-    write_shot(dir, name, picture).inspect_err(|_| tell_not_saved(core, "Screenshot not saved"))
+    write_shot(dir, name, picture).inspect_err(|_| {
+        tell_not_saved(core, if copy(picture, &[]) { "Screenshot copied, but not saved" } else { "Screenshot not saved" });
+    })
 }
 
 /// Saving is off and there is no card, so the clipboard has the only copy. If
@@ -532,6 +556,22 @@ mod tests {
             save_png(&dir.join(format!("card_{look:?}_{scale}.png")), card.picture()).unwrap();
             save_png(&dir.join(format!("sheet_{look:?}_{scale}.png")), on_grey(card.sheet_picture())).unwrap();
         }
+        for (n, why) in [StorageWarning::NoDrive.title(), "Check your clips folder"].into_iter().enumerate() {
+            let mut card = card::Card::for_trouble(cut(&frame, whole), why, n == 0, 1.0).unwrap();
+            save_png(&dir.join(format!("sheet_trouble_{n}.png")), on_grey(card.sheet_picture())).unwrap();
+        }
+    }
+
+    #[test]
+    fn one_that_cannot_be_saved_is_told_with_the_reason() {
+        let core = super::super::testing::TestCore::new();
+        let dir = core.clips_folder();
+        std::fs::write(&dir, "a file is in the way").unwrap();
+        let picture = RawFrame { width: 1, height: 1, bgra: vec![9; 4] };
+        let error = write_shot(&dir, "Desktop.png", &picture).unwrap_err();
+        let card = not_saved(&core.arc(), &dir, picture, &error, 1.0).unwrap();
+        assert_eq!(core.events(), [format!("Screenshot failed: {error}")]);
+        assert_eq!(card.lines(), ("Not saved", Some("Check your clips folder")));
     }
 
     #[test]

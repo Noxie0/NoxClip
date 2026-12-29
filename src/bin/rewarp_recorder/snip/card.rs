@@ -27,6 +27,7 @@ use super::sheet::{self, Motion, Sheet};
 
 const STAYS: Duration = Duration::from_secs(5);
 const STAYS_IN_GAME: Duration = Duration::from_secs(3);
+const STAYS_IN_TROUBLE: Duration = Duration::from_secs(8);
 /// After a click, long enough to read what came of it.
 const STAYS_AFTER: Duration = Duration::from_secs(2);
 /// The menu goes when the pointer has been away from it for this long.
@@ -84,6 +85,9 @@ const MINIMAL: Layout = Layout {
     close: [212.0, 15.0, 244.0, 47.0],
 };
 
+/// As the one above, with room for more words and without a menu.
+const TROUBLE: Layout = Layout { size: (300.0, 62.0), close: [260.0, 15.0, 292.0, 47.0], ..MINIMAL };
+
 pub(super) struct Card {
     layout: &'static Layout,
     canvas: Canvas,
@@ -97,7 +101,7 @@ pub(super) struct Card {
     file: PathBuf,
     scale: f32,
     said: &'static str,
-    /// Words that were read instead of a picture that was kept.
+    /// There is no file: these words were read, or this is why.
     words: Option<String>,
     under: Option<Part>,
     /// Open: the card stays.
@@ -132,12 +136,16 @@ impl Card {
             ScreenshotCard::Minimal => &MINIMAL,
             ScreenshotCard::Off => return Ok(None),
         };
+        Self::laid_out(layout, frame, file, copied, scale).map(Some)
+    }
+
+    fn laid_out(layout: &'static Layout, frame: RawFrame, file: PathBuf, copied: bool, scale: f32) -> Result<Self, String> {
         let px = |points: f32| (points * scale).round() as i32;
         let (width, height) = (px(layout.size.0), px(layout.size.1));
         let [left, top, right, bottom] = layout.picture.map(px);
         let small = made_small(&frame, (right - left, bottom - top));
         drop(frame);
-        Ok(Some(Self {
+        Ok(Self {
             layout,
             canvas: Canvas::new(width, height)?,
             sheet: Sheet::new(width, height, ROUND * scale, scale)?,
@@ -160,7 +168,7 @@ impl Card {
             held: None,
             pushed: 0.0,
             returns: None,
-        }))
+        })
     }
 
     /// Tells which words were read. There is no file and nothing to edit.
@@ -175,6 +183,13 @@ impl Card {
             words: Some(words.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ")),
             ..card
         }))
+    }
+
+    /// Tells why there is no file. Nothing can be done with the picture here.
+    pub(super) fn for_trouble(frame: RawFrame, why: &str, copied: bool, scale: f32) -> Result<Self, String> {
+        let card = Self::laid_out(&TROUBLE, frame, PathBuf::new(), copied, scale)?;
+        let said = if copied { "Copied, not saved" } else { "Not saved" };
+        Ok(Self { said, words: Some(why.to_owned()), ends: Instant::now() + STAYS_IN_TROUBLE, ..card })
     }
 
     pub(super) fn stays(mut self, secs: u32) -> Self {
@@ -228,6 +243,11 @@ impl Card {
     }
 
     #[cfg(test)]
+    pub(super) fn lines(&self) -> (&str, Option<&str>) {
+        (self.said, self.words.as_deref())
+    }
+
+    #[cfg(test)]
     pub(super) fn picture(&mut self) -> RawFrame {
         self.compose();
         let size = self.canvas.whole();
@@ -249,7 +269,7 @@ impl Card {
         self.small_picture(picture);
         let line = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
         if let Some(words) = &self.words {
-            // Two lines: what happened, and what was read.
+            // Two lines: what happened, and what was read or why.
             let [left, _, _, _] = self.layout.words;
             let right = self.layout.close[0];
             self.canvas.write(self.said, &self.font, self.place([left, 12.0, right, 32.0]), line, TEXT);
@@ -687,6 +707,22 @@ mod tests {
         let mut c = card(ScreenshotCard::Minimal, 10, 10);
         c.held = Some((0, false));
         assert!(c.let_go() && !c.motion.is_leaving(), "a click");
+    }
+
+    #[test]
+    fn trouble_can_be_read_in_full() {
+        use rewarp::library::StorageWarning::{AlmostFull, Full, NoDrive};
+        let frame = || RawFrame { width: 40, height: 30, bgra: vec![200; 40 * 30 * 4] };
+        for why in [NoDrive.title(), Full.title(), AlmostFull.title(), "Check your clips folder"] {
+            let mut c = Card::for_trouble(frame(), why, true, 1.0).unwrap();
+            c.compose();
+            let room = (c.layout.close[0] - c.layout.words[0]) as i32;
+            assert!(c.canvas.measure(c.said, &c.font).0 <= room && c.canvas.measure(why, &c.thin).0 <= room, "{why}");
+        }
+        // There is nothing to open: a click only closes it.
+        let mut c = Card::for_trouble(frame(), NoDrive.title(), false, 1.0).unwrap();
+        c.click(POINT { x: 20, y: 20 });
+        assert!(c.motion.is_leaving() && c.popup.is_none());
     }
 
     #[test]
