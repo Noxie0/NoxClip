@@ -12,6 +12,11 @@ pub(super) const SOUND_RATE: u32 = 48_000;
 const MOVIE_TIMESCALE: u32 = 1000;
 const AAC_BITRATE: u32 = 192_000;
 const VIDEO_HANDLER: &str = "Rewarp Video";
+/// All sounds of a clip are alternatives to each other, the mix as well: an iPhone plays
+/// one track of each group, and with it whatever is on and in no group.
+pub(super) const SOUND_GROUP: u16 = 1;
+/// Where the group is in the contents of `tkhd`.
+pub(super) const GROUP_AT: usize = 34;
 /// Length of a picture's sample entry before its child boxes.
 pub(super) const VISUAL_ENTRY: usize = 78;
 /// `free` and the header of `mdat`.
@@ -151,21 +156,20 @@ fn build_trak(id: u32, track: &Track<'_>) -> Vec<u8> {
 
 fn track_header(id: u32, track: &Track<'_>) -> Vec<u8> {
     let mut b = [0u8; 84];
-    let on = match track.kind {
+    let (on, group) = match track.kind {
         Kind::Video { width, height, .. } => {
             put32(&mut b, 76, width << 16);
             put32(&mut b, 80, height << 16);
-            true
+            (true, 0)
         }
         Kind::Sound { on, .. } => {
             put16(&mut b, 36, 0x0100);
-            on
+            (on, SOUND_GROUP)
         }
     };
-    // Tracks that are off form a group of alternatives, so players use the mix alone
-    // instead of playing every sound twice.
+    // One track of a group is on, so players use the mix alone.
     put32(&mut b, 0, if on { 3 } else { 2 });
-    put16(&mut b, 34, if on { 0 } else { 1 });
+    put16(&mut b, GROUP_AT, group);
     put32(&mut b, 12, id);
     put32(&mut b, 20, track.millis().max(1));
     match track.kind {

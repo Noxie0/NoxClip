@@ -62,7 +62,7 @@ impl Movie {
 
 // ---- bytes and boxes ----
 
-fn be16(data: &[u8], at: usize) -> Option<u16> {
+pub(super) fn be16(data: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes(*data.get(at..)?.first_chunk()?))
 }
 
@@ -76,7 +76,7 @@ fn be64(data: &[u8], at: usize) -> Option<u64> {
 
 /// Tag, header length and total length of the box that starts with `head`, if a box like
 /// that fits into the `available` bytes.
-fn box_extent(head: &[u8], available: u64) -> Option<([u8; 4], u64, u64)> {
+pub(super) fn box_extent(head: &[u8], available: u64) -> Option<([u8; 4], u64, u64)> {
     let tag = *head.get(4..)?.first_chunk()?;
     let (header, size) = match be32(head, 0)? {
         0 => (8, available),
@@ -198,7 +198,7 @@ fn parse_trak(trak: &[u8]) -> Option<ParsedTrack> {
     })
 }
 
-fn handler_name(hdlr: &[u8]) -> String {
+pub(super) fn handler_name(hdlr: &[u8]) -> String {
     let name = hdlr.get(24..).unwrap_or(&[]);
     let name = name.split(|byte| *byte == 0).next().unwrap_or(&[]);
     String::from_utf8_lossy(name).trim().to_string()

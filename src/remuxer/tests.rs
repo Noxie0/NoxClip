@@ -204,13 +204,14 @@ fn the_file_is_laid_out_as_described() {
     let tags: Vec<_> = top.iter().map(|(tag, _)| tag).collect();
     assert_eq!(tags, [b"ftyp", b"free", b"mdat", b"moov"]);
     let traks: Vec<_> = boxes(top[3].1).filter(|(tag, _)| tag == b"trak").collect();
-    // Flags, alternate group: video and mix are on, the rest is off and an alternative.
+    // Flags, alternate group: video and mix are on, the rest is off. All sounds are
+    // alternatives, or an iPhone plays the mix and one of the others together.
     let heads: Vec<_> = traks
         .iter()
         .map(|(_, trak)| boxes(trak).next().unwrap().1)
         .map(|tkhd| (tkhd[3], tkhd[35]))
         .collect();
-    assert_eq!(heads, [(3, 0), (3, 0), (2, 1), (2, 1)]);
+    assert_eq!(heads, [(3, 0), (3, 1), (2, 1), (2, 1)]);
 }
 
 #[test]

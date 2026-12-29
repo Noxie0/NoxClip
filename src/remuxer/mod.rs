@@ -26,6 +26,7 @@ mod pcm;
 mod pieces;
 mod remade_sound;
 mod sound;
+mod sound_group;
 #[cfg(test)]
 mod tests;
 mod video_nals;
@@ -39,6 +40,7 @@ pub use mp4_parse::{
     probe_mp4_audio_track_names, probe_mp4_frame_times, probe_mp4_keyframe_times,
     probe_mp4_metadata, Mp4Metadata,
 };
+pub use sound_group::group_sounds;
 pub(crate) use mp4_stream::{Mp4Writer, AAC_FRAME};
 pub(crate) use video_nals::{annex_b_nals, av1_sequence_header};
 

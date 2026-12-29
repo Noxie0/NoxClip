@@ -11,7 +11,7 @@ use super::*;
 const TICK: Duration = Duration::from_secs(5);
 const LOOK_FOR_MISSING: Duration = Duration::from_secs(60);
 const LOOK_FOR_ROOM: Duration = Duration::from_secs(30);
-/// Between two checks of every clip's details.
+/// Between two checks of every clip's file.
 const CHECK_TAGS: Duration = Duration::from_secs(3600);
 /// Clips checked per tick: a few small reads each.
 const TAGS_PER_TICK: usize = 4;
@@ -43,7 +43,7 @@ pub(super) fn run_upkeep(core: &Arc<Mutex<DaemonCore>>, stop: &AtomicBool) {
     let mut look_for_changes = Every::new(Duration::from_secs(15));
     let mut seen_missing = std::collections::HashSet::new();
     let (mut missing, mut tags) = (Every::new(LOOK_FOR_MISSING), Every::new(CHECK_TAGS));
-    let mut to_check: Vec<i64> = Vec::new();
+    let (mut to_check, mut mended) = (Vec::<i64>::new(), 0);
     let (mut room, mut warned) = (Every::new(LOOK_FOR_ROOM), std::collections::HashSet::new());
     let mut health = rewarp::health::Health::default();
     let mut tell_taken = TellTaken::default();
@@ -57,10 +57,15 @@ pub(super) fn run_upkeep(core: &Arc<Mutex<DaemonCore>>, stop: &AtomicBool) {
                 warn_of_no_room(core, &lib, &cfg, &mut warned);
             }
             if to_check.is_empty() && tags.is_due() {
-                to_check = lib.list_active_clips().unwrap_or_default().iter().map(|c| c.id).collect();
+                // The newest is taken first, from the end.
+                to_check = lib.list_active_clips().unwrap_or_default().iter().rev().map(|c| c.id).collect();
             }
             let now = to_check.len().saturating_sub(TAGS_PER_TICK);
-            update_tags(core, &lib, to_check.split_off(now));
+            mended += update_files(core, &lib, to_check.split_off(now));
+            if to_check.is_empty() && mended > 0 {
+                rewarp::log::info("library", &format!("{mended} older clips no longer play their sound twice on phones"));
+                mended = 0;
+            }
             if look_for_changes.is_due() {
                 backups.follow(core, &lib, &cfg);
             }
@@ -112,22 +117,28 @@ fn remove_missing(
 }
 
 /// Writes the details of these clips into their files where they are not up
-/// to date, and of those whose file was busy the last time.
-fn update_tags(core: &Arc<Mutex<DaemonCore>>, lib: &ClipLibrary, mut ids: Vec<i64>) {
+/// to date, and of those whose file was busy the last time. Returns how many of
+/// them were from a version whose clips play their sound twice on phones.
+fn update_files(core: &Arc<Mutex<DaemonCore>>, lib: &ClipLibrary, mut ids: Vec<i64>) -> usize {
     if let Ok(mut g) = core.lock() {
         ids.append(&mut g.pending_tags);
     }
-    let mut busy = Vec::new();
+    let (mut busy, mut mended) = (Vec::new(), 0);
     for clip in ids.into_iter().filter_map(|id| lib.get_by_id(id).ok().flatten()) {
         let file = Path::new(&clip.file);
-        let can_hold_one = file.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4"));
-        if can_hold_one && clip_tag::read(file) != Some(ClipTag::from(&clip)) && lib.write_tag(clip.id).is_err() {
+        if !file.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
+            continue;
+        }
+        // One that is in use is looked at again in an hour.
+        mended += usize::from(rewarp::remuxer::group_sounds(file).unwrap_or(false));
+        if clip_tag::read(file) != Some(ClipTag::from(&clip)) && lib.write_tag(clip.id).is_err() {
             busy.push(clip.id);
         }
     }
     if !busy.is_empty() {
         let _ = core.lock().map(|mut g| g.pending_tags.extend(busy));
     }
+    mended
 }
 
 /// The list of clips was damaged and made anew from the files: names, folders
