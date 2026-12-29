@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::tests::{decoded_mix, loudness, movie, packet, sample_data, save, tone, video, CODECS, SEC};
+use super::tests::{decoded_mix, frame_data, loudness, movie, packet, sample_data, save, tone, video, CODECS, SEC};
 use super::*;
 use crate::config::VideoCodec;
 use crate::recorder::{leftover_spools, put_aside_spools_without_details, read_spool_meta, read_spool_parts, spool_dir, RecordingSpooler, SpoolMeta};
@@ -374,4 +374,39 @@ fn details_that_cannot_be_replaced_stay_as_they_were() {
     drop(held);
     assert_eq!(read_spool_meta(&spool).unwrap().ready, None);
     assert_eq!(read_spool_parts(&spool, &details).unwrap()[0].packets.len(), 90);
+}
+
+/// Places beyond 4 GB: `cargo test --release --lib over_four -- --ignored`
+#[test]
+#[ignore = "writes 5 GB"]
+fn a_recording_over_four_gigabytes_is_ready() {
+    let dir = TestDir::new("live-large");
+    let details = details(VideoCodec::H264, true);
+    let spooler = start(&dir, &details);
+    let pad = |key: bool| crate::ring_buffer::PacketData::from([frame_data(VideoCodec::H264, key, 1), vec![0x77; 8 << 20]].concat());
+    let (key, other) = (pad(true), pad(false));
+    let mut packets = [video(VideoCodec::H264, 640, 30, 15), tone(PacketTrack::GameAudio, 440.0, 21)].concat();
+    for picture in packets.iter_mut().filter(|p| p.is_video()) {
+        picture.data = if picture.is_idr_keyframe { key.clone() } else { other.clone() };
+    }
+    packets.sort_by_key(|p| (p.pts_100ns, !p.is_video()));
+    for (n, packet) in packets.into_iter().enumerate() {
+        // About as fast as a disk takes it.
+        if n % 40 == 39 {
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        spooler.push(packet);
+    }
+    let spool = spooler.finish();
+    let ready = read_spool_meta(&spool).unwrap().ready.expect("it is ready");
+    assert!(ready.bytes > 5 << 30 && ready.is_whole(&spool).unwrap());
+    let tracks = movie(&spool).tracks;
+    assert_eq!(tracks[0].samples.len(), 640);
+    let last = tracks[0].samples.last().unwrap();
+    assert!(last.offset > 4_u64 << 30);
+    let mut stored = vec![0; 5];
+    std::os::windows::fs::FileExt::seek_read(&fs::File::open(&spool).unwrap(), &mut stored, last.offset).unwrap();
+    assert_eq!(stored[4], 0x41, "a picture is where the tables say");
+    let mix = crate::player::decode_audio_tracks_for_export(&spool, 25.0).remove(0).1;
+    assert!((loudness(&mix, 440.0, 18.0, 20.5) - 1.0).abs() < 0.05);
 }

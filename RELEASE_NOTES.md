@@ -11,6 +11,7 @@ Cloud storage, custom frame rates and a snipping tool.
 - Notification switches in Settings > General
 
 ### Improved
+- Recordings save instantly
 - Trims start exactly where you set them
 - Smoother recordings while your GPU is busy
 - Lower CPU usage while the Rewarp window is open
@@ -30,7 +31,6 @@ Cloud storage, custom frame rates and a snipping tool.
 - Stutter in clips when a game enters or leaves full screen
 - Rewarp opening over a game with "Close window while gaming" on
 - Clips lost when Windows shuts down while they are saved
-- Slow saving of long recordings on hard disks
 - Two clips deleted by a double-click on Delete
 - Clips in folders missing from search in Library
 - Instant replay turning itself back on after a restart
