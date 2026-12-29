@@ -617,14 +617,18 @@ impl RewarpUiState {
         }
     }
 
-    pub(super) fn pace(&self, in_background: bool) -> Pace {
+    pub(super) fn pace(&self, in_background: bool, minimized: bool) -> Pace {
         let snapshot = &self.snapshot;
         let (ask_every_secs, repaint_ms) = if !self.link.up {
             (0.25, 120)
+        } else if snapshot.recording.on && !in_background {
+            (0.25, 150)
+        } else if snapshot.benchmark.secs.is_some() && !minimized {
+            // Its seconds are watched beside the game, too. Asks a little sooner
+            // than it draws, or a look could be just too early to ask.
+            (0.2, 250)
         } else if in_background {
             (1.5, 1500)
-        } else if snapshot.recording.on {
-            (0.25, 150)
         } else if snapshot.recording.countdown > 0 || snapshot.benchmark.game.is_some() || self.waiting.compress.is_some() {
             (0.25, 1000)
         } else {
@@ -637,8 +641,8 @@ impl RewarpUiState {
     }
 
     fn ask_for_news(&mut self, ctx: &egui::Context, now_secs: f64) {
-        let in_background = ctx.input(|i| i.viewport().minimized == Some(true) || !i.focused);
-        let pace = self.pace(in_background);
+        let (minimized, focused) = ctx.input(|i| (i.viewport().minimized == Some(true), i.focused));
+        let pace = self.pace(minimized || !focused, minimized);
         let due = now_secs - self.recorder.last_question_at >= pace.ask_every_secs;
         if due && self.recorder.questions_open.get() == 0 {
             self.recorder.last_question_at = now_secs;

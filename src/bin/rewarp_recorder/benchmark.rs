@@ -25,11 +25,32 @@ const NOTHING_AFTER: Duration = Duration::from_secs(20);
 /// Nobody went to the game for so long: it was forgotten.
 const FORGOTTEN_AFTER: Duration = Duration::from_secs(10 * 60);
 
+/// The frame times come in lumps of a second or more, so the clock that is shown
+/// may be this far ahead of them.
+const AHEAD_SECS: f32 = 2.5;
+
+/// The time that is shown. It runs evenly while the game is in front, and never
+/// far from what was measured, which is what counts.
+#[derive(Default)]
+struct Clock {
+    secs: f32,
+    looked_at: Option<Instant>,
+}
+
+impl Clock {
+    fn look(&mut self, measured: f32, in_front: bool, now: Instant) {
+        let since = self.looked_at.filter(|_| in_front).map_or(0.0, |at| now.duration_since(at).as_secs_f32());
+        self.looked_at = in_front.then_some(now);
+        // Never backwards: a game that hangs stops it until the rest has come.
+        self.secs = (self.secs + since).min(measured + AHEAD_SECS).max(self.secs).max(measured);
+    }
+}
+
 /// A benchmark somebody asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Asked {
     pub(super) game: String,
-    /// Measured so far, `None` until the game is in front.
+    /// For how long so far, `None` until the game is in front.
     pub(super) secs: Option<u32>,
 }
 
@@ -92,6 +113,7 @@ struct Running {
     stitch: Stitch,
     /// Of `result`, in 0.01 ms.
     took: u64,
+    clock: Clock,
     window: Option<isize>,
     asked_at: Instant,
     began: bool,
@@ -108,6 +130,7 @@ impl Running {
             meter: Meter::new(false),
             stitch: Stitch::default(),
             took: 0,
+            clock: Clock::default(),
             window: None,
             asked_at: Instant::now(),
             began: false,
@@ -202,7 +225,11 @@ pub(super) fn run(core: &Core, stop: &AtomicBool) {
         }
         if let Some(bench) = &mut running {
             let began = bench.began;
-            bench.look(window.filter(|window| is_in_front(*window)));
+            let window = window.filter(|window| is_in_front(*window));
+            bench.look(window);
+            if bench.began {
+                bench.clock.look(bench.secs(), window.is_some(), Instant::now());
+            }
             if bench.began && !began {
                 badge::show(core, Badge::BenchmarkStarted);
             }
@@ -218,7 +245,7 @@ pub(super) fn run(core: &Core, stop: &AtomicBool) {
                 // The next round saves it.
                 c.end_benchmark();
             } else if let Some(asked) = c.benchmark.as_mut().filter(|_| bench.began) {
-                asked.secs = Some(bench.secs() as u32);
+                asked.secs = Some(bench.clock.secs as u32);
             }
         }
         thread::sleep(LOOK_EVERY);
@@ -273,6 +300,26 @@ mod tests {
         // Also when the game is not in front any more.
         assert!(c.toggle_benchmark(None));
         assert!(c.benchmark.is_none());
+    }
+
+    #[test]
+    fn the_clock_runs_evenly_although_the_times_come_in_lumps() {
+        let (mut clock, start) = (Clock::default(), Instant::now());
+        let mut look = |ms: u64, measured, in_front| {
+            clock.look(measured, in_front, start + Duration::from_millis(ms));
+            clock.secs
+        };
+        look(0, 0.0, true);
+        // Every 1.5 seconds, as much as was played since.
+        for step in 1..=80 {
+            let ms = step * 250;
+            let measured = (ms / 1_500) as f32 * 1.5;
+            assert!((look(ms, measured, true) - ms as f32 / 1_000.0).abs() < 0.01, "at {ms} ms");
+        }
+        assert_eq!(look(21_000, 19.5, false), 20.0, "out of the game");
+        assert_eq!(look(60_000, 19.5, true), 20.0, "back in it");
+        assert_eq!(look(70_000, 19.5, true), 22.0, "hangs");
+        assert_eq!(look(70_250, 30.0, true), 30.0, "and goes on");
     }
 
     #[test]

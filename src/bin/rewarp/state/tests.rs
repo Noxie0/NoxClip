@@ -570,14 +570,17 @@ fn the_pace_follows_the_table() {
         ask_every_secs,
         repaint_ms,
     };
-    assert_eq!(state.pace(false), pace(1.0, 1000));
+    assert_eq!(state.pace(false, false), pace(1.0, 1000));
     state.waiting.compress = Some(Arc::default());
-    assert_eq!(state.pace(false), pace(0.25, 1000));
+    assert_eq!(state.pace(false, false), pace(0.25, 1000));
     state.snapshot.recording.on = true;
-    assert_eq!(state.pace(false), pace(0.25, 150));
-    assert_eq!(state.pace(true), pace(1.5, 1500));
+    assert_eq!(state.pace(false, false), pace(0.25, 150));
+    assert_eq!(state.pace(true, false), pace(1.5, 1500));
+    state.snapshot.benchmark.secs = Some(3);
+    assert_eq!(state.pace(true, false), pace(0.2, 250));
+    assert_eq!(state.pace(true, true), pace(1.5, 1500));
     state.link.up = false;
-    assert_eq!(state.pace(true), pace(0.25, 120));
+    assert_eq!(state.pace(true, false), pace(0.25, 120));
 }
 
 #[test]
