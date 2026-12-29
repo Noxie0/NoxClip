@@ -21,6 +21,7 @@ const PLAIN_PACKET: u32 = 1024;
 #[derive(Debug, Clone)]
 pub struct Mp4Metadata {
     pub duration_secs: f32,
+    /// As it is shown, the right way up.
     pub width: u32,
     pub height: u32,
     pub fps: u32,
@@ -428,14 +429,21 @@ pub fn probe_mp4_metadata(path: &Path) -> Result<Mp4Metadata, String> {
     let video = movie.video().ok_or("No video track in MP4")?;
     warn_if_lengths_differ(path, video);
     let duration = track_seconds(video, &movie);
+    let (width, height) = shown_size(video);
     Ok(Mp4Metadata {
         duration_secs: duration as f32,
-        width: video.width,
-        height: video.height,
+        width,
+        height,
         fps: frame_rate(video, duration),
         codec: video.codec_label.clone(),
         track_count: movie.tracks.len(),
     })
+}
+
+/// A video lying on its side is as wide as it is stored high.
+fn shown_size(video: &ParsedTrack) -> (u32, u32) {
+    let on_its_side = video.turned.is_some_and(|matrix| matrix[..4] == [0; 4]);
+    if on_its_side { (video.height, video.width) } else { (video.width, video.height) }
 }
 
 /// If the header says it all, a file of several gigabytes need not be read.

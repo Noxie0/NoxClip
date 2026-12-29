@@ -53,6 +53,7 @@ pub mod pace;
 pub mod redraw;
 pub mod screen;
 pub mod threads;
+pub mod turn;
 pub mod win_ffi;
 
 #[cfg(any(debug_assertions, feature = "dev"))]

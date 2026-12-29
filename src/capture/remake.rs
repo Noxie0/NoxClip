@@ -14,6 +14,7 @@ use crate::config::{FrameRate, VideoSettings};
 use crate::gpu::texture_desc;
 use crate::mf::MediaFoundation;
 use crate::transcoder::source::{Frame, Info, Pixels, Source as Clip};
+use crate::turn::Turn;
 use crate::video_out::Gpu;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
 
@@ -106,7 +107,8 @@ impl<'a> Maker<'a> {
         let (device, _, _) = open_recording_device(card).map_err(|e| format!("graphics card: {e}"))?;
         let gpu = Gpu::from_device(&device)?;
         let (width, height) = what.size;
-        let info = Info { width, height, fps: what.fps, secs: 0.0, sound: Vec::new(), times: Vec::new() };
+        // As they are stored, even if they lie on their side: the file goes on saying so.
+        let info = Info { width, height, turn: Turn::None, fps: what.fps, secs: 0.0, sound: Vec::new(), times: Vec::new() };
         let mut clip = Clip::open(what.path, &info, Some(&gpu), what.from as f64 / 1e7)?;
         let first = find(&mut clip, what, 0)?;
         let size = match clip.pixels(&first)? {

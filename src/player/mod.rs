@@ -22,6 +22,8 @@ mod worker;
 mod dev_checks;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod turned_test;
 
 pub use audio_decode::{AudioTrackInfo, TrackSound, decode_audio_tracks_for_export};
 pub use decoder::VideoDecoder;

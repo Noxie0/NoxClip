@@ -15,6 +15,7 @@ use super::frame_pool::FrameBufferPool;
 use super::pixels::{bgra_image, Crop, Nv12};
 use super::room::Place;
 use crate::mf::{open_reader, seek, unpack, visible, MediaFoundation};
+use crate::turn::Turn;
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const ALL: u32 = MF_SOURCE_READER_ALL_STREAMS.0 as u32;
@@ -30,6 +31,7 @@ const CLOSE: f64 = 0.002;
 #[derive(Clone, Copy)]
 struct Format {
     see: Crop,
+    turn: Turn,
     stride: u32,
     fps: u32,
     bt601: bool,
@@ -121,9 +123,9 @@ impl VideoReader {
         Ok(Self { reader, blitter, format, target: None, refused: 0, _place: place, _mf: mf })
     }
 
-    /// The size of the picture.
+    /// The size of the picture, the right way up.
     pub(super) fn size(&self) -> (u32, u32) {
-        (self.format.see.w, self.format.see.h)
+        self.format.turn.size((self.format.see.w, self.format.see.h))
     }
 
     /// Frames are wanted to fit into this size.
@@ -174,8 +176,21 @@ impl VideoReader {
     /// `exact`: this very frame, and not the one before it, which is quicker
     /// to get.
     fn picture(&mut self, frame: &IMFSample, pool: &FrameBufferPool, exact: bool) -> Option<ColorImage> {
-        let (out_w, out_h) = self.effective_out_dims();
-        let Format { see, stride, fps, bt601, full_range, nv12 } = self.format;
+        let stored = self.as_stored(frame, pool, exact)?;
+        let turn = self.format.turn;
+        if turn.is_none() {
+            return Some(stored);
+        }
+        let [w, h] = stored.size;
+        let mut pixels = pool.take(w * h);
+        turn.pixels(&stored.pixels, w, &mut pixels);
+        pool.recycle_image(stored);
+        Some(ColorImage { size: turn.size((w, h)).into(), pixels })
+    }
+
+    fn as_stored(&mut self, frame: &IMFSample, pool: &FrameBufferPool, exact: bool) -> Option<ColorImage> {
+        let Format { see, turn, stride, fps, bt601, full_range, nv12 } = self.format;
+        let (out_w, out_h) = turn.size(self.effective_out_dims());
         if let Some(blitter) = &mut self.blitter {
             let blit = Blit { see, out_w, out_h, fps, bt601, full_range };
             if let Some(done) = blitter.picture(frame, &blit, pool, exact) {
@@ -372,10 +387,11 @@ fn read_format(reader: &IMFSourceReader) -> Option<Format> {
         let t = reader.GetCurrentMediaType(VIDEO).ok()?;
         let nv12 = t.GetGUID(&MF_MT_SUBTYPE).ok()? == MFVideoFormat_NV12;
         let (stored_w, stored_h) = unpack(t.GetUINT64(&MF_MT_FRAME_SIZE).ok()?);
+        let own = reader.GetNativeMediaType(VIDEO, 0).ok();
         // Decoders often give the stored size only; the file knows better.
         let see = visible(&t).or_else(|| {
-            let own = reader.GetNativeMediaType(VIDEO, 0).ok()?;
-            visible(&own).or_else(|| own.GetUINT64(&MF_MT_FRAME_SIZE).ok().map(unpack).map(|(w, h)| (0, 0, w, h)))
+            let own = own.as_ref()?;
+            visible(own).or_else(|| own.GetUINT64(&MF_MT_FRAME_SIZE).ok().map(unpack).map(|(w, h)| (0, 0, w, h)))
         });
         let (x, y, w, h) = see.unwrap_or((0, 0, stored_w, stored_h));
         let see = Crop { x, y, w: w.min(stored_w.saturating_sub(x)), h: h.min(stored_h.saturating_sub(y)) };
@@ -385,6 +401,7 @@ fn read_format(reader: &IMFSourceReader) -> Option<Format> {
         let (frames, secs) = unpack(t.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or(0));
         Some(Format {
             see,
+            turn: own.as_ref().map_or(Turn::None, crate::mf::turn),
             stride: t.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or(0, |s| (s as i32).unsigned_abs()).max(stored_w),
             fps: frames.checked_div(secs).filter(|f| *f > 0).map_or(60, |f| f.clamp(15, 1000)),
             bt601: t.GetUINT32(&MF_MT_YUV_MATRIX).is_ok_and(|m| m == MFVideoTransferMatrix_BT601.0 as u32),

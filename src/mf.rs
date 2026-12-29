@@ -9,11 +9,13 @@ use windows::Win32::Media::MediaFoundation::{
     MFT_ENUM_FLAG_SORTANDFILTER, MFT_REGISTER_TYPE_INFO,
     MFAudioFormat_PCM, MFCreateMediaType, MFMediaType_Audio, MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
     MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
-    MFSTARTUP_NOSOCKET, MF_MT_GEOMETRIC_APERTURE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_MPEG_SEQUENCE_HEADER, MF_VERSION,
+    MFSTARTUP_NOSOCKET, MF_MT_GEOMETRIC_APERTURE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_VIDEO_ROTATION, MF_VERSION,
 };
 use windows::Win32::System::Com::{
     CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED,
 };
+
+use crate::turn::Turn;
 
 /// COM on this thread. Let go of everything that uses it first.
 pub struct Com(bool);
@@ -147,6 +149,13 @@ pub fn visible(t: &IMFMediaType) -> Option<(u32, u32, u32, u32)> {
         let (w, h) = (a.Area.cx, a.Area.cy);
         (w > 0 && h > 0).then(|| (a.OffsetX.value.max(0) as u32, a.OffsetY.value.max(0) as u32, w as u32, h as u32))
     })
+}
+
+/// How the pictures of a clip have to be turned. Only the format in the file
+/// says so, not the one a decoder makes of it.
+pub fn turn(in_file: &IMFMediaType) -> Turn {
+    // SAFETY: only reads a number.
+    Turn::by_degrees(unsafe { in_file.GetUINT32(&MF_MT_VIDEO_ROTATION) }.unwrap_or(0))
 }
 
 /// 48 kHz, stereo, 16 bit: what goes into the AAC encoder and comes out of it.
