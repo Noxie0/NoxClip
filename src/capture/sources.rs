@@ -16,6 +16,8 @@ use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 const MS: i64 = 10_000;
 const FULL_SCREEN_CHECK_EVERY: i64 = 100 * MS;
+/// Each look costs the graphics card a little, while a game needs all of it.
+const BLACK_CHECK_EVERY: i64 = 100 * MS;
 /// Windows' answer flickers; this many "no" in a row are not believed yet.
 const IGNORED_NOS: u32 = 3;
 /// In full screen, this long without a good picture means the window has none.
@@ -40,6 +42,7 @@ pub(super) struct Sources {
     full_screen: FullScreen,
     health: Health,
     black: BlackCheck,
+    next_black_check: i64,
     no_copy_before: i64,
     no_return_before: i64,
     /// The screen has to be copied, which only this other card can do.
@@ -124,6 +127,7 @@ impl Sources {
             full_screen: FullScreen::default(),
             health: Health::new(now),
             black: BlackCheck::default(),
+            next_black_check: now,
             no_copy_before: now,
             no_return_before: now,
             other_card: None,
@@ -180,10 +184,12 @@ impl Sources {
                     capture.latest(|_| ());
                     return None;
                 }
-                let black = &mut self.black;
-                let device = &self.device;
+                let look = full && now >= self.next_black_check;
+                let (black, device) = (&mut self.black, &self.device);
+                let next_look = &mut self.next_black_check;
                 let frame = capture.latest(|tex| {
-                    if full {
+                    if look {
+                        *next_look = now + BLACK_CHECK_EVERY;
                         black.start(device, tex);
                     }
                     use_it(tex)

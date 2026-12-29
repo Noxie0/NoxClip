@@ -33,6 +33,8 @@ pub(super) struct Quality {
 pub(super) struct EncodeThread {
     jobs: Option<mpsc::SyncSender<EncodeJob>>,
     packets: mpsc::Receiver<EncodedPacket>,
+    /// Pictures the encoder did not take.
+    refused: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
@@ -48,7 +50,7 @@ impl EncodeThread {
     ) -> Self {
         let (jobs, job_rx) = mpsc::sync_channel(pool_len);
         let (packet_tx, packets) = mpsc::channel();
-        let stop = Arc::new(AtomicBool::new(false));
+        let (stop, refused) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU32::new(0)));
         let long_ago = Instant::now().checked_sub(Duration::from_secs(2)).unwrap_or_else(Instant::now);
         let worker = Worker {
             api: encoder.mft.cast().ok(),
@@ -58,6 +60,7 @@ impl EncodeThread {
             slots,
             pool_len,
             stop: stop.clone(),
+            refused: refused.clone(),
             force_idr,
             quality,
             timer: HighResTimer::new(),
@@ -75,7 +78,7 @@ impl EncodeThread {
             measured_frames: 0,
         };
         let handle = thread::spawn(move || worker.run());
-        Self { jobs: Some(jobs), packets, stop, handle: Some(handle) }
+        Self { jobs: Some(jobs), packets, refused, stop, handle: Some(handle) }
     }
 
     /// Gives the job back if the encoder is too far behind.
@@ -88,6 +91,11 @@ impl EncodeThread {
 
     pub(super) fn finished(&self) -> mpsc::TryIter<'_, EncodedPacket> {
         self.packets.try_iter()
+    }
+
+    /// How many pictures the encoder did not take since the last time.
+    pub(super) fn refused(&self) -> u32 {
+        self.refused.swap(0, Ordering::Relaxed)
     }
 }
 
@@ -109,6 +117,7 @@ struct Worker {
     slots: Arc<Slots>,
     pool_len: usize,
     stop: Arc<AtomicBool>,
+    refused: Arc<AtomicU32>,
     force_idr: Arc<AtomicBool>,
     quality: Quality,
     timer: Option<HighResTimer>,
@@ -118,7 +127,8 @@ struct Worker {
     ready: usize,
     /// Of the pictures inside the encoder, in order.
     times: VecDeque<i64>,
-    in_flight: VecDeque<Option<Slot>>,
+    /// Their times in the video, and their places in the pool.
+    in_flight: VecDeque<(i64, Option<Slot>)>,
     start_qpc: i64,
     started: bool,
     /// Average size of a packet that is not a key frame.
@@ -151,12 +161,13 @@ impl Worker {
             }
             let has_room = w.encoder.events.is_none() || w.wants > 0;
             if !has_room || !w.submit(&job) {
+                w.refused.fetch_add(1, Ordering::Relaxed);
                 w.give_back(job.slot);
             }
             w.collect(job.duration);
         }
         w.encoder.close();
-        while let Some(slot) = w.in_flight.pop_front() {
+        while let Some((_, slot)) = w.in_flight.pop_front() {
             w.give_back(slot);
         }
     }
@@ -185,9 +196,10 @@ impl Worker {
         Some(job)
     }
 
-    /// Waits up to four frames for the encoder to ask for a picture.
+    /// Waits for the encoder to ask for a picture. The next ones queue up
+    /// meanwhile, so a short stall of the graphics card loses nothing.
     fn wait_for_room(&mut self, duration: i64) {
-        let deadline = qpc_now_100ns() + (duration * 4).clamp(250_000, 500_000);
+        let deadline = qpc_now_100ns() + SECOND;
         let mut pause_us = 100;
         while qpc_now_100ns() < deadline && !self.stop.load(Ordering::Acquire) {
             self.collect(duration);
@@ -227,7 +239,7 @@ impl Worker {
             self.times.pop_front();
         }
         self.times.push_back(job.abs_pts);
-        self.in_flight.push_back(job.slot);
+        self.in_flight.push_back((job.rel_pts, job.slot));
         true
     }
 
@@ -244,18 +256,22 @@ impl Worker {
             drain_encoder(&mut self.encoder, self.start_qpc, duration, &mut self.times, ready)
         };
         for p in packets {
-            if let Some(slot) = self.in_flight.pop_front() {
-                self.give_back(slot);
+            for _ in 0..read_until(&self.in_flight, p.pts_100ns - self.start_qpc + duration / 2) {
+                self.free_oldest();
             }
             self.measure(&p);
             let _ = self.packets.send(p);
         }
         while self.in_flight.len() > self.pool_len {
-            if let Some(slot) = self.in_flight.pop_front() {
-                self.give_back(slot);
-            }
+            self.free_oldest();
         }
         self.hear_encoder();
+    }
+
+    fn free_oldest(&mut self) {
+        if let Some((_, slot)) = self.in_flight.pop_front() {
+            self.give_back(slot);
+        }
     }
 
     /// Counts what the encoder has asked for and finished since last time.
@@ -323,6 +339,12 @@ impl Worker {
     }
 }
 
+/// How many of the pictures `in_flight` the encoder has read, after a packet
+/// that ends at `end`: its own, and those before it that gave no packet.
+fn read_until(in_flight: &VecDeque<(i64, Option<Slot>)>, end: i64) -> usize {
+    in_flight.iter().take_while(|(time, _)| *time < end).count().max(1)
+}
+
 /// Wraps the picture for the encoder; it stays on the graphics card.
 pub(super) unsafe fn sample_of(job: &EncodeJob) -> windows::core::Result<IMFSample> {
     let buf = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, &job.tex, 0, false)?;
@@ -334,4 +356,18 @@ pub(super) unsafe fn sample_of(job: &EncodeJob) -> windows::core::Result<IMFSamp
     let _ = sample.SetSampleTime(job.rel_pts);
     let _ = sample.SetSampleDuration(job.duration);
     Ok(sample)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_without_a_packet_goes_with_the_next_one() {
+        let in_flight: VecDeque<_> = (0..4).map(|n| (n * 100, None)).collect();
+        assert_eq!(read_until(&in_flight, 50), 1);
+        assert_eq!(read_until(&in_flight, 250), 3, "the first two gave nothing");
+        assert_eq!(read_until(&in_flight, -900), 1, "every packet means a picture");
+        assert_eq!(read_until(&in_flight, 90_000), 4);
+    }
 }

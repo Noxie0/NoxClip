@@ -33,6 +33,8 @@ pub(super) struct Stage {
     pub(super) part: Option<ID3D11Texture2D>,
     /// New source size the pipeline has not heard of yet.
     pub(super) resized: Option<(u32, u32)>,
+    /// How often the encoder still had all places of the pool.
+    pub(super) found_no_place: u32,
     /// Who wants the next picture, or a part of it.
     pub(super) wanted: Vec<(FrameSender, Option<Area>)>,
     pub(super) reading: Vec<GpuReadback>,
@@ -68,6 +70,7 @@ impl Stage {
             area: None,
             part: None,
             resized: None,
+            found_no_place: 0,
             wanted: Vec::new(),
             reading: Vec::new(),
             context,
@@ -217,7 +220,10 @@ impl Stage {
     /// Nothing while all places are taken: without one of its own, a newer
     /// picture could be put there before the encoder gets to it.
     pub(super) fn send_again(&mut self, last: ID3D11Texture2D, index: usize) -> Option<Picture> {
-        let slot = self.slots.take(Some(index))?;
+        let Some(slot) = self.slots.take(Some(index)) else {
+            self.found_no_place += 1;
+            return None;
+        };
         let place = self.pool.as_ref().and_then(|pool| pool.picture(slot.index)).cloned();
         match place {
             Some(place) if slot.index != index => {

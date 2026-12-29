@@ -6,6 +6,7 @@
 
 mod encoder;
 mod hardware;
+mod losses;
 mod packets;
 mod probe;
 mod remake;
@@ -48,7 +49,7 @@ mod shared {
     pub(super) use crate::win_ffi::{qpc_now_100ns, HighResTimer};
     pub(super) use std::collections::VecDeque;
     pub(super) use std::mem::ManuallyDrop;
-    pub(super) use std::sync::atomic::{AtomicBool, Ordering};
+    pub(super) use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     pub(super) use std::sync::{mpsc, Arc};
     pub(super) use std::thread::{self, JoinHandle};
     pub(super) use windows::core::{Interface, GUID, VARIANT};
@@ -69,6 +70,7 @@ mod shared {
 #[allow(unused_imports)]
 use shared::*;
 
+use losses::Losses;
 use sizes::*;
 use stage::*;
 
@@ -112,15 +114,13 @@ pub struct GpuCapturePipeline {
     stage: Stage,
     _manager: IMFDXGIDeviceManager,
     window: Option<isize>,
-    native: bool,
-    upscale: bool,
-    /// The chosen resolution.
-    preset: (u32, u32),
+    sizing: Sizing,
     /// The size the video would have if no recording ran.
     natural: (u32, u32),
     /// It has the size of a recording instead of its own.
     keeps_recorded: bool,
     grid: TimeGrid,
+    losses: Losses,
     pub active_codec: VideoCodec,
     pub width: u32,
     pub height: u32,
@@ -153,36 +153,47 @@ impl GpuCapturePipeline {
         // SAFETY: `device` was made just above.
         let sources = unsafe { Sources::open(&device, source.window, monitor, cfg.video.pointer, hdr) };
 
+        let codec = choose_supported_codec(cfg.video.codec, hw);
         let native = cfg.video.resolution.is_native();
         let preset = cfg.video.resolution.resolved_dimensions((1920, 1080));
+        let mut sizing = Sizing { native, upscale: source.upscale, preset, longest: longest_side(codec) };
         // Without its window a game would have the size of the screen.
         let is_there = source.window.is_none_or(is_window_alive);
         let shown = sources.size();
         let known = source.area.map(size_of_area).or_else(|| source_size(native, &source, shown.filter(|_| is_there)));
         let from = known.unwrap_or_else(|| likely_size(native, &source, shown, preset));
-        let natural = match source.area {
-            Some(_) => area_video_size(native, preset, from),
-            None => video_size(native, source.upscale, preset, even(from)),
-        };
-        // A guess is no reason to give a recording another size.
-        let kept = source.recorded_size.filter(|size| known.is_none() || keeps_size(*size, natural));
-        let (width, height) = kept.unwrap_or(natural);
-        let other_size = known.is_some() && (width, height) != natural;
         let fps = cfg.video.fps.as_u32().max(1);
         let name = sources.name();
         let (window, (in_w, in_h)) = (source.window, even(from));
-        crate::log::info(
-            "capture",
-            &format!("source={name} window={window:?} in={in_w}x{in_h} out={width}x{height} hdr={hdr}"),
-        );
 
         let eco = is_eco_active(cfg, hw);
         let (vendor_id, card) = (gpu::vendor_of(&device), gpu::card_of(&device));
-        let wanted = Wanted { width, height, cfg, vendor_id, card, eco, colours: None };
-        // SAFETY: `manager` belongs to the device the pictures are on.
-        let encoder = unsafe { HardwareEncoder::open(&wanted, hw, &manager) };
-        let active_codec =
-            encoder.as_ref().map_or_else(|| choose_supported_codec(cfg.video.codec, hw), |e| e.codec);
+        let open_encoder = |sizing: Sizing| {
+            let natural = match source.area {
+                Some(_) => area_video_size(native, preset, from),
+                None => sizing.video(even(from)),
+            };
+            // A guess is no reason to give a recording another size.
+            let kept = source.recorded_size.filter(|size| known.is_none() || keeps_size(*size, natural));
+            let (width, height) = kept.unwrap_or(natural);
+            crate::log::info(
+                "capture",
+                &format!("source={name} window={window:?} in={in_w}x{in_h} out={width}x{height} hdr={hdr}"),
+            );
+            let wanted = Wanted { width, height, cfg, vendor_id, card, eco, colours: None };
+            // SAFETY: `manager` belongs to the device the pictures are on.
+            (natural, kept, unsafe { HardwareEncoder::open(&wanted, hw, &manager) })
+        };
+        let (mut natural, mut kept, mut encoder) = open_encoder(sizing);
+        let safe = longest_side(VideoCodec::H264);
+        if encoder.is_none() && kept.is_none() && natural.0.max(natural.1) > safe {
+            // Older cards end here for every codec.
+            sizing.longest = safe;
+            (natural, kept, encoder) = open_encoder(sizing);
+        }
+        let (width, height) = kept.unwrap_or(natural);
+        let other_size = known.is_some() && (width, height) != natural;
+        let active_codec = encoder.as_ref().map_or(codec, |e| e.codec);
 
         let scaling = Scaling {
             from,
@@ -196,8 +207,7 @@ impl GpuCapturePipeline {
         let mut stage = Stage::new(device, context, scaling, sharpen);
         stage.area = source.area;
         if source.area.is_none() {
-            let upscale = source.upscale;
-            stage.wanted_size = Some(Box::new(move |from| video_size(native, upscale, preset, from)));
+            stage.wanted_size = Some(Box::new(move |from| sizing.video(from)));
         }
         let encoder = encoder.filter(|encoder| {
             let opened = stage.open_pool();
@@ -221,12 +231,11 @@ impl GpuCapturePipeline {
             stage,
             _manager: manager,
             window: source.window,
-            native,
-            upscale: source.upscale,
-            preset,
+            sizing,
             natural,
             keeps_recorded: kept.is_some(),
             grid: TimeGrid::new(fps),
+            losses: Losses::default(),
             active_codec,
             width,
             height,
@@ -310,14 +319,19 @@ impl GpuCapturePipeline {
     /// The video follows the source where it has to, which needs a new pipeline.
     fn source_resized(&mut self, size: (u32, u32)) {
         let now = (self.width, self.height);
-        self.natural = video_size(self.native, self.upscale, self.preset, size);
-        self.reinit_pending = needs_new_video(self.native, now, self.natural) || self.keeps_recorded && now != self.natural;
+        self.natural = self.sizing.video(size);
+        self.reinit_pending = needs_new_video(self.sizing.native, now, self.natural) || self.keeps_recorded && now != self.natural;
         self.reinit_dims = self.reinit_pending.then_some(size);
     }
 
     fn encode(&mut self, picture: Picture) {
         let now = qpc_now_100ns();
+        let before = self.grid.slot;
         let (start, rel_pts) = self.grid.place(now);
+        let refused = self.encoding.refused() + std::mem::take(&mut self.stage.found_no_place);
+        if let Some(what) = self.losses.count(now, self.grid.slot - before, self.grid.duration(), refused) {
+            crate::log::warn("capture", &what);
+        }
         let job = EncodeJob {
             tex: picture.tex,
             slot: picture.slot,
@@ -389,6 +403,10 @@ impl Encoding {
             }
             self.force_idr.store(true, Ordering::Release);
         }
+    }
+
+    fn refused(&self) -> u32 {
+        if let EncoderState::Running(thread) = &self.state { thread.refused() } else { 0 }
     }
 
     fn finished(&self) -> Vec<EncodedPacket> {
@@ -480,10 +498,22 @@ mod tests {
         assert_eq!(fit(full_hd, (0, 0)), full_hd);
         assert_eq!(fit(full_hd, (1, 1)), (2, 2));
         assert_eq!(fit((1280, 720), (1366, 768)), (1280, 720), "nearly 16:9");
-        assert_eq!(video_size(true, false, full_hd, (1366, 768)), (1366, 768));
-        assert_eq!(video_size(false, true, full_hd, (1366, 768)), full_hd);
-        assert_eq!(video_size(false, true, full_hd, (3440, 1440)), full_hd);
+        let sizing = |native, upscale| Sizing { native, upscale, preset: full_hd, longest: 4096 };
+        assert_eq!(sizing(true, false).video((1366, 768)), (1366, 768));
+        assert_eq!(sizing(false, true).video((1366, 768)), full_hd);
+        assert_eq!(sizing(false, true).video((3440, 1440)), full_hd);
         assert_eq!(even((1367, 769)), (1366, 768));
+    }
+
+    #[test]
+    fn native_stays_within_what_the_encoder_takes() {
+        let native = |codec| Sizing { native: true, upscale: false, preset: (1920, 1080), longest: longest_side(codec) };
+        let (h264, hevc) = (native(VideoCodec::H264), native(VideoCodec::Hevc));
+        assert_eq!(h264.video((5120, 1440)), (4096, 1152));
+        assert_eq!(h264.video((1440, 5120)), (1152, 4096));
+        assert_eq!(h264.video((3840, 2160)), (3840, 2160));
+        assert_eq!(hevc.video((5120, 1440)), (5120, 1440));
+        assert_eq!(hevc.video((10240, 2880)), (8192, 2304));
     }
 
     #[test]

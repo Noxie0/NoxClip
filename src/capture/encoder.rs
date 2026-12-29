@@ -1,5 +1,6 @@
 //! Finds the hardware encoder and sets its quality.
 
+use super::packets::Setup;
 use super::*;
 use crate::transcoder::source::Colours;
 use std::time::Duration;
@@ -16,8 +17,8 @@ pub(super) struct HardwareEncoder {
     pub(super) full_range: bool,
     /// Windows' own, on the processor.
     pub(super) software: bool,
-    /// The decoder setup (SPS, PPS), put in front of key frames without one.
-    pub(super) header: Vec<u8>,
+    /// Put in front of key frames that come without.
+    pub(super) setup: Setup,
 }
 
 /// What the encoder has to be opened for.
@@ -45,6 +46,26 @@ impl Wanted<'_> {
 
     fn vendor(&self) -> GpuVendor {
         classify_vendor(self.vendor_id)
+    }
+
+    /// AMD's H.264 encoder needs much longer for a picture than its HEVC one.
+    fn is_slow(&self, codec: VideoCodec) -> bool {
+        codec == VideoCodec::H264 && self.vendor() == GpuVendor::Amd
+    }
+
+    /// Whether there is so little time for a picture that only speed counts.
+    fn hurries(&self, codec: VideoCodec) -> bool {
+        self.fps() > if self.is_slow(codec) { 60 } else { 99 }
+    }
+
+    /// 100 is the best picture, 0 the least work.
+    fn quality_vs_speed(&self, codec: VideoCodec) -> u32 {
+        match () {
+            () if self.hurries(codec) => 10,
+            () if self.eco => 25,
+            () if self.is_slow(codec) => 50,
+            () => 75,
+        }
     }
 
     /// What the video is said to have on average. An encoder that does not know
@@ -125,9 +146,9 @@ pub(super) fn choose_supported_codec(requested: VideoCodec, hw: &HardwareInfo) -
     }
 }
 
-/// The encoder of the graphics card's maker, else any other on the same card.
-/// With its name.
-unsafe fn find_encoder(format: GUID, wanted: &Wanted) -> Option<(IMFTransform, String)> {
+/// The encoder of the graphics card's maker, then any other on the same card.
+/// With their names.
+unsafe fn find_encoders(format: GUID, wanted: &Wanted) -> Vec<(IMFActivate, String)> {
     let names: &[&str] = match wanted.vendor() {
         GpuVendor::Nvidia => &["nvidia", "nvenc"],
         GpuVendor::Amd => &["amd", "amf"],
@@ -146,7 +167,7 @@ unsafe fn find_encoder(format: GUID, wanted: &Wanted) -> Option<(IMFTransform, S
         })
         .collect();
     found.sort_by_key(|(_, name)| !names.iter().any(|n| name.contains(n)));
-    found.into_iter().find_map(|(a, name)| Some((a.ActivateObject::<IMFTransform>().ok()?, name)))
+    found
 }
 
 #[cfg(test)]
@@ -155,15 +176,16 @@ thread_local! {
     pub(super) static FORCE_SOFTWARE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Windows' H.264 encoder on the processor, when the card has none.
-unsafe fn software_encoder() -> Option<(IMFTransform, String)> {
-    software_h264_encoders().into_iter().find_map(|a| {
+/// Windows' H.264 encoder on the processor, for when the card has none that works.
+unsafe fn software_encoders() -> Vec<(IMFActivate, String)> {
+    let named = |a: IMFActivate| {
         let name = crate::mf::text(&a, &MFT_FRIENDLY_NAME_Attribute).unwrap_or_default().to_ascii_lowercase();
-        Some((a.ActivateObject::<IMFTransform>().ok()?, format!("software: {name}")))
-    })
+        (a, format!("software: {name}"))
+    };
+    software_h264_encoders().into_iter().map(named).collect()
 }
 
-/// Opens exactly this format.
+/// Opens exactly this format, with the first encoder that takes it.
 pub(super) unsafe fn open_encoder(
     codec: VideoCodec,
     wanted: &Wanted,
@@ -175,29 +197,47 @@ pub(super) unsafe fn open_encoder(
         VideoCodec::H264 => MFVideoFormat_H264,
     };
     #[cfg(test)]
-    let hardware = if FORCE_SOFTWARE.with(std::cell::Cell::get) { None } else { find_encoder(format, wanted) };
+    let hardware = if FORCE_SOFTWARE.with(std::cell::Cell::get) { Vec::new() } else { find_encoders(format, wanted) };
     #[cfg(not(test))]
-    let hardware = find_encoder(format, wanted);
-    let software = hardware.is_none() && codec == VideoCodec::H264;
-    let (mft, name) = hardware
-        .or_else(|| if software { software_encoder() } else { None })
-        .ok_or(windows::Win32::Foundation::E_NOINTERFACE)?;
+    let hardware = find_encoders(format, wanted);
+    let mut result = Err(windows::Win32::Foundation::E_NOINTERFACE.into());
+    for (software, found) in [(false, hardware), (true, if codec == VideoCodec::H264 { software_encoders() } else { Vec::new() })] {
+        for (encoder, name) in found {
+            result = encoder.ActivateObject().and_then(|mft| set_up((mft, &name), codec, format, software, wanted, gpu));
+            match &result {
+                Ok(_) => return result,
+                Err(e) => crate::log::warn("capture", &format!("{name} does not take {}x{}: {e}", wanted.width, wanted.height)),
+            }
+        }
+    }
+    result
+}
+
+/// Safety: as for `HardwareEncoder::open`.
+unsafe fn set_up(
+    (mft, name): (IMFTransform, &str),
+    codec: VideoCodec,
+    format: GUID,
+    software: bool,
+    wanted: &Wanted,
+    gpu: &IMFDXGIDeviceManager,
+) -> windows::core::Result<HardwareEncoder> {
     let mut works_alone = false;
     if let Ok(settings) = mft.GetAttributes() {
         works_alone = settings.GetUINT32(&MF_TRANSFORM_ASYNC).unwrap_or(0) != 0;
         if works_alone {
             let _ = settings.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1);
         }
-        let _ = settings.SetUINT32(&MF_LOW_LATENCY, u32::from(wanted.by_quality() && wanted.fps() < 100));
+        let _ = settings.SetUINT32(&MF_LOW_LATENCY, u32::from(wanted.by_quality() && !wanted.hurries(codec)));
     }
     let _ = mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, gpu.as_raw() as usize);
 
     // Some look at the settings before the formats, some after.
-    set_quality(&mft, wanted, wants_full_range(&mft, wanted));
+    set_quality(&mft, codec, wanted, wants_full_range(&mft, wanted));
     let formats = set_output(&mft, codec, format, wanted)
         .and_then(|full_range| Ok((full_range, set_input(&mft, wanted, full_range)?)));
     let (full_range, nv12) = formats.inspect_err(|_| shut_down(&mft))?;
-    set_quality(&mft, wanted, full_range);
+    set_quality(&mft, codec, wanted, full_range);
     if software {
         // The processor also runs the game: the fastest setting, and every
         // frame out at once.
@@ -211,7 +251,10 @@ pub(super) unsafe fn open_encoder(
     let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
 
     let events = if works_alone { mft.cast().ok() } else { None };
-    let header = mft.GetOutputCurrentType(0).ok().and_then(|f| crate::mf::sequence_header(&f));
+    let mut setup = Setup::default();
+    if let Some(units) = mft.GetOutputCurrentType(0).ok().and_then(|f| crate::mf::sequence_header(&f)) {
+        setup.announced(units);
+    }
     crate::log::info(
         "capture",
         &format!(
@@ -220,7 +263,7 @@ pub(super) unsafe fn open_encoder(
             codec.short_name()
         ),
     );
-    Ok(HardwareEncoder { mft, events, codec, nv12, full_range, software, header: header.unwrap_or_default() })
+    Ok(HardwareEncoder { mft, events, codec, nv12, full_range, software, setup })
 }
 
 /// Whether the encoder can do full range colours.
@@ -333,16 +376,6 @@ pub(super) fn base_qp(cfg: &AppConfig) -> u32 {
     cfg.video.quality.saturating_sub(2).clamp(BEST_QP, 32)
 }
 
-/// 100 is the best picture, 0 the least work. At high frame rates the work
-/// counts: every frame has half the time.
-pub(super) fn quality_vs_speed_for(fps: u32, eco: bool) -> u32 {
-    match (fps, eco) {
-        (100.., _) => 10,
-        (_, true) => 25,
-        (_, false) => 75,
-    }
-}
-
 /// The most bits per second a recording may use. CQP has no maximum of its own,
 /// but a scene must not flood the drive.
 pub(super) fn most_bps(cfg: &AppConfig, width: u32, height: u32) -> u32 {
@@ -375,7 +408,7 @@ pub(super) fn scaled_cqp_cap_bps(w: u32, h: u32, fps: u32, cfg_mbps: u32) -> u32
 const KEYFRAME_SECS: u32 = 1;
 
 /// Everything about quality. An encoder says no to what it does not know.
-pub(super) unsafe fn set_quality(mft: &IMFTransform, wanted: &Wanted, full_range: bool) {
+unsafe fn set_quality(mft: &IMFTransform, codec: VideoCodec, wanted: &Wanted, full_range: bool) {
     let Ok(api) = mft.cast::<ICodecAPI>() else { return };
     let set = |key: &GUID, value: VARIANT| {
         let _ = api.SetValue(key, &value);
@@ -397,14 +430,14 @@ pub(super) unsafe fn set_quality(mft: &IMFTransform, wanted: &Wanted, full_range
         set(&CODECAPI_AVEncCommonBufferSize, VARIANT::from(bits / 2));
     }
     set(&CODECAPI_AVEncMPVGOPSize, VARIANT::from((fps * KEYFRAME_SECS).max(15)));
-    set(&CODECAPI_AVLowLatencyMode, VARIANT::from(fps < 100));
+    set(&CODECAPI_AVLowLatencyMode, VARIANT::from(!wanted.hurries(codec)));
     set(&CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0_u32));
     set(&CODECAPI_AVEncH264CABACEnable, VARIANT::from(true));
     // More bits where the eye notices them. AMD's encoder gets slow with it.
     let spread = wanted.by_quality() && matches!(wanted.vendor(), GpuVendor::Nvidia | GpuVendor::Intel);
     set(&CODECAPI_AVENC_VIDEO_ENABLE_SPATIAL_AQ, VARIANT::from(u32::from(spread)));
     set(&CODECAPI_AVENC_VIDEO_OUTPUT_COLOR_NOMINAL_RANGE, VARIANT::from(u32::from(full_range)));
-    set(&CODECAPI_AVEncCommonQualityVsSpeed, VARIANT::from(quality_vs_speed_for(fps, wanted.eco)));
+    set(&CODECAPI_AVEncCommonQualityVsSpeed, VARIANT::from(wanted.quality_vs_speed(codec)));
 }
 
 #[cfg(test)]
@@ -425,6 +458,22 @@ mod tests {
         assert!(all.windows(2).all(|p| p[0].0 < p[1].0 && p[0].1 > p[1].1 && p[0].2 >= p[1].2), "{all:?}");
         assert_eq!((all[0], all[4]), ((8, 100, 95), (12, 94, 60)));
         assert_eq!(all.last(), Some(&(30, 58, 60)));
+    }
+
+    #[test]
+    fn speed_counts_when_there_is_little_time() {
+        let speed = |vendor_id, codec, fps, eco| {
+            let mut cfg = AppConfig::default();
+            cfg.video.fps = FrameRate::Custom(fps);
+            let wanted = Wanted { width: 1920, height: 1080, cfg: &cfg, vendor_id, card: None, eco, colours: None };
+            (wanted.quality_vs_speed(codec), wanted.hurries(codec))
+        };
+        use VideoCodec::{Hevc, H264};
+        for (vendor, codec) in [(gpu::NVIDIA, H264), (gpu::AMD, Hevc), (gpu::INTEL, H264)] {
+            assert_eq!([60, 90, 120].map(|fps| speed(vendor, codec, fps, false)), [(75, false), (75, false), (10, true)]);
+        }
+        assert_eq!([30, 60, 75, 120].map(|fps| speed(gpu::AMD, H264, fps, false)), [(50, false), (50, false), (10, true), (10, true)]);
+        assert_eq!((speed(gpu::AMD, H264, 60, true), speed(gpu::NVIDIA, H264, 60, true)), ((25, false), (25, false)));
     }
 
     #[test]

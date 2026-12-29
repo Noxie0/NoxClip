@@ -23,14 +23,44 @@ pub(super) fn likely_size(native: bool, source: &Source, shown: Option<(u32, u32
     [shown, screen].into_iter().flatten().find(|size| usable(*size)).unwrap_or(preset)
 }
 
-pub(super) fn video_size(native: bool, upscale: bool, preset: (u32, u32), source: (u32, u32)) -> (u32, u32) {
-    if native {
-        source
-    } else if upscale {
-        preset
-    } else {
-        fit(preset, source)
+/// What the settings and the encoder say about the size of a video.
+#[derive(Clone, Copy)]
+pub(super) struct Sizing {
+    /// As large as the source.
+    pub(super) native: bool,
+    /// Enlarge a small source to the preset. Only for measuring.
+    pub(super) upscale: bool,
+    /// The chosen resolution.
+    pub(super) preset: (u32, u32),
+    /// More than this the encoder does not take.
+    pub(super) longest: u32,
+}
+
+impl Sizing {
+    pub(super) fn video(&self, source: (u32, u32)) -> (u32, u32) {
+        if self.native {
+            within(self.longest, source)
+        } else if self.upscale {
+            self.preset
+        } else {
+            fit(self.preset, source)
+        }
     }
+}
+
+/// The longest side a codec can have on today's graphics cards.
+pub(super) fn longest_side(codec: VideoCodec) -> u32 {
+    if codec == VideoCodec::H264 { 4096 } else { 8192 }
+}
+
+/// Made smaller in its shape if a side is longer than `most`.
+fn within(most: u32, size: (u32, u32)) -> (u32, u32) {
+    let longest = size.0.max(size.1);
+    if longest <= most {
+        return size;
+    }
+    let smaller = |n: u32| ((u64::from(n) * u64::from(most) / u64::from(longest)) as u32).max(146);
+    even((smaller(size.0), smaller(size.1)))
 }
 
 pub(super) fn size_of_area([left, top, right, bottom]: [u32; 4]) -> (u32, u32) {
