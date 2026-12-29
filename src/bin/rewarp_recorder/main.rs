@@ -8,6 +8,7 @@ mod audio_loop;
 mod auto_clips;
 mod capture_loop;
 mod core;
+mod corner;
 mod crash;
 mod discord;
 mod games;
@@ -15,8 +16,8 @@ mod hardware;
 mod hotkeys;
 mod lifecycle;
 mod menu;
+mod notice;
 mod recording;
-mod reminder;
 mod requests;
 mod saving;
 #[cfg(feature = "auto-clips")]

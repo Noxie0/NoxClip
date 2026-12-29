@@ -17,7 +17,7 @@ use super::core::{hold, Core, DaemonCore, DESKTOP};
 use super::lifecycle::{stopped, GAME_CHANGE};
 use super::recording::{end_recording_in_trouble, stop_recording_locked};
 use super::requests::finish_recording;
-use super::{reminder, window};
+use super::{notice, window};
 
 /// The user pinned another game or none.
 pub(super) static PREFERRED_GAME_CHANGED: AtomicBool = AtomicBool::new(false);
@@ -128,7 +128,7 @@ impl GameWatch {
             let window_open = is_rewarp_ui_open();
             let launched = self.game_found(&mut hold(core), &game, pin_changed, window_open);
             if launched {
-                reminder::game_started(core, &game);
+                notice::game_started(core, &game);
             }
         }
         self.end_left_recording(core, Instant::now());

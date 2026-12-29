@@ -93,6 +93,8 @@ group! {
         kept_off: bool = false,
         /// Says so when a game starts while the replay is off.
         remind: bool = true,
+        /// Says so when the hotkey turns the replay on or off.
+        say_switched: bool = true,
         length: ClipLength = ClipLength::Sec30,
         /// Seconds kept after the key press.
         after_secs: u32 = 0,

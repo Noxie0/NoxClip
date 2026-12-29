@@ -116,7 +116,7 @@ impl Popup {
     }
 
     pub(super) fn show(&self) {
-        let (there, _) = self.motion.now();
+        let there = self.motion.draw();
         let rise = ((1.0 - there) * 6.0 * self.scale) as i32;
         self.sheet.show(self.hwnd, POINT { x: self.at.x, y: self.at.y + rise }, there);
     }

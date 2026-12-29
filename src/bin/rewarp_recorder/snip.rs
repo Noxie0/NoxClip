@@ -46,6 +46,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::core::{hold, Core, DaemonCore, ScreenArea, DESKTOP};
+use super::corner::{By, Room};
 use super::lifecycle::{catching, Claim};
 use super::saving::tell_not_saved;
 use super::screenshot::{shoot, take_screenshot};
@@ -77,8 +78,8 @@ pub(super) fn screenshot_key(core: &Core) {
         // The next one can start while the card or the timer is shown.
         drop(claim);
         let made = made.and_then(|made| match made {
-            Some(Made::Shot(card, room)) => {
-                card::show(card, room);
+            Some(Made::Shot(card, at)) => {
+                card::show(card, By::Point(at));
                 Ok(())
             }
             Some(Made::Film(film)) => film.run(&shared),
@@ -154,7 +155,7 @@ fn snip_alone() -> Option<Film> {
     drop(only_one);
     match made {
         Ok(Some(Made::Film(film))) => return Some(film),
-        Ok(Some(Made::Shot(card, room))) => card::show(card, room),
+        Ok(Some(Made::Shot(card, at))) => card::show(card, By::Point(at)),
         Ok(Some(Made::Done) | None) => {}
         Err(e) => tell_failure(&core, &e),
     }
@@ -192,13 +193,15 @@ fn show_after(core: &Core, picture: RawFrame, path: PathBuf) {
     let mut at = POINT::default();
     // SAFETY: the out parameter outlives the call.
     let _ = unsafe { GetCursorPos(&mut at) };
-    let (scale, room) = scale_at(at);
-    let playing = in_game(core);
+    let game = game_in_front(core);
+    let playing = game.is_some();
+    let by = game.map_or(By::Point(at), By::Window);
+    let scale = Room::find(by).map_or_else(|| scale_at(at).0, |room| room.scale);
     let shape = if playing { ScreenshotCard::Minimal } else { look.card };
     match card::Card::new(shape, picture, path, copied, scale) {
         Ok(Some(card)) => {
             let card = if playing { card.brief() } else { card.stays(look.card_secs) };
-            card::show(if look.save { card } else { card.unsaved(kept_in(core)) }, room);
+            card::show(if look.save { card } else { card.unsaved(kept_in(core)) }, by);
         }
         Ok(None) => {}
         Err(e) => rewarp::log::warn("screenshot", &format!("no card: {e}")),
@@ -211,9 +214,9 @@ pub(super) fn has_screen_to_itself() -> bool {
     unsafe { SHQueryUserNotificationState() }.is_ok_and(|state| state == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
 
-/// What came of it, and the screen it was on.
 enum Made {
-    Shot(card::Card, RECT),
+    /// The picture, and a point of the screen it was on.
+    Shot(card::Card, POINT),
     Film(Film),
     /// There is nothing more to show.
     Done,
@@ -244,13 +247,12 @@ pub(super) fn quick_screenshot(core: &Core) {
     drop(take_screenshot(core, show_after));
 }
 
-/// Whether the game is what the user is looking at.
-fn in_game(core: &Core) -> bool {
+/// The window of the game, if that is what the user is looking at.
+fn game_in_front(core: &Core) -> Option<isize> {
     // SAFETY: only asks.
     let front = unsafe { GetForegroundWindow() }.0 as isize;
     let c = hold(core);
-    let game = c.active_hwnd.filter(|_| c.recorded_game().is_some());
-    game == Some(front)
+    c.active_hwnd.filter(|game| *game == front && c.recorded_game().is_some())
 }
 
 /// Opens the bar with these buttons `chosen`, after so many seconds.
@@ -320,8 +322,9 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
 
     let picture = cut(&frozen, area);
     drop(frozen);
-    let (scale, room) = scale_at(POINT { x: area.right - 1 + all.left, y: area.bottom - 1 + all.top });
-    let shown = |card: Option<card::Card>| Asked::Made(Some(card.map_or(Made::Done, |card| Made::Shot(card, room))));
+    let corner = POINT { x: area.right - 1 + all.left, y: area.bottom - 1 + all.top };
+    let scale = scale_at(corner).0;
+    let shown = |card: Option<card::Card>| Asked::Made(Some(card.map_or(Made::Done, |card| Made::Shot(card, corner))));
     if taken.take == bar::Take::Text {
         let words = std::env::current_exe().ok().and_then(|me| rewarp::read_text::by_app::ask(&me.with_file_name("rewarp.exe"), &picture));
         let copied = words.as_ref().is_some_and(|words| copy_text_to_clipboard(words));
@@ -493,16 +496,21 @@ fn screens() -> Vec<RECT> {
 /// How much larger things are on the screen with this point (1 is 100 %), and
 /// the room beside its taskbar.
 pub(super) fn scale_at(at: POINT) -> (f32, RECT) {
+    // SAFETY: only asks; there is always a nearest screen.
+    let (scale, info) = screen_info(unsafe { MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST) });
+    (scale, info.rcWork)
+}
+
+/// The same for this screen, with all of its area.
+pub(super) fn screen_info(screen: HMONITOR) -> (f32, MONITORINFO) {
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     let (mut dpi, mut same) = (96, 96);
-    // SAFETY: the out parameters outlive the calls; there is always a nearest
-    // screen.
+    // SAFETY: the out parameters outlive the calls.
     unsafe {
-        let screen = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
         let _ = GetMonitorInfoW(screen, &mut info);
         let _ = GetDpiForMonitor(screen, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
     }
-    (dpi as f32 / 96.0, info.rcWork)
+    (dpi as f32 / 96.0, info)
 }
 
 /// The windows one can see, from front to back.
@@ -520,7 +528,8 @@ fn windows_in_front() -> Vec<RECT> {
     list
 }
 
-fn seen(hwnd: HWND) -> Option<RECT> {
+/// Where a window is, if one can see it.
+pub(super) fn seen(hwnd: HWND) -> Option<RECT> {
     let (mut hidden, mut area, mut class) = (0_u32, RECT::default(), [0_u16; 32]);
     // SAFETY: these accept any window, and the out parameters are as large as
     // told and outlive the calls.

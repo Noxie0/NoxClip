@@ -216,6 +216,7 @@ fn run(action: Hotkey, core: &'static Arc<Mutex<DaemonCore>>, at: i64) {
         Hotkey::Replay => {
             with_core(&|g| g.set_replay(!g.config.replay.on));
             play(Chime::Clip);
+            notice::switched(core);
         }
         Hotkey::PushToTalk => {}
     }

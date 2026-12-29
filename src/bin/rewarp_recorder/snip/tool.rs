@@ -29,7 +29,7 @@ use super::super::core::{hold, Core};
 use super::super::lifecycle::{catching, Claim};
 use super::bar::{Bar, Button, Look, Menu, Take};
 use super::choice::{moved, Shape};
-use super::{card, last, scale_at, snip, tell_failure, Film, Made, HELD, SNIPPING};
+use super::{card, last, scale_at, snip, tell_failure, By, Film, Made, HELD, SNIPPING};
 
 /// Setup looks for it too. Tests must not find the one of the user.
 const CLASS: PCWSTR = if cfg!(test) { w!("RewarpSnippingToolTest") } else { w!("RewarpSnippingTool") };
@@ -394,7 +394,7 @@ fn make(core: &Core, hwnd: HWND, alone: bool) -> Option<Film> {
     // The keyboard stays where the picture is wanted.
     come_back(hwnd, matches!(made, Ok(None)));
     match made {
-        Ok(Some(Made::Shot(card, room))) => card::show(card, room),
+        Ok(Some(Made::Shot(card, at))) => card::show(card, By::Point(at)),
         Ok(_) => {}
         Err(e) => tell_failure(core, &e),
     }

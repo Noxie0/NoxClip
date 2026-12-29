@@ -89,7 +89,9 @@ wins; update this file in the same change.
   separated by `line-soft`. Descriptions are one short sentence.
 - **First-run setup**: steps listed on the left, one step's content on the
   right. No account, no sign-in.
-- **Notifications** (clip saved, export done): bottom centre.
+- **Notifications** (clip saved, export done): bottom centre. Cards on the desktop
+  (screenshot, capture on or off) are in the lower right corner of the screen,
+  one above the other (`corner` in the recorder); each kind can be turned off.
 
 ## Components (all in `src/ui_kit/`)
 

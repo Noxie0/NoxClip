@@ -19,10 +19,11 @@ use windows::Win32::Graphics::Gdi::{DT_CENTER, DT_END_ELLIPSIS, DT_NOPREFIX, DT_
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, FindWindowW, GetCursorPos, PostMessageW, PostQuitMessage, SetTimer, MA_NOACTIVATE,
-    WM_CAPTURECHANGED, WM_CLOSE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER,
+    WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER,
 };
 
 use super::popup::{Choice, Popup};
+use super::super::corner::{By, Place, Room};
 use super::super::lifecycle::spawn;
 use super::super::sheet::{self, Motion, Sheet};
 
@@ -111,9 +112,9 @@ pub(super) struct Card {
     /// The file is only for now; it goes there when it is wanted.
     keep_in: Option<PathBuf>,
     motion: Motion,
-    /// The window, and the place of the card on screen.
     hwnd: HWND,
-    corner: POINT,
+    /// Once it is shown.
+    place: Option<Place>,
     /// Since when the pointer is away from the card and its menu.
     away: Option<Instant>,
     /// Where it was pressed on the card, and whether that became a swipe.
@@ -164,7 +165,7 @@ impl Card {
             keep_in: None,
             motion: Motion::new(),
             hwnd: HWND::default(),
-            corner: POINT::default(),
+            place: None,
             away: None,
             held: None,
             pushed: 0.0,
@@ -344,14 +345,20 @@ impl Card {
         self.show();
     }
 
+    /// Its upper left corner on the screen.
+    fn corner(&self) -> POINT {
+        self.place.as_ref().map(Place::drawn).unwrap_or_default()
+    }
+
     fn show(&self) {
-        let (there, _) = self.motion.now();
+        let Some(place) = &self.place else { return };
+        let (there, at) = (self.motion.draw(), place.draw());
         let wide = self.canvas.whole().right as f32;
         // Thrown away it flies on, otherwise it only glides a little.
         let glide = if self.pushed > 1.0 { wide * 0.7 } else { GLIDE * self.scale };
         let aside = (1.0 - there) * glide + self.pushed;
         let faint = 1.0 - (self.pushed / (wide * 1.3)).clamp(0.0, 0.8);
-        self.sheet.show(self.hwnd, POINT { x: self.corner.x + aside as i32, y: self.corner.y }, there * faint);
+        self.sheet.show(self.hwnd, POINT { x: at.x + aside as i32, y: at.y }, there * faint);
     }
 
     /// Before each picture of the screen. False when nothing moves.
@@ -361,7 +368,12 @@ impl Card {
             unsafe { PostQuitMessage(0) };
             return false;
         }
-        let mut moves = self.motion.now().1;
+        let glides = self.place.as_ref().is_some_and(Place::moves);
+        let mut moves = self.motion.moves() || glides;
+        if let Some(popup) = self.popup.as_mut().filter(|_| glides) {
+            // It belongs to the place where the card was.
+            popup.motion.leave();
+        }
         if let Some((since, from)) = self.returns {
             let back = (since.elapsed().as_secs_f32() / 0.18).min(1.0);
             self.pushed = from * (1.0 - back).powi(3);
@@ -377,7 +389,7 @@ impl Card {
             if popup.motion.is_gone() {
                 self.popup = None;
                 self.redraw();
-            } else if popup.motion.now().1 {
+            } else if popup.motion.moves() {
                 popup.show();
                 moves = true;
             }
@@ -387,11 +399,12 @@ impl Card {
 
     /// Some twenty times a second: what is under the pointer, and the end.
     fn tick(&mut self) {
-        let mut at = POINT::default();
-        // SAFETY: the out parameter outlives the call.
-        let _ = unsafe { GetCursorPos(&mut at) };
+        if let Some(place) = &mut self.place {
+            place.look();
+        }
+        let (at, corner) = (pointer(), self.corner());
         let size = self.canvas.whole();
-        let own = POINT { x: at.x - self.corner.x, y: at.y - self.corner.y };
+        let own = POINT { x: at.x - corner.x, y: at.y - corner.y };
         let over = (0..size.right).contains(&own.x) && (0..size.bottom).contains(&own.y);
         if let Some(popup) = &mut self.popup {
             popup.point(at);
@@ -422,9 +435,9 @@ impl Card {
             Some(Part::Picture) => self.act(Choice::Edit),
             Some(Part::Close) => self.motion.leave(),
             Some(Part::More) => {
-                let dots = self.area(Part::More);
+                let (dots, corner) = (self.area(Part::More), self.corner());
                 let gap = (8.0 * self.scale) as i32;
-                self.toggle_menu(POINT { x: self.corner.x + dots.right, y: self.corner.y + dots.top - gap });
+                self.toggle_menu(POINT { x: corner.x + dots.right, y: corner.y + dots.top - gap });
             }
             None => {}
         }
@@ -486,9 +499,7 @@ impl Card {
     }
 
     fn choose(&mut self) {
-        let mut at = POINT::default();
-        // SAFETY: the out parameter outlives the call.
-        let _ = unsafe { GetCursorPos(&mut at) };
+        let at = pointer();
         let Some(popup) = &mut self.popup else { return };
         if popup.motion.is_leaving() {
             return;
@@ -562,17 +573,18 @@ thread_local! {
     static OPEN: RefCell<Option<Card>> = const { RefCell::new(None) };
 }
 
-/// Shows the card in the lower right corner of `room` until it is done.
-pub(super) fn show(mut card: Card, room: RECT) {
+/// Shows the card in the corner of this screen until it is done.
+pub(super) fn show(mut card: Card, by: By) {
     super::forget_quit();
-    let gap = (16.0 * card.scale) as i32;
     let size = card.canvas.whole();
+    // Without the window it is the screen the pointer is on.
+    let Some(room) = Room::find(by).or_else(|| Room::find(By::Point(pointer()))) else { return };
     let hwnd = match sheet::open(w!("RewarpSnipCard"), Some(on_message)) {
         Ok(hwnd) => hwnd,
         Err(e) => return rewarp::log::warn("screenshot", &format!("no card: {e}")),
     };
     card.hwnd = hwnd;
-    card.corner = POINT { x: room.right - size.right - gap, y: room.bottom - size.bottom - gap };
+    card.place = Some(Place::new(by, room, (size.right, size.bottom)));
     card.motion = Motion::new();
     card.redraw();
     OPEN.set(Some(card));
@@ -608,6 +620,14 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, l
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_TIMER => {
             with_card(Card::tick);
+        }
+        WM_DISPLAYCHANGE => {
+            with_card(|card| {
+                if let Some(place) = &mut card.place {
+                    place.look_again();
+                }
+                card.show();
+            });
         }
         WM_LBUTTONDOWN => {
             // SAFETY: the window belongs to this thread.
@@ -738,12 +758,11 @@ mod tests {
     #[test]
     fn the_window_opens_and_can_be_closed() {
         for click in [false, true] {
-            let room = RECT { left: -9000, top: -9000, right: -8000, bottom: -8000 };
             let shown = std::thread::spawn(move || {
                 // What the frozen screen leaves behind.
                 // SAFETY: takes a number only.
                 unsafe { PostQuitMessage(0) };
-                show(card(ScreenshotCard::Minimal, 40, 40), room);
+                show(card(ScreenshotCard::Minimal, 40, 40), By::Nowhere);
             });
             while WINDOW.load(Ordering::Acquire) == 0 {
                 assert!(!shown.is_finished(), "it closed by itself");

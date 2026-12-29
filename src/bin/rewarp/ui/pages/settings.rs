@@ -88,7 +88,7 @@ fn meta(cat: SettingsCategory) -> PageMeta {
             "Clips",
             "Clip length, recording and playback.",
             if cfg!(feature = "auto-clips") { &["Saving", "Automatic clipping"] } else { &[] },
-            "clipping what to record desktop screen monitor display length post tail replay buffer duration aspect stretch countdown bookmark player autoplay reminder disabled",
+            "clipping what to record desktop screen monitor display length post tail replay buffer duration aspect stretch countdown bookmark player autoplay",
         ),
         C::Audio => (
             icons::AUDIO,
@@ -128,9 +128,9 @@ fn meta(cat: SettingsCategory) -> PageMeta {
         C::General => (
             icons::SETTINGS,
             "General",
-            "Startup and performance.",
+            "Startup, notifications and performance.",
             &[],
-            "general reset discord rich presence activity status startup windows boot close tour welcome eco performance limit memory ram cpu processor speed",
+            "general notifications notification reminder popup capture disabled turned on off reset discord rich presence activity status startup windows boot close tour welcome eco performance limit memory ram cpu processor speed",
         ),
         C::About => (
             icons::INFO,
@@ -379,15 +379,16 @@ fn page_body(ui: &mut Ui, state: &mut RewarpUiState, cat: SettingsCategory, tab:
         }
         (C::General, _) => {
             app::general(ui, state, now);
+            app::notifications(ui, state, now);
             performance::page(ui, state, now);
             app::setup(ui, state, now);
         }
     }
 }
 
-/// Sends the config now (toggles, dropdowns, buttons).
 pub(super) use screenshots::default_app_row as default_screenshot_app_row;
 
+/// Sends the config now (toggles, dropdowns, buttons).
 fn commit(state: &mut RewarpUiState, now_secs: f64) {
     state.push_config_update(now_secs);
 }

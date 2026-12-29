@@ -293,6 +293,24 @@ pub(super) fn general(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     });
 }
 
+/// The small cards in the corner of the screen. That of a screenshot has its
+/// settings on the page for screenshots.
+pub(super) fn notifications(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
+    card(ui, "Notifications", |ui| {
+        let replay = &mut state.snapshot.config.replay;
+        let mut changed = false;
+        let mut switch = |ui: &mut Ui, name, about, on| {
+            row(ui, name, tr_ui(about), |ui| changed |= ui.add(Toggle::new(on, color::ACCENT_DEFAULT)).changed());
+        };
+        switch(ui, "Reminder when capture is disabled", "Appears when you start a game.", &mut replay.remind);
+        divider(ui);
+        switch(ui, "Capture turned on or off", "Appears when you press the hotkey.", &mut replay.say_switched);
+        if changed {
+            commit(state, now);
+        }
+    });
+}
+
 pub(super) fn setup(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     card(ui, "Setup", |ui| {
         row(ui, "Run setup again", tr_ui("Opens the first-time setup again."), |ui| {

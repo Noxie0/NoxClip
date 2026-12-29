@@ -25,8 +25,8 @@ keeps running if the daemon restarts.
 | `requests` + `requests/` | Answers each `Request` from the UI: `clips`, `edits`, `settings`. |
 | `upkeep` | Every few seconds, whether a window is open or not: missing files, details in clip files, the backup shortly after every change, the Trash. Uses its own database connection; slow library work belongs here, never under the core lock. |
 | `games` | Reacts to foreground and pin changes, with a periodic check for closed windows. |
-| `reminder` | The card that says that capture is disabled when a game starts. |
-| `sheet` | Small floating windows drawn by us, for `reminder` and `snip`. |
+| `notice` | The card that says whether capture is on: when a game starts while it is disabled, and after the hotkey. |
+| `sheet`, `corner` | Small floating windows drawn by us, for `notice` and `snip`; the place of the cards in the lower right corner, one above the other, on the screen of the game. |
 | `lifecycle` | Wakes idle capture, audio and Discord workers on source or settings changes. Shutdown releases all waits. |
 | `hotkeys` | Registers the hotkeys with Windows (in games also with Shift and Ctrl held) and says when another program has one. The keyboard is never read; the window chooses hotkeys from its own messages. |
 | `talk_key` | Push to talk: looks at that one key, only while it is on and the microphone is recorded. |

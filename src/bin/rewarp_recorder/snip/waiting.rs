@@ -79,7 +79,7 @@ impl Number {
             return false;
         }
         let number = left.as_secs() + 1;
-        let moves = self.motion.now().1;
+        let moves = self.motion.moves();
         if number != self.shown {
             self.shown = number;
             let whole = self.canvas.whole();
@@ -89,7 +89,7 @@ impl Number {
         } else if !moves {
             return false;
         }
-        self.sheet.show(self.hwnd, self.at, self.motion.now().0);
+        self.sheet.show(self.hwnd, self.at, self.motion.draw());
         moves
     }
 }
