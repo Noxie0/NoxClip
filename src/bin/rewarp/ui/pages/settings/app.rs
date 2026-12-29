@@ -1,7 +1,6 @@
 //! Storage and General.
 
 use egui::{Ui, Vec2};
-use rewarp::config::AppLanguage;
 use rewarp::ipc::Request;
 use rewarp::library::Layout as Order;
 use rewarp::ui_kit::theme::{color, space};
@@ -212,22 +211,6 @@ fn startup_settings_open_only_when_enabling_did_not_take_effect() {
     assert!(!needs_windows(None, false));
 }
 
-/// Language picker, used in Settings and in setup.
-pub(in crate::ui::pages) fn language_dropdown(ui: &mut Ui, id: &str, width: f32, state: &mut RewarpUiState, now: f64) {
-    let lang = rewarp::i18n::spoken(state.snapshot.config.app.language);
-    kit::dropdown(ui, id, lang.label(), width, width, |ui| {
-        let mut picked = false;
-        for l in AppLanguage::ALL.into_iter().filter(|l| *l != AppLanguage::Windows) {
-            if kit::option(ui, l.label(), lang == l) {
-                state.snapshot.config.app.language = l;
-                commit(state, now);
-                picked = true;
-            }
-        }
-        picked
-    });
-}
-
 pub(super) fn discord_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     row(ui, "Show activity on Discord", tr_ui("Shows the game you're playing."), |ui| {
         if ui.add(Toggle::new(&mut state.snapshot.config.app.discord, color::ACCENT_DEFAULT)).changed() {
@@ -293,8 +276,6 @@ fn drive(ui: &mut Ui, state: &mut RewarpUiState) {
 
 pub(super) fn general(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     card(ui, "App", |ui| {
-        row(ui, "Language", "", |ui| language_dropdown(ui, "language", DD_W, state, now));
-        divider(ui);
         start_with_windows_row(ui, state, now);
         divider(ui);
         row(

@@ -42,7 +42,7 @@ who did not write it. Every point comes from a real bug or a rule of the app.
 ## Window
 
 - What is kept to draw faster is made anew when anything it depends on changes.
-- Empty lists, very long names, all three languages.
+- Empty lists, very long names.
 
 ## Virus scanners
 

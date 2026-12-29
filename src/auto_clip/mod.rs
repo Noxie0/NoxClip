@@ -101,7 +101,7 @@ impl Highlight {
         all.into_iter().chain((2..=5).map(Self::Multi)).find(|what| what.id() == id)
     }
 
-    /// The clip's name, in English (the key for the translations).
+    /// The clip's name.
     pub fn title(self) -> &'static str {
         match self {
             Self::Death => "Death",

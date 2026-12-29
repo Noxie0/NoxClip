@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 
 use rewarp::audio::{play, Chime};
 use rewarp::config::AppConfig;
-use rewarp::i18n::tr_dyn;
 use rewarp::library::StorageWarning;
 use rewarp::log;
 use rewarp::ring_buffer::{useful_parts, Footage, FootagePart};
@@ -74,7 +73,7 @@ const BUSY: &str = "Save already in progress";
 /// Shows that there is no clip. Pressing the key twice is no reason to.
 fn show_not_saved(core: &Core, why: &str) {
     if why != BUSY && hold(core).config.replay.saved_card {
-        snip::show_trouble(core, "Clip not saved", why);
+        snip::show_trouble("Clip not saved", why);
     }
 }
 
@@ -191,14 +190,11 @@ fn collect_footage(sink: &Arc<Mutex<PacketSink>>, window_secs: u32, wait: Durati
 }
 
 /// Says that a clip or screenshot could not be written, also while the window is
-/// closed, and what helps. `what` is in English, for `i18n`.
+/// closed, and what helps.
 pub(super) fn tell_not_saved(core: &Core, what: &str) {
-    let (language, folder) = {
-        let c = hold(core);
-        (c.config.app.language, PathBuf::from(&c.config.library.folder))
-    };
+    let folder = PathBuf::from(&hold(core).config.library.folder);
     let advice = StorageWarning::look(&folder, 0, false, 0).map_or("Check your clips folder in Storage settings.", StorageWarning::advice);
-    super::tray::notify(tr_dyn(language, what), tr_dyn(language, advice));
+    super::tray::notify(what, advice);
 }
 
 /// Writes each part as a file. One that fails does not stop the others.
@@ -233,7 +229,7 @@ fn write_clip(core: &Core, job: &ClipJob, parts: &[FootagePart], now: i64) {
         }
         (Some(file), None) if hold(core).config.replay.saved_card => {
             let picture = rewarp::library::thumb_path_for(&job.root, &file);
-            snip::show_saved_clip(core, file, picture);
+            snip::show_saved_clip(file, picture);
         }
         _ => {}
     }

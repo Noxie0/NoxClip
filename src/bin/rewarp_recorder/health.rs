@@ -149,7 +149,7 @@ pub(super) fn run_health(core: &Core, stop: &AtomicBool) {
                 rewarp::log::error("health", &format!("not recording for {PATIENCE} s: {why}"));
                 hold(core).push_event(format!("Not recording: {why}"));
                 play(Chime::Problem);
-                snip::show_trouble(core, "Not recording", why);
+                snip::show_trouble("Not recording", why);
                 tray::tell("Not recording", &format!("Clips cannot be saved now: {why}. Trying again."));
             }
             Some(News::Back(secs)) => {

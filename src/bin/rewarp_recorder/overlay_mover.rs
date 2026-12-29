@@ -8,9 +8,8 @@ use std::time::{Duration, Instant};
 use rewarp::audio::{play, Chime};
 use rewarp::borderless::has_screen_to_itself;
 use rewarp::canvas::{Canvas, Font, Rgb};
-use rewarp::config::{AppLanguage, OverlayMode, OverlaySettings, OverlaySpots};
+use rewarp::config::{OverlayMode, OverlaySettings, OverlaySpots};
 use rewarp::game_detector::is_window_alive;
-use rewarp::i18n::tr;
 use rewarp::stats::panel::{place_of, room_for, rows_of, size_in_pixels, Row, Values};
 use rewarp::ui_kit::theme::{color, rgb};
 use windows::core::w;
@@ -65,7 +64,7 @@ pub(super) fn key_pressed(core: &Core) {
     let game = hold(core).active_hwnd.filter(|game| is_in_front(*game));
     let Some(game) = game else {
         play(Chime::Problem);
-        return badge::show(core, Badge::NoGame);
+        return badge::show(Badge::NoGame);
     };
     if has_screen_to_itself() {
         play(Chime::Problem);
@@ -78,12 +77,12 @@ pub(super) fn key_pressed(core: &Core) {
 }
 
 fn run(core: &Core, game: isize) -> Result<(), String> {
-    let (overlay, language) = {
+    let overlay = {
         let c = hold(core);
-        (c.config.overlay.clone(), c.config.app.language)
+        c.config.overlay.clone()
     };
     let (area, scale) = area_of(HWND(game as *mut _)).ok_or("the game has no picture")?;
-    let mut mover = Mover::new(area, scale, overlay, language);
+    let mut mover = Mover::new(area, scale, overlay);
     let catcher = Catcher::open(area).map_err(|e| e.to_string())?;
     let mut windows = Windows::open().map_err(|e| e.to_string())?;
     windows.show(game, &mover, true)?;
@@ -195,7 +194,6 @@ struct Mover {
     scale: f32,
     /// Its mode is the one that is moved. The one shown over games stays.
     overlay: OverlaySettings,
-    language: AppLanguage,
     /// What each mode shows, in the order of [`OverlayMode::ALL`].
     rows: Vec<Vec<Row>>,
     /// The other modes are seen faintly.
@@ -207,16 +205,16 @@ struct Mover {
 }
 
 impl Mover {
-    fn new(area: RECT, scale: f32, overlay: OverlaySettings, language: AppLanguage) -> Self {
+    fn new(area: RECT, scale: f32, overlay: OverlaySettings) -> Self {
         let example = Values::example();
-        let rows = OverlayMode::ALL.map(|mode| rows_of(&OverlaySettings { mode, ..overlay.clone() }, &example, language)).into();
-        let bar = Bar::new(language, scale, area.right - area.left);
-        Self { area, scale, overlay, language, rows, others: false, held: None, at: POINT { x: i32::MIN, y: i32::MIN }, bar }
+        let rows = OverlayMode::ALL.map(|mode| rows_of(&OverlaySettings { mode, ..overlay.clone() }, &example)).into();
+        let bar = Bar::new(scale, area.right - area.left);
+        Self { area, scale, overlay, rows, others: false, held: None, at: POINT { x: i32::MIN, y: i32::MIN }, bar }
     }
 
     /// The game has another size now.
     fn fit(&mut self) {
-        self.bar = Bar::new(self.language, self.scale, self.area.right - self.area.left);
+        self.bar = Bar::new(self.scale, self.area.right - self.area.left);
     }
 
     fn rows(&self, mode: OverlayMode) -> &[Row] {
@@ -314,22 +312,21 @@ fn snap(near: i32, long: i32, lines: impl Iterator<Item = i32>, reach: i32) -> i
 struct Bar {
     size: (i32, i32),
     scale: f32,
-    language: AppLanguage,
     buttons: Vec<(Button, RECT)>,
     hint: RECT,
 }
 
 impl Bar {
     /// `room`: how wide the game is. In a small one the bar is smaller too.
-    fn new(language: AppLanguage, scale: f32, room: i32) -> Self {
-        let bar = Self::in_scale(language, scale);
+    fn new(scale: f32, room: i32) -> Self {
+        let bar = Self::in_scale(scale);
         if bar.size.0 <= room {
             return bar;
         }
-        Self::in_scale(language, scale * room as f32 / bar.size.0 as f32 * 0.95)
+        Self::in_scale(scale * room as f32 / bar.size.0 as f32 * 0.95)
     }
 
-    fn in_scale(language: AppLanguage, scale: f32) -> Self {
+    fn in_scale(scale: f32) -> Self {
         let px = |points: f32| (points * scale).round() as i32;
         let (font, small) = (Font::new(px(13.0)), Font::new(px(12.0)));
         let measure = |words: &str, font: &Font| Canvas::new(1, 1).map_or(0, |canvas| canvas.measure(words, font).0);
@@ -338,14 +335,14 @@ impl Bar {
             if !matches!(button, Button::Mode(_)) {
                 left += px(BETWEEN);
             }
-            let right = left + measure(tr(language, button.name()), &font) + px(BESIDE_WORDS) * 2;
+            let right = left + measure(button.name(), &font) + px(BESIDE_WORDS) * 2;
             buttons.push((button, RECT { left, top: px(PAD), right, bottom: px(PAD + BUTTON_H) }));
             left = right;
         }
-        let hint = measure(tr(language, HINT), &small) + px(PAD) * 2;
+        let hint = measure(HINT, &small) + px(PAD) * 2;
         let width = (left + px(PAD)).max(hint);
         let hint = RECT { left: 0, top: px(PAD + BUTTON_H), right: width, bottom: px(PAD + BUTTON_H + HINT_H) };
-        Self { size: (width, px(PAD * 1.5 + BUTTON_H + HINT_H)), scale, language, buttons, hint }
+        Self { size: (width, px(PAD * 1.5 + BUTTON_H + HINT_H)), scale, buttons, hint }
     }
 
     fn paint(&self, mode: OverlayMode, others: bool, over: Option<Button>) -> Result<Canvas, String> {
@@ -366,9 +363,9 @@ impl Bar {
             if let Some(back) = back {
                 canvas.fill(*place, 8.0 * self.scale, back, 1.0);
             }
-            canvas.write(tr(self.language, button.name()), &font, *place, how, ink);
+            canvas.write(button.name(), &font, *place, how, ink);
         }
-        canvas.write(tr(self.language, HINT), &small, self.hint, how, rgb(color::TEXT_MUTED));
+        canvas.write(HINT, &small, self.hint, how, rgb(color::TEXT_MUTED));
         Ok(canvas)
     }
 }
@@ -535,7 +532,7 @@ mod tests {
     const AREA: RECT = RECT { left: 100, top: 50, right: 2020, bottom: 1130 };
 
     fn mover(mode: OverlayMode) -> Mover {
-        Mover::new(AREA, 1.0, OverlaySettings { mode, ..Default::default() }, AppLanguage::English)
+        Mover::new(AREA, 1.0, OverlaySettings { mode, ..Default::default() })
     }
 
     fn inside(place: RECT, dx: i32, dy: i32) -> POINT {
@@ -597,13 +594,11 @@ mod tests {
 
     #[test]
     fn the_bar_does_not_cover_the_panel_and_fits() {
-        for language in [AppLanguage::English, AppLanguage::Deutsch, AppLanguage::Greek] {
-            let small = RECT { right: AREA.left + 640, bottom: AREA.top + 480, ..AREA };
-            for (area, scale) in [(AREA, 1.0), (AREA, 1.5), (small, 1.5)] {
-                let m = Mover::new(area, scale, OverlaySettings::default(), language);
-                assert!(m.bar.size.0 <= area.right - area.left, "{language:?} {scale}");
-                assert!(m.bar.buttons.windows(2).all(|two| two[0].1.right <= two[1].1.left));
-            }
+        let small = RECT { right: AREA.left + 640, bottom: AREA.top + 480, ..AREA };
+        for (area, scale) in [(AREA, 1.0), (AREA, 1.5), (small, 1.5)] {
+            let m = Mover::new(area, scale, OverlaySettings::default());
+            assert!(m.bar.size.0 <= area.right - area.left, "{scale}");
+            assert!(m.bar.buttons.windows(2).all(|two| two[0].1.right <= two[1].1.left));
         }
         let mut m = mover(OverlayMode::Advanced);
         let own = m.bar_at();
@@ -616,7 +611,7 @@ mod tests {
     #[test]
     fn a_custom_mode_without_rows_cannot_be_held() {
         let overlay = OverlaySettings { mode: OverlayMode::Custom, rows: Vec::new(), ..Default::default() };
-        let mut m = Mover::new(AREA, 1.0, overlay, AppLanguage::English);
+        let mut m = Mover::new(AREA, 1.0, overlay);
         m.point(POINT { x: AREA.left + 20, y: AREA.top + 20 });
         assert!(!m.press() && m.held.is_none());
     }
@@ -662,9 +657,9 @@ mod tests {
     #[ignore = "writes a picture to NOXCLIP_MOVER"]
     fn what_the_bar_looks_like() {
         let mut all = image::RgbImage::from_pixel(1100, 420, image::Rgb([70, 90, 80]));
-        for (i, language) in [AppLanguage::English, AppLanguage::Deutsch, AppLanguage::Greek].into_iter().enumerate() {
-            let bar = Bar::in_scale(language, 1.5);
-            let mut canvas = bar.paint(OverlayMode::Advanced, i == 1, Some(Button::Mode(OverlayMode::Custom))).unwrap();
+        for (i, others) in [false, true].into_iter().enumerate() {
+            let bar = Bar::in_scale(1.5);
+            let mut canvas = bar.paint(OverlayMode::Advanced, others, Some(Button::Mode(OverlayMode::Custom))).unwrap();
             for (n, p) in canvas.pixels().chunks_exact(4).enumerate() {
                 let (x, y) = (n as u32 % bar.size.0 as u32, n as u32 / bar.size.0 as u32);
                 if x + 20 < 1100 {

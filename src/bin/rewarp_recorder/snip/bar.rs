@@ -3,8 +3,6 @@
 //! below it in words what to do next.
 
 use rewarp::canvas::{Canvas, Font, Rgb};
-use rewarp::config::AppLanguage;
-use rewarp::i18n::tr;
 use rewarp::ui_kit::icons;
 use rewarp::ui_kit::theme::{color, rgb};
 use windows::Win32::Foundation::RECT;
@@ -207,7 +205,6 @@ pub(super) struct Bar {
     font: Font,
     small: Font,
     scale: f32,
-    lang: AppLanguage,
     groups: [&'static [Button]; 4],
     /// How wide the words of the buttons are, as in `groups`.
     words: Vec<i32>,
@@ -224,12 +221,12 @@ impl Bar {
     /// Width of a screen on which it has some room, in points.
     pub(super) const NEEDS: f32 = 900.0;
 
-    pub(super) fn new(scale: f32, lang: AppLanguage, small: bool) -> Self {
+    pub(super) fn new(scale: f32, small: bool) -> Self {
         let px = |points: f32| (points * scale).round() as i32;
         let font = Font::new(px(13.0));
         let groups = if small { SMALL } else { FULL };
         let words = Canvas::new(1, 1).map_or_else(|_| Vec::new(), |canvas| {
-            let wide = |b: &Button| if b.name().is_empty() { 0 } else { canvas.measure(tr(lang, b.name()), &font).0 };
+            let wide = |b: &Button| if b.name().is_empty() { 0 } else { canvas.measure(b.name(), &font).0 };
             // A menu keeps its width whatever is chosen in it.
             let widest = |of: &[Button]| of.iter().map(wide).max().unwrap_or(0);
             let of = |b: &Button| match b {
@@ -239,7 +236,7 @@ impl Bar {
             };
             groups.iter().copied().flatten().map(of).collect()
         });
-        Self { icons: Font::icons(px(ICON)), bold_icons: Font::bold_icons(px(ICON - 1.0)), arrow: Font::bold_icons(px(11.0)), font, small: Font::new(px(12.5)), scale, lang, groups, words }
+        Self { icons: Font::icons(px(ICON)), bold_icons: Font::bold_icons(px(ICON - 1.0)), arrow: Font::bold_icons(px(11.0)), font, small: Font::new(px(12.5)), scale, groups, words }
     }
 
     fn px(&self, points: f32) -> i32 {
@@ -348,7 +345,7 @@ impl Bar {
                 }
                 let ink = if lit || button.is_chosen(look) { TEXT } else { MUTED };
                 if let Button::Wait(secs) = button {
-                    let words = format!("{secs} {}", tr(self.lang, "seconds"));
+                    let words = format!("{secs} seconds");
                     on.write(&words, &self.font, RECT { left: place.left + self.px(12.0), ..place }, DT_LEFT | HOW, ink);
                 } else {
                     self.label(on, button, place, ink, button.is_chosen(look));
@@ -356,7 +353,7 @@ impl Bar {
             }
             return;
         }
-        let words = tr(self.lang, over.map_or_else(|| next_step(look), Button::about));
+        let words = over.map_or_else(|| next_step(look), Button::about);
         let wide = on.measure(words, &self.small).0 + self.px(24.0);
         let left = (screen.left + screen.right - wide) / 2;
         let top = parts.whole.bottom + self.px(HINT.0);
@@ -395,7 +392,7 @@ impl Bar {
         let there = RECT { left, right: left + self.px(ICON), ..place };
         on.write(icon, font, there, DT_CENTER | HOW, if chosen { ACCENT } else { ink });
         let word = RECT { left: there.right + self.px(BESIDE), ..place };
-        on.write(tr(self.lang, button.name()), &self.font, word, DT_LEFT | HOW, ink);
+        on.write(button.name(), &self.font, word, DT_LEFT | HOW, ink);
     }
 }
 
@@ -404,18 +401,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn everything_has_its_place_in_every_language() {
+    fn everything_has_its_place() {
         let screen = RECT { left: 100, top: 50, right: 2020, bottom: 1130 };
         let within = |a: &RECT, b: &RECT| a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom;
-        let langs = [(1.0, AppLanguage::English), (1.25, AppLanguage::Deutsch), (2.0, AppLanguage::Greek)];
-        for (scale, lang, small) in langs.iter().flat_map(|(s, l)| [(*s, *l, false), (*s, *l, true)]) {
-            let bar = Bar::new(scale, lang, small);
+        for (scale, small) in [1.0, 1.25, 2.0].into_iter().flat_map(|s| [(s, false), (s, true)]) {
+            let bar = Bar::new(scale, small);
             let parts = bar.parts(screen);
             assert_eq!((parts.buttons.len(), parts.grooves.len()), if small { (4, 0) } else { (8, 2) });
             assert!(parts.buttons.windows(2).all(|b| b[0].1.right <= b[1].1.left));
             assert!(parts.buttons.iter().all(|(_, b)| within(b, &parts.whole)));
             let wide = parts.whole.right - parts.whole.left;
-            assert!(wide as f32 <= (Bar::NEEDS - 20.0) * scale, "{lang:?} {wide}");
+            assert!(wide as f32 <= (Bar::NEEDS - 20.0) * scale, "{wide} at {scale}");
             // The line below fits into what is painted anew.
             let canvas = Canvas::new(1, 1).unwrap();
             let reach = bar.reach(screen);
@@ -424,8 +420,8 @@ mod tests {
                 assert!(within(&menu, &reach) && rows.iter().all(|(_, r)| within(r, &menu)));
             }
             for button in FULL.iter().chain(&SMALL).copied().flatten() {
-                let words = canvas.measure(tr(lang, button.about()), &bar.small).0 + bar.px(24.0);
-                assert!(words <= reach.right - reach.left, "{button:?} {lang:?}");
+                let words = canvas.measure(button.about(), &bar.small).0 + bar.px(24.0);
+                assert!(words <= reach.right - reach.left, "{button:?} at {scale}");
             }
         }
     }

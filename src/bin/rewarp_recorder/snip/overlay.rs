@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rewarp::canvas::{Canvas, Font};
-use rewarp::config::AppLanguage;
 use rewarp::screenshot::RawFrame;
 use rewarp::ui_kit::theme::{color, rgb};
 use windows::core::w;
@@ -67,7 +66,6 @@ pub(super) struct Overlay {
     ready: Canvas,
     font: Font,
     bar: Bar,
-    lang: AppLanguage,
     take: Take,
     /// The bar is in its small style.
     small: bool,
@@ -83,7 +81,7 @@ pub(super) struct Overlay {
 }
 
 impl Overlay {
-    pub(super) fn new(frozen: &RawFrame, choice: Choice, lang: AppLanguage, scale: f32) -> Result<Self, String> {
+    pub(super) fn new(frozen: &RawFrame, choice: Choice, scale: f32) -> Result<Self, String> {
         let (width, height) = (frozen.width as i32, frozen.height as i32);
         let (mut bright, mut dim) = (Canvas::new(width, height)?, Canvas::new(width, height)?);
         bright.pixels().copy_from_slice(&frozen.bgra);
@@ -96,8 +94,7 @@ impl Overlay {
             dim,
             ready: Canvas::new(width, height)?,
             font,
-            bar: Bar::new(scale, lang, false),
-            lang,
+            bar: Bar::new(scale, false),
             take: Take::Photo,
             small: false,
             open: None,
@@ -118,7 +115,7 @@ impl Overlay {
     }
 
     pub(super) fn in_style(mut self, small: bool) -> Self {
-        (self.small, self.bar) = (small, Bar::new(self.scale, self.lang, small));
+        (self.small, self.bar) = (small, Bar::new(self.scale, small));
         self
     }
 
@@ -138,7 +135,7 @@ impl Overlay {
         if scale != self.scale {
             self.scale = scale;
             self.font = Font::new((12.0 * scale).round() as i32);
-            self.bar = Bar::new(scale, self.lang, self.small);
+            self.bar = Bar::new(scale, self.small);
         }
     }
 
@@ -543,7 +540,7 @@ mod tests {
         let whole = RECT { left: 0, top: 0, right: SIZE.0, bottom: SIZE.1 };
         let frozen = RawFrame { width: SIZE.0 as u32, height: SIZE.1 as u32, bgra: vec![200; (SIZE.0 * SIZE.1 * 4) as usize] };
         let choice = Choice::new(whole, &[], vec![whole], POINT { x: 5, y: 5 });
-        Overlay::new(&frozen, choice, AppLanguage::English, 1.0).unwrap()
+        Overlay::new(&frozen, choice, 1.0).unwrap()
     }
 
     fn shade(o: &mut Overlay, x: i32, y: i32) -> [u8; 3] {
@@ -609,7 +606,7 @@ mod tests {
         let frozen = RawFrame { width: 3800, height: 300, bgra: vec![200; 3800 * 300 * 4] };
         let choice = Choice::new(whole, &[], vec![left, right], POINT { x: 5, y: 250 });
         // Opened on the small one of the two.
-        let mut o = Overlay::new(&frozen, choice, AppLanguage::English, 2.0).unwrap().with_scales(vec![(left, 1.0), (right, 2.0)]);
+        let mut o = Overlay::new(&frozen, choice, 2.0).unwrap().with_scales(vec![(left, 1.0), (right, 2.0)]);
         let wide = |o: &Overlay| { let p = o.bar.covers(o.choice.screen(), None)[0]; p.right - p.left };
         let small = wide(&o);
         o.choice.point(POINT { x: 2000, y: 250 });

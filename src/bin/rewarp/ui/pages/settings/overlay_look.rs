@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 use egui::epaint::Mesh;
 use egui::{Align2, Color32, ColorImage, CursorIcon, Id, Pos2, Rect, Rounding, Sense, Shape, Stroke, TextureHandle, TextureOptions, Ui, Vec2};
 use rewarp::config::{
-    AppLanguage, OverlayLook, OverlayMode, OverlayRow, OverlaySettings, OverlaySpots, OVERLAY_INK_RANGE, OVERLAY_ROUND_RANGE, OVERLAY_SIZE_RANGE,
+    OverlayLook, OverlayMode, OverlayRow, OverlaySettings, OverlaySpots, OVERLAY_INK_RANGE, OVERLAY_ROUND_RANGE, OVERLAY_SIZE_RANGE,
 };
 use rewarp::stats::panel::{place_of, room_for, rows_of, Picture, Values};
 use rewarp::ui_kit::theme::{color, radius, text};
@@ -79,7 +79,6 @@ pub(super) fn with_example(
     add: impl FnOnce(&mut Ui, &mut RewarpUiState, &mut OverlaySettings),
 ) {
     let mut overlay = state.snapshot.config.overlay.clone();
-    let language = state.snapshot.config.app.language;
     let name = if mode.is_some() { "overlay_example_custom" } else { "overlay_example" };
     // Drawn last, over the rest: it stays in sight while the page scrolls.
     let height_id = Id::new((name, "height"));
@@ -94,7 +93,7 @@ pub(super) fn with_example(
     over.painter().rect_filled(place, Rounding::ZERO, color::BG);
     let used = overlay.mode;
     overlay.mode = mode.unwrap_or(used);
-    card(&mut over, "", |ui| block(ui, |ui| example(ui, name, &mut overlay, language)));
+    card(&mut over, "", |ui| block(ui, |ui| example(ui, name, &mut overlay)));
     overlay.mode = used;
     let needed = over.min_rect().height();
     if (needed - height).abs() > 0.5 {
@@ -162,16 +161,15 @@ struct Made {
     mode: OverlayMode,
     rows: Vec<OverlayRow>,
     look: OverlayLook,
-    language: AppLanguage,
     scale: f32,
 }
 
 /// The panel over something like a game.
-fn example(ui: &mut Ui, name: &str, overlay: &mut OverlaySettings, language: AppLanguage) {
+fn example(ui: &mut Ui, name: &str, overlay: &mut OverlaySettings) {
     let (stage, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), EXAMPLE_TALL), Sense::hover());
     scene(ui, stage);
     ui.painter().rect_stroke(stage.expand(1.5), Rounding::same(radius::MD), Stroke::new(3.0_f32, color::SURFACE));
-    let rows = rows_of(overlay, &Values::example(), language);
+    let rows = rows_of(overlay, &Values::example());
     if rows.is_empty() {
         let words = tr_ui("Tick something to see it here.");
         ui.painter().text(stage.center(), Align2::CENTER_CENTER, words, text::body(), Color32::WHITE);
@@ -182,7 +180,7 @@ fn example(ui: &mut Ui, name: &str, overlay: &mut OverlaySettings, language: App
     // All of it has to be seen, however large it is.
     let fits = (stage.width() / (room.0 * size)).min(stage.height() / (room.1 * size));
     let scale = EXAMPLE_SCALE.min(fits * 0.96) * ui.ctx().pixels_per_point();
-    panel(ui, name, stage, overlay, language, scale);
+    panel(ui, name, stage, overlay, scale);
 }
 
 /// Something like a game, from dark to light, to see how the panel reads on both.
@@ -204,13 +202,13 @@ pub(super) fn scene(ui: &Ui, stage: Rect) {
 /// The panel in `stage`, where a hand can move it. That is the place of its mode
 /// from then on. `scale`: pixels for each point. Returns where it is and whether
 /// it is being held.
-pub(super) fn panel(ui: &Ui, name: &str, stage: Rect, overlay: &mut OverlaySettings, language: AppLanguage, scale: f32) -> Option<(Rect, bool)> {
+pub(super) fn panel(ui: &Ui, name: &str, stage: Rect, overlay: &mut OverlaySettings, scale: f32) -> Option<(Rect, bool)> {
     let dots = ui.ctx().pixels_per_point();
-    let made = Made { mode: overlay.mode, rows: overlay.rows.clone(), look: overlay.look.clone(), language, scale };
+    let made = Made { mode: overlay.mode, rows: overlay.rows.clone(), look: overlay.look.clone(), scale };
     let key = Id::new(name);
     let kept = ui.data(|d| d.get_temp::<(Made, TextureHandle)>(key)).filter(|(before, _)| *before == made);
     let (_, picture) = kept.or_else(|| {
-        let rows = rows_of(overlay, &Values::example(), language);
+        let rows = rows_of(overlay, &Values::example());
         if rows.is_empty() {
             return None;
         }
@@ -271,16 +269,5 @@ mod tests {
         overlay.spots.set(OverlayMode::Simple, [4, 5]);
         overlay.look = OverlayLook { size: 200, back: [1, 2, 3], ..Default::default() };
         assert_eq!(as_at_first(&overlay), before);
-    }
-
-    #[test]
-    fn the_words_are_translated() {
-        let words = [
-            "Appearance", "Move overlay", "Value color", "Label color", "Graph color", "Text opacity",
-            "Background", "Background color", "Background opacity", "Rounded corners", "Default appearance",
-        ];
-        for word in words {
-            assert_ne!(rewarp::i18n::tr_dyn(AppLanguage::Greek, word), word);
-        }
     }
 }

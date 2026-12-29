@@ -85,10 +85,7 @@ pub(super) fn screenshot_key(core: &Core) {
 /// After a quick screenshot: copied like any other. In a game the card is small
 /// and only there for a moment. It never takes the keyboard or the mouse.
 fn show_after(core: &Core, picture: RawFrame, path: PathBuf) {
-    let (lang, look) = {
-        let c = hold(core);
-        (c.config.app.language, c.config.screenshots.clone())
-    };
+    let look = hold(core).config.screenshots.clone();
     let png = std::fs::read(&path).unwrap_or_default();
     let copied = look.copy && copy_picture_to_clipboard(picture.width, picture.height, &picture.bgra, &png);
     if look.card == ScreenshotCard::Off || has_screen_to_itself() {
@@ -103,7 +100,7 @@ fn show_after(core: &Core, picture: RawFrame, path: PathBuf) {
     let (scale, room) = scale_at(at);
     let playing = in_game(core);
     let shape = if playing { ScreenshotCard::Minimal } else { look.card };
-    match card::Card::new(shape, picture, path, copied, lang, scale) {
+    match card::Card::new(shape, picture, path, copied, scale) {
         Ok(Some(card)) => {
             let card = if playing { card.brief() } else { card.stays(look.card_secs) };
             card::show(if look.save { card } else { card.unsaved(kept_in(core)) }, room);
@@ -114,8 +111,8 @@ fn show_after(core: &Core, picture: RawFrame, path: PathBuf) {
 }
 
 /// Shows in the corner that a clip was saved. Returns at once.
-pub(super) fn show_saved_clip(core: &Core, file: PathBuf, picture: PathBuf) {
-    show_card(core, move |lang, scale| {
+pub(super) fn show_saved_clip(file: PathBuf, picture: PathBuf) {
+    show_card(move |scale| {
         let frame = image::open(&picture).map(image::DynamicImage::into_rgba8).map_or_else(
             |_| RawFrame { width: 1, height: 1, bgra: vec![0, 0, 0, 255] },
             |mut picture| {
@@ -123,31 +120,29 @@ pub(super) fn show_saved_clip(core: &Core, file: PathBuf, picture: PathBuf) {
                 RawFrame { width: picture.width(), height: picture.height(), bgra: picture.into_raw() }
             },
         );
-        card::Card::for_clip(frame, file, lang, scale)
+        card::Card::for_clip(frame, file, scale)
     });
 }
 
 /// Shows in the corner that something went wrong. Returns at once.
-pub(super) fn show_trouble(core: &Core, said: &'static str, why: &str) {
+pub(super) fn show_trouble(said: &'static str, why: &str) {
     let why = why.to_owned();
-    show_card(core, move |lang, scale| card::Card::for_trouble(said, &why, lang, scale));
+    show_card(move |scale| card::Card::for_trouble(said, &why, scale));
 }
 
-fn show_card(core: &Core, make: impl FnOnce(rewarp::config::AppLanguage, f32) -> Result<card::Card, String> + Send + 'static) {
+fn show_card(make: impl FnOnce(f32) -> Result<card::Card, String> + Send + 'static) {
     // Nothing on the screen of whoever runs the tests, nor over the screenshot bar.
     if cfg!(test) || overlay::is_open() || has_screen_to_itself() {
         return;
     }
-    let shared = core.clone();
     let spawned = thread::Builder::new().name("card".into()).spawn(move || {
-        let lang = hold(&shared).config.app.language;
         let mut at = POINT::default();
         // SAFETY: the out parameter outlives the call.
         let _ = unsafe { GetCursorPos(&mut at) };
         let (scale, room) = scale_at(at);
         card::close();
         let shown = catching(|| {
-            card::show(make(lang, scale)?, room);
+            card::show(make(scale)?, room);
             Ok(())
         });
         if let Err(e) = shown {
@@ -208,9 +203,9 @@ enum Asked {
 fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String> {
     let asked = Instant::now();
     card::close();
-    let (lang, look, dir) = {
+    let (look, dir) = {
         let c = hold(core);
-        (c.config.app.language, c.config.screenshots.clone(), folder_for(&c.config))
+        (c.config.screenshots.clone(), folder_for(&c.config))
     };
     let all = all_screens();
     let frozen = capture_screens(all.left, all.top, all.right - all.left, all.bottom - all.top, look.pointer)?;
@@ -224,7 +219,7 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
     let scales = screens.iter().map(|r| (from_all(r), scale_at(middle(r)).0)).collect();
     let screens = screens.iter().map(from_all).collect();
     let choice = choice::Choice::new(from_all(&all), &windows, screens, POINT { x: at.x - all.left, y: at.y - all.top });
-    let overlay = overlay::Overlay::new(&frozen, choice, lang, scale_at(at).0)?.in_style(look.bar == SnipBar::Small).starting_with(chosen).with_scales(scales);
+    let overlay = overlay::Overlay::new(&frozen, choice, scale_at(at).0)?.in_style(look.bar == SnipBar::Small).starting_with(chosen).with_scales(scales);
     // SAFETY: only asks.
     let front = unsafe { GetForegroundWindow() };
     rewarp::log::info("screenshot", &format!("bar opens after {} ms", asked.elapsed().as_millis()));
@@ -254,7 +249,7 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
         if copied {
             play(Chime::Screenshot);
         }
-        let card = card::Card::for_words(picture, words, copied, lang, scale)?;
+        let card = card::Card::for_words(picture, words, copied, scale)?;
         return Ok(Asked::Made(card.map(|card| Made::Shot(card, room))));
     }
     let path = save_shot(core, &dir, &screenshot_file_name(DESKTOP, local_time_now()), &picture)?;
@@ -276,7 +271,7 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
         drop_or_keep(core, &path, copied);
         return Ok(Asked::Made(None));
     }
-    let card = card::Card::new(look.card, picture, path, copied, lang, scale)?.map(|card| card.stays(look.card_secs));
+    let card = card::Card::new(look.card, picture, path, copied, scale)?.map(|card| card.stays(look.card_secs));
     let card = card.map(|card| if look.save { card } else { card.unsaved(kept_in(core)) });
     Ok(Asked::Made(card.map(|card| Made::Shot(card, room))))
 }
@@ -442,7 +437,6 @@ fn seen(hwnd: HWND) -> Option<RECT> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rewarp::config::AppLanguage;
 
     #[test]
     fn films_have_even_sides_and_stay_on_their_screen() {
@@ -490,7 +484,7 @@ mod tests {
                 choice.press(POINT { x: 300, y: 200 });
                 choice.point(POINT { x: 1000, y: 640 });
             }
-            let mut overlay = overlay::Overlay::new(&frame, choice, AppLanguage::English, scale).unwrap();
+            let mut overlay = overlay::Overlay::new(&frame, choice, scale).unwrap();
             if name == "large" {
                 overlay = overlay.in_style(true);
                 overlay.open_menu(bar::Menu::Kind);
@@ -503,7 +497,7 @@ mod tests {
         }
         for (look, scale) in [(ScreenshotCard::Picture, 1.0), (ScreenshotCard::Minimal, 1.0), (ScreenshotCard::Picture, 1.5)] {
             let part = cut(&frame, whole);
-            let mut card = card::Card::new(look, part, PathBuf::new(), true, AppLanguage::English, scale).unwrap().unwrap();
+            let mut card = card::Card::new(look, part, PathBuf::new(), true, scale).unwrap().unwrap();
             save_png(&dir.join(format!("card_{look:?}_{scale}.png")), card.picture()).unwrap();
             save_png(&dir.join(format!("sheet_{look:?}_{scale}.png")), on_grey(card.sheet_picture())).unwrap();
         }
@@ -516,9 +510,9 @@ mod tests {
         let dir = PathBuf::from(std::env::var("REWARP_DUMP_DIR").unwrap());
         let bgra = (0..320 * 180).flat_map(|i| [(i % 320 / 2) as u8, 90, (i / 320) as u8, 255]).collect();
         let frame = RawFrame { width: 320, height: 180, bgra };
-        let mut saved = card::Card::for_clip(frame, PathBuf::new(), AppLanguage::English, 1.5).unwrap();
+        let mut saved = card::Card::for_clip(frame, PathBuf::new(), 1.5).unwrap();
         save_png(&dir.join("clip_saved.png"), on_grey(saved.sheet_picture())).unwrap();
-        let mut trouble = card::Card::for_trouble("Not recording", "the encoder of the graphics card is not available", AppLanguage::English, 1.5).unwrap();
+        let mut trouble = card::Card::for_trouble("Not recording", "the encoder of the graphics card is not available", 1.5).unwrap();
         save_png(&dir.join("clip_trouble.png"), on_grey(trouble.sheet_picture())).unwrap();
     }
 

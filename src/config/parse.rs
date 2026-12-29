@@ -129,6 +129,15 @@ mod tests {
         assert_eq!(cfg, expected);
     }
 
+    /// Rewarp was in German and Greek too for a while.
+    #[test]
+    fn a_language_from_before_costs_nothing() {
+        let old = "app.language = \"Greek\"\napp.welcomed = true\nkeys.save_clip = \"F1\"";
+        let cfg = toml(old);
+        assert!(cfg.app.welcomed && cfg.keys.save_clip == "F1");
+        assert!(!serde_json::to_string(&cfg).unwrap().contains("Greek"));
+    }
+
     #[test]
     fn a_bitrate_from_before_there_was_a_maximum() {
         let bitrates = |text: &str| {

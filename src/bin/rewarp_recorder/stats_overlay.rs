@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rewarp::borderless;
-use rewarp::config::{AppLanguage, OverlayLook, OverlayMode, OverlaySettings};
+use rewarp::config::{OverlayLook, OverlayMode, OverlaySettings};
 use rewarp::game_detector::{is_listed, resolve_pid_exe_name, shown_pid};
 use rewarp::stats::panel::{needs_of, place_of, room_for, rows_of, time_now, Needs, Picture, Row, Values};
 use rewarp::stats::{memory_of, Meter};
@@ -92,9 +92,9 @@ pub(super) fn run(core: &Core, stop: &AtomicBool) {
     let mut switch = Switch::default();
     let mut program = Program::default();
     while !stopped(stop) {
-        let (settings, language, game, name) = {
+        let (settings, game, name) = {
             let c = hold(core);
-            (c.config.overlay.clone(), c.config.app.language, c.active_hwnd, c.active_game.clone())
+            (c.config.overlay.clone(), c.active_hwnd, c.active_game.clone())
         };
         let game = game.filter(|game| settings.on && is_in_front(*game));
         let game = game.filter(|game| !program.is_excluded(*game, name.as_deref(), &settings.excluded));
@@ -102,7 +102,7 @@ pub(super) fn run(core: &Core, stop: &AtomicBool) {
             switch.look(core, game);
         }
         match (game, &mut shown) {
-            (Some(game), Some(panel)) => panel.look(game, &settings, language),
+            (Some(game), Some(panel)) => panel.look(game, &settings),
             (Some(_), None) => match Shown::open() {
                 Ok(panel) => shown = Some(panel),
                 Err(e) => {
@@ -156,7 +156,7 @@ impl Shown {
         })
     }
 
-    fn look(&mut self, game: isize, settings: &OverlaySettings, language: AppLanguage) {
+    fn look(&mut self, game: isize, settings: &OverlaySettings) {
         self.hidden_since = None;
         if self.mode != Some(settings.mode) {
             (self.mode, self.read_at) = (Some(settings.mode), None);
@@ -180,7 +180,7 @@ impl Shown {
                 size: size_of(game).map(|(w, h)| (w as i32, h as i32)),
                 time: time_now(),
             };
-            self.rows = rows_of(settings, &values, language);
+            self.rows = rows_of(settings, &values);
         }
         // The user may have ticked nothing at all.
         if self.rows.is_empty() {
@@ -347,7 +347,7 @@ mod tests {
             for mode in OverlayMode::ALL {
                 for place in rewarp::config::OverlayPlace::ALL {
                     (settings.mode, settings.place) = (mode, place);
-                    shown.look(game.0 as isize, &settings, AppLanguage::English);
+                    shown.look(game.0 as isize, &settings);
                     let mut at = RECT::default();
                     GetWindowRect(shown.window.hwnd, &mut at).unwrap();
                     assert!(IsWindowVisible(shown.window.hwnd).as_bool());
@@ -361,7 +361,7 @@ mod tests {
             for _ in 0..30 {
                 thread::sleep(LOOK_EVERY);
                 let began = Instant::now();
-                shown.look(game.0 as isize, &settings, AppLanguage::English);
+                shown.look(game.0 as isize, &settings);
                 slowest = slowest.max(began.elapsed());
             }
             println!("slowest look {slowest:?}\n{:#?}", shown.rows);

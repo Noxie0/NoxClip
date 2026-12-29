@@ -7,8 +7,6 @@ use std::time::{Duration, Instant};
 
 use rewarp::borderless::has_screen_to_itself;
 use rewarp::canvas::{Canvas, Font, Rgb};
-use rewarp::config::AppLanguage;
-use rewarp::i18n::tr;
 use rewarp::ui_kit::icons;
 use rewarp::ui_kit::theme::{color, rgb};
 use windows::core::w;
@@ -21,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::scale_at;
 use super::sheet::{self, Motion, Sheet};
-use crate::core::{hold, Core};
+use crate::core::hold;
 use crate::lifecycle::catching;
 
 /// In points.
@@ -63,8 +61,8 @@ impl Badge {
         }
     }
 
-    fn words(self, language: AppLanguage) -> String {
-        let words = tr(language, self.look().2);
+    fn words(self) -> String {
+        let words = self.look().2;
         match self {
             Self::BenchmarkSaved(fps) => format!("{words}  ·  {fps} FPS"),
             _ => words.to_owned(),
@@ -74,22 +72,21 @@ impl Badge {
 
 /// What is shown next, and whether there is a thread that shows it.
 struct Shown {
-    next: Option<(Badge, AppLanguage)>,
+    next: Option<Badge>,
     runs: bool,
 }
 
 static SHOWN: Mutex<Shown> = Mutex::new(Shown { next: None, runs: false });
 
 /// Returns at once. A newer one takes the place of the last.
-pub(crate) fn show(core: &Core, badge: Badge) {
+pub(crate) fn show(badge: Badge) {
     // Nothing on the screen of whoever runs the tests, and nothing that throws
     // a game out of its full screen.
     if cfg!(test) || has_screen_to_itself() {
         return;
     }
-    let language = hold(core).config.app.language;
     let mut shown = hold(&SHOWN);
-    shown.next = Some((badge, language));
+    shown.next = Some(badge);
     if shown.runs {
         return;
     }
@@ -127,12 +124,12 @@ fn run() -> Result<(), String> {
     loop {
         let next = hold(&SHOWN).next.take();
         let is_new = next.is_some();
-        if let Some((badge, language)) = next {
+        if let Some(badge) = next {
             if motion.is_leaving() {
                 motion = Motion::new();
             }
             since = Instant::now();
-            let (sheet, width) = draw(badge, language, scale)?;
+            let (sheet, width) = draw(badge, scale)?;
             picture = Some((sheet, POINT { x: place.x - width / 2, y: place.y }));
         }
         if since.elapsed() >= STAYS {
@@ -166,18 +163,18 @@ fn where_to() -> (f32, POINT) {
 }
 
 /// The picture, and how wide it is without its shadow.
-fn draw(badge: Badge, language: AppLanguage, scale: f32) -> Result<(Sheet, i32), String> {
-    let (mut canvas, round) = paint(badge, language, scale)?;
+fn draw(badge: Badge, scale: f32) -> Result<(Sheet, i32), String> {
+    let (mut canvas, round) = paint(badge, scale)?;
     let whole = canvas.whole();
     let mut sheet = Sheet::new(whole.right, whole.bottom, round, scale)?;
     sheet.take(&mut canvas);
     Ok((sheet, whole.right))
 }
 
-fn paint(badge: Badge, language: AppLanguage, scale: f32) -> Result<(Canvas, f32), String> {
+fn paint(badge: Badge, scale: f32) -> Result<(Canvas, f32), String> {
     let px = |points: f32| (points * scale).round() as i32;
     let (icon, ink, _) = badge.look();
-    let (words, font) = (badge.words(language), Font::new(px(14.0)));
+    let (words, font) = (badge.words(), Font::new(px(14.0)));
     let wide = Canvas::new(1, 1)?.measure(&words, &font).0;
     let (width, height) = (px(PAD * 2.0 + ICON + BESIDE) + wide + 2, px(HEIGHT));
     let mut canvas = Canvas::new(width, height)?;
@@ -228,14 +225,8 @@ mod tests {
     ];
 
     #[test]
-    fn every_badge_is_translated() {
-        for badge in ALL {
-            let english = badge.words(AppLanguage::English);
-            for language in [AppLanguage::Deutsch, AppLanguage::Greek] {
-                assert_ne!(badge.words(language), english, "{badge:?}");
-            }
-        }
-        assert_eq!(Badge::BenchmarkSaved(144).words(AppLanguage::English), "Benchmark saved  ·  144 FPS");
+    fn a_saved_benchmark_says_its_frame_rate() {
+        assert_eq!(Badge::BenchmarkSaved(144).words(), "Benchmark saved  ·  144 FPS");
     }
 
     #[test]
@@ -244,7 +235,7 @@ mod tests {
         let off = Badge::MicrophoneOff.look();
         assert!(on.0 != off.0 && on.1 != off.1);
         for badge in ALL {
-            let (mut canvas, _) = paint(badge, AppLanguage::English, 1.0).unwrap();
+            let (mut canvas, _) = paint(badge, 1.0).unwrap();
             let [r, g, b] = badge.look().1;
             assert!(canvas.pixels().chunks_exact(4).any(|p| p[..3] == [b, g, r]), "no icon: {badge:?}");
         }
@@ -256,7 +247,7 @@ mod tests {
     fn what_they_look_like() {
         let mut all = image::RgbImage::from_pixel(700, 9 * 90, image::Rgb([70, 90, 80]));
         for (i, badge) in ALL.into_iter().enumerate() {
-            let (mut canvas, _) = paint(badge, AppLanguage::English, 1.5).unwrap();
+            let (mut canvas, _) = paint(badge, 1.5).unwrap();
             let whole = canvas.whole();
             for (n, p) in canvas.pixels().chunks_exact(4).enumerate() {
                 let (x, y) = (n as u32 % whole.right as u32, n as u32 / whole.right as u32);

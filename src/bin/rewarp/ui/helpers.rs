@@ -2,20 +2,11 @@
 
 use crate::state::RewarpUiState;
 use eframe::egui::{text::LayoutJob, Color32, FontId, Painter};
-use rewarp::config::AppLanguage;
-use std::cell::Cell;
 
-thread_local! {
-    static LANGUAGE: Cell<AppLanguage> = const { Cell::new(AppLanguage::English) };
-}
-
-pub fn set_language(language: AppLanguage) {
-    LANGUAGE.set(language);
-}
-
-/// The text in the chosen language, English when it is not in the list.
+/// Every text of the window goes through here. Rewarp is in English only for
+/// now; with more languages this is the one place that has to know.
 pub fn tr_ui(s: &str) -> &str {
-    rewarp::i18n::tr_dyn(LANGUAGE.get(), s)
+    s
 }
 
 /// Leaves out the number in made-up names: `Valorant Clip 1797599276_749`

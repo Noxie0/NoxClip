@@ -19,7 +19,7 @@ mod video;
 mod views;
 
 pub use app_tracks::{app_name, same_app, AppNames, APP_TRACKS};
-pub use choices::{AppLanguage, AutoKeep, EcoMode, Hotkey, OverlayItem, OverlayMode, OverlayPlace, ScreenshotCard, SnipBar, UiSound};
+pub use choices::{AutoKeep, EcoMode, Hotkey, OverlayItem, OverlayMode, OverlayPlace, ScreenshotCard, SnipBar, UiSound};
 pub use clip_length::ClipLength;
 pub use encoder_load::fits_encode_budget;
 pub use normalize::{normalize_loaded_config, OVERLAY_INK_RANGE, OVERLAY_MARGIN_RANGE, OVERLAY_ROUND_RANGE, OVERLAY_SIZE_RANGE, QP_RANGE};

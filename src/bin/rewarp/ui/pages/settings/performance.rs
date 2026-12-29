@@ -57,10 +57,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn the_words_are_translated() {
-        let words = ["Instant replay memory limit", "Editor memory limit", "CPU limit for editing and exports", "Doesn't affect recording."];
-        assert!(words.iter().all(|w| rewarp::i18n::tr_dyn(rewarp::config::AppLanguage::Deutsch, w) != *w));
-    }
 }

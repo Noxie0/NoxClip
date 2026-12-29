@@ -41,10 +41,7 @@ fn is_problem(msg: &str) -> bool {
     const STARTS: [&str; 12] = [
         "Windows uses", "Hotkey already", "Saved, but not", "Could", "Failed", "Nothing was", "Cannot", "Can't", "No ", "Edits only", "Already", "Error",
     ];
-    // Those of the window itself are in its language.
-    const WITHIN: [&str; 14] = [
-        "failed", "cannot", "could not", "couldn't", "is in use", "there is no", "kein text", "konnte", "kann nicht", "wird gerade", "fehlgeschlagen", "es gibt kein", "δεν ", "απέτυχ",
-    ];
+    const WITHIN: [&str; 6] = ["failed", "cannot", "could not", "couldn't", "is in use", "there is no"];
     let small = msg.to_lowercase();
     STARTS.iter().any(|s| msg.starts_with(s)) || WITHIN.iter().any(|w| small.contains(w))
 }
@@ -241,7 +238,7 @@ mod tests {
     fn failures_are_told_from_successes() {
         assert!(is_problem("Could not compress: disk full"));
         assert!(is_problem("Copied 3 clips, 1 failed"));
-        for msg in ["Hotkey already in use", "This picture cannot be read", "The clipboard is in use", "Dieses Bild kann nicht gelesen werden", "Δεν βρέθηκε κείμενο"] {
+        for msg in ["Hotkey already in use", "This picture cannot be read", "The clipboard is in use"] {
             assert!(is_problem(msg), "{msg}");
         }
         assert!(!is_problem("Clip deleted"));

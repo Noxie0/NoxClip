@@ -204,15 +204,4 @@ mod tests {
         overlay.rows.iter_mut().for_each(|row| row.on = false);
         with_ui(|ui| list(ui, &mut overlay));
     }
-
-    #[test]
-    fn the_words_are_translated() {
-        let words = [
-            "Custom mode", "What it shows", "Default selection", "Same as the others", "In use", "Use this mode", "GPU temp", "GPU clock", "GPU power",
-            "GPU fan", "CPU temp", "CPU clock", "CPU power", "Frame time graph", "Shows what you choose under Custom.",
-        ];
-        for word in words {
-            assert_ne!(rewarp::i18n::tr_dyn(rewarp::config::AppLanguage::Greek, word), word);
-        }
-    }
 }

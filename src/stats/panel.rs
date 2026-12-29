@@ -9,7 +9,7 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use super::link::Frames;
 use super::{Card, Details, Fan, Memory, Reading};
 use crate::canvas::{Canvas, Font, Rgb};
-use crate::config::{AppLanguage, OverlayItem, OverlayLook, OverlayMode, OverlayPlace, OverlaySettings, OverlaySpots};
+use crate::config::{OverlayItem, OverlayLook, OverlayMode, OverlayPlace, OverlaySettings, OverlaySpots};
 
 /// In points.
 const LINE: f32 = 20.0;
@@ -178,14 +178,14 @@ pub fn needs_of(settings: &OverlaySettings) -> Needs {
 }
 
 /// Everything the panel shows, from top to bottom.
-pub fn rows_of(settings: &OverlaySettings, now: &Values, language: AppLanguage) -> Vec<Row> {
+pub fn rows_of(settings: &OverlaySettings, now: &Values) -> Vec<Row> {
     if settings.mode != OverlayMode::Custom {
-        return lines_of(settings.mode, now, language).into_iter().map(|line| Row { line, size: 1.0, ink: None, wide: 0.0 }).collect();
+        return lines_of(settings.mode, now).into_iter().map(|line| Row { line, size: 1.0, ink: None, wide: 0.0 }).collect();
     }
     let ticked = settings.rows.iter().filter(|row| row.on);
     ticked
         .map(|row| {
-            let name = if row.name { crate::i18n::tr_dyn(language, row.item.label()) } else { "" };
+            let name = if row.name { row.item.label() } else { "" };
             let size = row.size as f32 / 100.0;
             let (line, wide) = match value_of(row.item, now) {
                 Some((value, longest)) => {
@@ -270,9 +270,9 @@ fn frame_time(frames: Option<&Frames>) -> String {
     frames.filter(|f| f.fps > 0.0).map_or_else(|| UNKNOWN.to_owned(), |f| format!("{:.1} ms", 1_000.0 / f.fps))
 }
 
-fn lines_of(mode: OverlayMode, now: &Values, language: AppLanguage) -> Vec<Line> {
+fn lines_of(mode: OverlayMode, now: &Values) -> Vec<Line> {
     let one = |name: &str, value: String| {
-        Line::Words { name: crate::i18n::tr_dyn(language, name).to_owned(), first: value, second: None }
+        Line::Words { name: name.to_owned(), first: value, second: None }
     };
     let two = |name: &str, first: String, second: String| Line::Words { name: name.to_owned(), first, second: Some(second) };
     let frames = now.frames.as_ref();
@@ -502,7 +502,6 @@ mod tests {
     use crate::config::OverlayRow;
 
     const GB: u64 = 1 << 30;
-    const LANGUAGES: [AppLanguage; 3] = [AppLanguage::English, AppLanguage::Deutsch, AppLanguage::Greek];
 
     fn values() -> Values {
         Values::example()
@@ -513,7 +512,7 @@ mod tests {
             Line::Words { name, first, second } => format!("{name} {first} {}", second.clone().unwrap_or_default()).trim().to_owned(),
             Line::Graph(_) => "(graph)".to_owned(),
         };
-        lines_of(mode, values, AppLanguage::English).iter().map(words).collect()
+        lines_of(mode, values).iter().map(words).collect()
     }
 
     #[test]
@@ -542,16 +541,16 @@ mod tests {
         settings.rows[1].name = false;
         settings.rows[2].size = 200;
         settings.rows[4].on = false;
-        let rows = rows_of(&settings, &values(), AppLanguage::English);
+        let rows = rows_of(&settings, &values());
         let words = |name: &str, first: &str| Line::Words { name: name.into(), first: first.into(), second: None };
         assert_eq!(rows.iter().map(|row| row.line.clone()).take(3).collect::<Vec<_>>(), [words("Time", "9:05"), words("", "34%"), words("FPS", "144")]);
         assert!(rows.len() == 4 && matches!(rows[3].line, Line::Graph(_)));
         assert_eq!(rows[2].height(), rows[0].height() * 2.0);
         // It keeps its size whatever the values are.
-        let empty = rows_of(&settings, &Values::default(), AppLanguage::English);
+        let empty = rows_of(&settings, &Values::default());
         assert_eq!(room_for(settings.mode, &rows), room_for(settings.mode, &empty));
         assert_eq!(empty[1].line, words("", UNKNOWN));
-        assert!(rows_of(&custom(&[]), &values(), AppLanguage::English).is_empty());
+        assert!(rows_of(&custom(&[]), &values()).is_empty());
     }
 
     #[test]
@@ -628,7 +627,7 @@ mod tests {
     }
 
     fn drawn_with(settings: &OverlaySettings) -> (usize, Vec<[u8; 4]>) {
-        let rows = rows_of(settings, &values(), AppLanguage::English);
+        let rows = rows_of(settings, &values());
         let mut picture = Picture::new(room_for(settings.mode, &rows), 1.0).unwrap();
         picture.draw(&rows, &settings.look);
         (picture.size().0 as usize, picture.pixels().chunks_exact(4).map(|p| p.try_into().unwrap()).collect())
@@ -694,24 +693,22 @@ mod tests {
         let picture = Picture::new((10.0, 10.0), 1.0).unwrap();
         let font = Font::new(LETTERS as i32);
         let wide = |words: &str| if words.is_empty() { 0.0 } else { picture.canvas.measure(words, &font).0 as f32 + 5.0 };
-        for language in LANGUAGES {
-            let mut settings = custom(&OverlayItem::ALL);
-            for row in rows_of(&settings, &most, language) {
-                let Line::Words { name, first, .. } = &row.line else { continue };
-                assert!(wide(name) + wide(first) <= row.wide + 5.0, "{language:?}: {name} {first}");
-            }
-            settings.rows.iter_mut().for_each(|row| (row.size, row.name) = (200, false));
-            assert!(rows_of(&settings, &most, language).iter().all(|row| row.wide > 0.0));
+        let mut settings = custom(&OverlayItem::ALL);
+        for row in rows_of(&settings, &most) {
+            let Line::Words { name, first, .. } = &row.line else { continue };
+            assert!(wide(name) + wide(first) <= row.wide + 5.0, "{name} {first}");
         }
-        for (mode, language) in [OverlayMode::Simple, OverlayMode::Advanced, OverlayMode::Expanded].into_iter().flat_map(|mode| LANGUAGES.map(|language| (mode, language))) {
+        settings.rows.iter_mut().for_each(|row| (row.size, row.name) = (200, false));
+        assert!(rows_of(&settings, &most).iter().all(|row| row.wide > 0.0));
+        for mode in [OverlayMode::Simple, OverlayMode::Advanced, OverlayMode::Expanded] {
             let room = width_of(mode) - PAD * 2.0;
-            for line in lines_of(mode, &most, language) {
+            for line in lines_of(mode, &most) {
                 let Line::Words { name, first, second } = line else { continue };
                 let taken = second.as_ref().map_or(0.0, |second| {
                     assert!(wide(second) <= SECOND, "{second}");
                     SECOND
                 });
-                assert!(wide(&name) + wide(&first) + taken <= room + 5.0, "{language:?}: {name} {first} {second:?}");
+                assert!(wide(&name) + wide(&first) + taken <= room + 5.0, "{name} {first} {second:?}");
             }
         }
     }
@@ -726,7 +723,7 @@ mod tests {
                 settings.mode = mode;
                 (settings.rows[1].size, settings.rows[1].name) = (220, false);
                 (settings.rows[2].color, settings.rows[3].color) = (Some([250, 179, 135]), Some([166, 227, 161]));
-                let rows = rows_of(&settings, &values(), AppLanguage::English);
+                let rows = rows_of(&settings, &values());
                 let mut picture = Picture::new(room_for(mode, &rows), 1.5).unwrap();
                 picture.draw(&rows, &settings.look);
                 let (width, height) = picture.size();

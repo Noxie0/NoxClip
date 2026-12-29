@@ -42,9 +42,8 @@ pub mod self_update;
 pub mod updater;
 pub mod upload;
 
-// Look and language.
+// Look.
 pub mod app_icon;
-pub mod i18n;
 pub mod ui_kit;
 
 // Windows and the PC.

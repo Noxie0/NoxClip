@@ -64,30 +64,27 @@ pub(super) struct Status {
     pub(super) replay: bool,
     pub(super) save_key: String,
     pub(super) record_key: String,
-    pub(super) language: rewarp::config::AppLanguage,
 }
 
 impl Status {
     pub(super) fn of(g: &DaemonCore) -> Self {
         let cfg = &g.config;
-        let language = cfg.app.language;
-        let tr = |t| rewarp::i18n::tr(language, t);
         let recording = g.recording_active.load(Ordering::Relaxed);
         let desktop = g.records_desktop();
         let (text, light) = if recording {
             let start = g.recording_started_at_secs.load(Ordering::Relaxed) as i64;
             let secs = (unix_now_secs() - start).max(0);
-            (format!("{} {:02}:{:02}", tr("Recording"), secs / 60, secs % 60), color::RECORD)
+            (format!("Recording {:02}:{:02}", secs / 60, secs % 60), color::RECORD)
         } else if !cfg.replay.on {
-            (tr("Replay is off").to_owned(), color::WARNING)
+            ("Replay is off".to_owned(), color::WARNING)
         } else if health() == Health::Broken {
-            (tr("Not recording").to_owned(), color::DANGER)
+            ("Not recording".to_owned(), color::DANGER)
         } else if let Some(game) = g.recorded_game() {
             (game.to_owned(), color::ACCENT_DEFAULT)
         } else if desktop {
-            (tr("Capturing desktop").to_owned(), color::ACCENT_DEFAULT)
+            ("Capturing desktop".to_owned(), color::ACCENT_DEFAULT)
         } else {
-            (tr("No game detected").to_owned(), color::TEXT_DIM)
+            ("No game detected".to_owned(), color::TEXT_DIM)
         };
         let key = |k: &str| if k.is_empty() { String::new() } else { rewarp::win_ffi::hotkey_display_label(k) };
         Self {
@@ -97,15 +94,14 @@ impl Status {
             replay: cfg.replay.on,
             save_key: key(&cfg.keys.save_clip),
             record_key: key(&cfg.keys.record),
-            language,
         }
     }
 
     fn rows(&self) -> Vec<Row> {
-        let item = |action, sign, text: &'static str, key: &str, enabled, switch| Row::Item {
+        let item = |action, sign, text: &str, key: &str, enabled, switch| Row::Item {
             action,
             sign,
-            text: rewarp::i18n::tr(self.language, text).to_owned(),
+            text: text.to_owned(),
             key: key.to_owned(),
             enabled,
             switch,
@@ -496,20 +492,18 @@ mod tests {
     #[ignore]
     fn menu_picture() {
         let out = std::env::var("REWARP_MENU_PNG").expect("REWARP_MENU_PNG");
-        let status = |text: &str, light, recording, replay, language| Status {
+        let status = |text: &str, light, recording, replay| Status {
             text: text.into(),
             light,
             recording,
             replay,
             save_key: "F8".into(),
             record_key: "Alt+F9".into(),
-            language,
         };
-        use rewarp::config::AppLanguage::*;
         let menus = [
-            status("Valorant", color::ACCENT_DEFAULT, false, true, English),
-            status("Recording 01:24", color::RECORD, true, true, English),
-            status("Replay ist aus", color::WARNING, false, false, Deutsch),
+            status("Valorant", color::ACCENT_DEFAULT, false, true),
+            status("Recording 01:24", color::RECORD, true, true),
+            status("Replay is off", color::WARNING, false, false),
         ];
         let mut sheet = image::RgbaImage::from_pixel(1500, 720, image::Rgba([60, 60, 64, 255]));
         for (i, m) in menus.iter().enumerate() {

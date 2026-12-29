@@ -10,8 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rewarp::canvas::{Canvas, Font, Rgb};
-use rewarp::config::{AppLanguage, ScreenshotCard};
-use rewarp::i18n::tr;
+use rewarp::config::ScreenshotCard;
 use rewarp::screenshot::RawFrame;
 use rewarp::ui_kit::icons;
 use rewarp::ui_kit::theme::{color, rgb};
@@ -148,7 +147,6 @@ pub(super) struct Card {
     rows: Rows,
     /// Something went wrong: a sign instead of a picture.
     notice: bool,
-    lang: AppLanguage,
     scale: f32,
     said: &'static str,
     /// Words that were read instead of a picture that was kept.
@@ -181,7 +179,6 @@ impl Card {
         frame: RawFrame,
         file: PathBuf,
         copied: bool,
-        lang: AppLanguage,
         scale: f32,
     ) -> Result<Option<Self>, String> {
         let layout = match look {
@@ -190,10 +187,10 @@ impl Card {
             ScreenshotCard::Off => return Ok(None),
         };
         let said = if copied { "Copied" } else { "Saved" };
-        Self::with(layout, frame, file, said, lang, scale).map(Some)
+        Self::with(layout, frame, file, said, scale).map(Some)
     }
 
-    fn with(layout: &'static Layout, frame: RawFrame, file: PathBuf, said: &'static str, lang: AppLanguage, scale: f32) -> Result<Self, String> {
+    fn with(layout: &'static Layout, frame: RawFrame, file: PathBuf, said: &'static str, scale: f32) -> Result<Self, String> {
         let px = |points: f32| (points * scale).round() as i32;
         let (width, height) = (px(layout.size.0), px(layout.size.1));
         let [left, top, right, bottom] = layout.picture.map(px);
@@ -210,7 +207,6 @@ impl Card {
             file,
             rows: ROWS,
             notice: false,
-            lang,
             scale,
             said,
             words: None,
@@ -230,20 +226,20 @@ impl Card {
     }
 
     /// Says that a clip was saved. `frame` is a picture out of it.
-    pub(super) fn for_clip(frame: RawFrame, file: PathBuf, lang: AppLanguage, scale: f32) -> Result<Self, String> {
-        Ok(Self { rows: CLIP_ROWS, ..Self::with(&MINIMAL, frame, file, "Clip saved", lang, scale)? })
+    pub(super) fn for_clip(frame: RawFrame, file: PathBuf, scale: f32) -> Result<Self, String> {
+        Ok(Self { rows: CLIP_ROWS, ..Self::with(&MINIMAL, frame, file, "Clip saved", scale)? })
     }
 
     /// Tells that something went wrong, and what.
-    pub(super) fn for_trouble(said: &'static str, why: &str, lang: AppLanguage, scale: f32) -> Result<Self, String> {
+    pub(super) fn for_trouble(said: &'static str, why: &str, scale: f32) -> Result<Self, String> {
         let nothing = RawFrame { width: 1, height: 1, bgra: vec![0; 4] };
-        let card = Self::with(&NOTICE, nothing, PathBuf::new(), said, lang, scale)?;
+        let card = Self::with(&NOTICE, nothing, PathBuf::new(), said, scale)?;
         Ok(Self { notice: true, words: Some(why.to_owned()), ..card }.stays(STAYS_AS_NOTICE))
     }
 
     /// Tells which words were read. There is no file and nothing to edit.
-    pub(super) fn for_words(frame: RawFrame, words: Option<String>, copied: bool, lang: AppLanguage, scale: f32) -> Result<Option<Self>, String> {
-        let made = Self::new(ScreenshotCard::Minimal, frame, PathBuf::new(), copied, lang, scale)?;
+    pub(super) fn for_words(frame: RawFrame, words: Option<String>, copied: bool, scale: f32) -> Result<Option<Self>, String> {
+        let made = Self::new(ScreenshotCard::Minimal, frame, PathBuf::new(), copied, scale)?;
         Ok(made.map(|card| Self {
             said: match (&words, copied) {
                 (None, _) => "No text found",
@@ -330,15 +326,14 @@ impl Card {
         } else {
             self.small_picture(picture);
         }
-        let said = tr(self.lang, self.said);
         if let Some(words) = &self.words {
             // Two lines: what happened, and what was read.
             let [left, _, _, _] = self.layout.words;
             let right = self.layout.close[0];
-            self.canvas.write(said, &self.font, self.place([left, 12.0, right, 32.0]), line, TEXT);
+            self.canvas.write(self.said, &self.font, self.place([left, 12.0, right, 32.0]), line, TEXT);
             self.canvas.write(words, &self.thin, self.place([left, 31.0, right, 50.0]), line, MUTED);
         } else {
-            self.canvas.write(said, &self.font, self.place(self.layout.words), line, TEXT);
+            self.canvas.write(self.said, &self.font, self.place(self.layout.words), line, TEXT);
         }
         for (part, sign) in [(Part::More, icons::MORE), (Part::Close, icons::CLOSE)] {
             if part == Part::More && self.words.is_some() {
@@ -526,7 +521,7 @@ impl Card {
             return popup.motion.leave();
         }
         self.away = None;
-        match Popup::open(self.rows, corner, self.lang, self.scale, Some(on_menu_message)) {
+        match Popup::open(self.rows, corner, self.scale, Some(on_menu_message)) {
             Ok(popup) => self.popup = Some(popup),
             Err(e) => rewarp::log::warn("screenshot", &format!("no menu: {e}")),
         }
@@ -746,12 +741,12 @@ mod tests {
 
     fn card(look: ScreenshotCard, width: u32, height: u32) -> Card {
         let frame = RawFrame { width, height, bgra: vec![200; (width * height * 4) as usize] };
-        Card::new(look, frame, PathBuf::from("x.png"), true, AppLanguage::English, 1.0).unwrap().unwrap()
+        Card::new(look, frame, PathBuf::from("x.png"), true, 1.0).unwrap().unwrap()
     }
 
     fn words_card(words: Option<String>) {
         let frame = RawFrame { width: 40, height: 40, bgra: vec![90; 40 * 40 * 4] };
-        let mut card = Card::for_words(frame, words, true, AppLanguage::English, 1.0).unwrap().unwrap();
+        let mut card = Card::for_words(frame, words, true, 1.0).unwrap().unwrap();
         assert!(!card.picture().bgra.is_empty());
     }
 
@@ -827,7 +822,7 @@ mod tests {
     #[test]
     fn a_clip_can_be_uploaded_but_not_deleted_there() {
         let frame = RawFrame { width: 40, height: 20, bgra: vec![200; 40 * 20 * 4] };
-        let mut c = Card::for_clip(frame, PathBuf::from("a.mp4"), AppLanguage::English, 1.0).unwrap();
+        let mut c = Card::for_clip(frame, PathBuf::from("a.mp4"), 1.0).unwrap();
         c.compose();
         assert!(c.rows.iter().any(|(choice, _)| *choice == Choice::Upload));
         assert!(!c.rows.iter().any(|(choice, _)| *choice == Choice::Delete));
@@ -835,7 +830,7 @@ mod tests {
 
     #[test]
     fn trouble_is_drawn_and_goes_with_a_click() {
-        let mut c = Card::for_trouble("Not recording", "no pictures arrive", AppLanguage::English, 1.5).unwrap();
+        let mut c = Card::for_trouble("Not recording", "no pictures arrive", 1.5).unwrap();
         c.compose();
         let words = c.place([60.0, 20.0, 61.0, 21.0]);
         c.click(POINT { x: words.left, y: words.top });
@@ -848,7 +843,7 @@ mod tests {
     #[test]
     fn it_can_be_switched_off() {
         let frame = RawFrame { width: 1, height: 1, bgra: vec![0; 4] };
-        assert!(Card::new(ScreenshotCard::Off, frame, PathBuf::new(), true, AppLanguage::English, 1.0).unwrap().is_none());
+        assert!(Card::new(ScreenshotCard::Off, frame, PathBuf::new(), true, 1.0).unwrap().is_none());
     }
 
     /// Far away from every screen: one is closed from outside, one with its x.

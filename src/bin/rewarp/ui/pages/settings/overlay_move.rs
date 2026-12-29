@@ -39,11 +39,10 @@ pub(in crate::ui) fn render(ctx: &Context, state: &mut RewarpUiState, now: f64) 
         .frame(Frame::none())
         .show(ctx, |ui| {
             overlay_look::scene(ui, ctx.screen_rect());
-            let language = state.snapshot.config.app.language;
             let scale = ctx.native_pixels_per_point().unwrap_or_else(|| ctx.pixels_per_point());
             let mut overlay = state.snapshot.config.overlay.clone();
             let own = std::mem::replace(&mut overlay.mode, mover.mode);
-            let shown = overlay_look::panel(ui, "overlay_move", stage, &mut overlay, language, scale);
+            let shown = overlay_look::panel(ui, "overlay_move", stage, &mut overlay, scale);
             overlay.mode = own;
             if overlay != state.snapshot.config.overlay {
                 state.snapshot.config.overlay = overlay;

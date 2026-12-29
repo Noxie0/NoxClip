@@ -102,7 +102,7 @@ pub(super) fn key_pressed(core: &Core) {
     if said != Badge::BenchmarkStarting {
         play(Chime::Problem);
     }
-    badge::show(core, said);
+    badge::show(said);
 }
 
 /// One that runs, with all that measures for it.
@@ -231,7 +231,7 @@ pub(super) fn run(core: &Core, stop: &AtomicBool) {
                 bench.clock.look(bench.secs(), window.is_some(), Instant::now());
             }
             if bench.began && !began {
-                badge::show(core, Badge::BenchmarkStarted);
+                badge::show(Badge::BenchmarkStarted);
             }
             let mut c = hold(core);
             if bench.gets_nothing() {
@@ -239,7 +239,7 @@ pub(super) fn run(core: &Core, stop: &AtomicBool) {
                 c.push_event("No benchmark: the frame rate of this game cannot be read");
                 drop(c);
                 play(Chime::Problem);
-                badge::show(core, Badge::BenchmarkFailed);
+                badge::show(Badge::BenchmarkFailed);
                 running = None;
             } else if bench.is_over() {
                 // The next round saves it.
@@ -263,13 +263,13 @@ fn finish(core: &Core, began: bool, result: &Benchmark) {
     play(Chime::RecordStop);
     if result.secs() < LEAST_SECS {
         hold(core).push_event("Benchmark not saved: it was too short");
-        badge::show(core, Badge::BenchmarkTooShort);
+        badge::show(Badge::BenchmarkTooShort);
         return;
     }
     let folder = benchmark::folder(hold(core).data_dir());
     let saved = benchmark::save(&folder, result);
     let said = if saved.is_ok() { Badge::BenchmarkSaved(result.summary().average.round() as u32) } else { Badge::BenchmarkFailed };
-    badge::show(core, said);
+    badge::show(said);
     let mut c = hold(core);
     match saved {
         Ok(_) => {
