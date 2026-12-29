@@ -231,7 +231,8 @@ pub(super) fn resolution_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
 pub(super) fn fps_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     let budget = state.snapshot.hardware.pixels_per_sec;
     let (res, fps) = (state.snapshot.config.video.resolution, state.snapshot.config.video.fps);
-    let over = budget > 0 && !state.snapshot.config.fits_encode_budget(budget);
+    let source = recorded_size(ui.ctx(), &state.snapshot.config, now);
+    let over = budget > 0 && !state.snapshot.config.fits_encode_budget(budget, source);
     let on_processor = !state.snapshot.hardware.has_encoder();
     let fps_desc = if on_processor {
         tr_ui("Your processor records, so more can slow down games.")
@@ -269,7 +270,7 @@ pub(super) fn fps_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
 fn custom_fps_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     let (res, fps) = (state.snapshot.config.video.resolution, state.snapshot.config.video.fps);
     // More than the screen shows would only be the same pictures again.
-    let desc = match recorded_hz(ui, state, now) {
+    let desc = match recorded_hz(ui.ctx(), &state.snapshot.config, now) {
         Some(hz) => format!("{} {hz} Hz.", tr_ui("Your screen runs at")),
         None => tr_ui("15 to 240 fps.").to_owned(),
     };
@@ -327,7 +328,7 @@ pub(super) fn quality_tiles(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
 
 /// RAM the replay buffer needs at the current settings.
 pub(super) fn ram_label(ui: &Ui, state: &RewarpUiState, now: f64) -> String {
-    let mb = state.snapshot.config.replay_ram_estimate_mb(recorded_size(ui, state, now));
+    let mb = state.snapshot.config.replay_ram_estimate_mb(recorded_size(ui.ctx(), &state.snapshot.config, now));
     if mb >= 1024 { format!("{:.1} GB", mb as f64 / 1024.0) } else { format!("{mb} MB") }
 }
 

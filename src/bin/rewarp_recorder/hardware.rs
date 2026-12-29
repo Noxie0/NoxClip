@@ -133,7 +133,7 @@ fn limit_for_processor(config: &mut AppConfig, budget: u64) {
             video: rewarp::config::VideoSettings { resolution: Resolution::K4, ..config.video.clone() },
             ..config.clone()
         };
-        if !largest.fits_encode_budget(budget) {
+        if !largest.fits_encode_budget(budget, (0, 0)) {
             config.video.set_size(Resolution::P1440, config.video.fps);
         }
     }

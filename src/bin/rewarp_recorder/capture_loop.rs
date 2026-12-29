@@ -276,7 +276,8 @@ pub(super) fn run_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &Arc<AtomicB
         move || run_overflow(&core, &sink, || stop.load(Ordering::Acquire) || over.load(Ordering::Acquire))
     });
 
-    let _timer = rewarp::win_ffi::TimerPeriodGuard::acquire_1ms();
+    // Windows' fast clock costs power, so only while there is something to capture.
+    let mut fast_clock = None;
     let mut capture = Capture::new(core.clone(), sink, packets);
     let mut live: Option<Live> = None;
     while !stop.load(Ordering::Acquire) {
@@ -295,10 +296,12 @@ pub(super) fn run_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &Arc<AtomicB
         match &live {
             None => thread::sleep(Duration::from_millis(50)),
             Some(live) if !live.capturing => {
+                fast_clock = None;
                 let expires = capture.rest(live).unwrap_or(LOOK_AGAIN);
                 VIDEO_CHANGE.wait(Some(expires.min(LOOK_AGAIN)));
             }
             Some(live) => {
+                fast_clock.get_or_insert_with(rewarp::win_ffi::TimerPeriodGuard::acquire_1ms);
                 if refreshed {
                     capture.fit_buffer(&live.cfg);
                 }

@@ -55,7 +55,7 @@ fn described(file: &Path) -> Option<String> {
 }
 
 /// Parts of Windows, drivers and launchers, and Rewarp itself.
-const NOT_OFFERED: [&str; 18] = [
+const NOT_OFFERED: [&str; 22] = [
     "rewarp.exe",
     "rewind.exe",
     crate::ipc::RECORDER_EXE,
@@ -74,6 +74,11 @@ const NOT_OFFERED: [&str; 18] = [
     "crossdeviceresume.exe",
     "securityhealthsystray.exe",
     "taskmgr.exe",
+    "explorer.exe",
+    "shellhost.exe",
+    // Fills the screen, and its title is in the language of Windows.
+    "snippingtool.exe",
+    "screenclippinghost.exe",
 ];
 
 /// Whether a program is one of those, whatever its windows look like.

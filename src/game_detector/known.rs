@@ -27,6 +27,9 @@ const GAMES: &[Known] = &[
     known("Deadlock", &[], &["deadlock"]),
     known("Elden Ring", &["elden ring"], &[]),
     known("Escape from Tarkov", &[], &["tarkov"]),
+    // Before GTA V, which servers have in their names. The bare word is also in
+    // the titles of editors.
+    known("FiveM", &["fivem®", "fivem by cfx"], &["fivem"]),
     known("Fortnite", &["fortnite"], &[]),
     known("GTA V", &["grand theft auto v", "gta v"], &["grand theft auto", "gtav", "gta5"]),
     known("League of Legends", &["league of legends"], &[]),
@@ -87,6 +90,7 @@ mod tests {
             ("Counter-Strike 2", "cs2 ace", "CS2"),
             ("Grand Theft Auto V", "gta-v heist", "GTA V"),
             ("Marvel's Spider-Man Remastered", "Spider-Man swing", "Spider-Man"),
+            ("FiveM® by Cfx.re - GTA V Roleplay", "FiveM chase", "FiveM"),
         ] {
             assert_eq!(by_title(title), Some(name));
             assert_eq!(by_file_name(file), Some(name));

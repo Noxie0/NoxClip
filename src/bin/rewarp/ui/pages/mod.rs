@@ -31,6 +31,7 @@ pub(crate) mod widgets;
 
 
 pub(super) use settings::settings_slider;
+pub(super) use screens::recorded_size;
 pub(super) use shell::{render_shell, title_line};
 pub(super) use setup::render as render_setup;
 pub(super) use selection::render as render_selection_bar;

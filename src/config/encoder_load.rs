@@ -3,7 +3,7 @@
 //! The budget is a measured number of pixels per second; 0 means it has not
 //! been measured, in which case nothing is held back.
 
-use super::video::pixel_rate;
+use super::video::{pixel_rate, pixels};
 use super::{AppConfig, FrameRate, Resolution, VideoCodec};
 use FrameRate::{Fps120, Fps30, Fps60};
 use Resolution::{P1080, P1440, P720};
@@ -19,10 +19,11 @@ pub fn fits_encode_budget(pixels_per_sec: u64, budget_pixels_per_sec: u64) -> bo
 }
 
 impl AppConfig {
-    /// Whether the card keeps up with the chosen picture. Native counts as
-    /// Full HD because the source is not known here.
-    pub fn fits_encode_budget(&self, budget_pixels_per_sec: u64) -> bool {
-        fits_encode_budget(pixel_rate(self.video.resolution, self.video.fps), budget_pixels_per_sec)
+    /// Whether the card keeps up with the chosen picture. `source` is the size
+    /// that Native comes to; (0, 0) counts as Full HD.
+    pub fn fits_encode_budget(&self, budget_pixels_per_sec: u64, source: (u32, u32)) -> bool {
+        let size = self.video.resolution.resolved_dimensions(source);
+        fits_encode_budget(pixels(size) * u64::from(self.video.fps.as_u32()), budget_pixels_per_sec)
     }
 
     /// Lowers resolution and frame rate until the card keeps up, unless the
@@ -35,7 +36,7 @@ impl AppConfig {
         if budget_pixels_per_sec != 0 {
             self.avoid_untested_h264_at_120();
         }
-        if !self.fits_encode_budget(budget_pixels_per_sec) {
+        if !self.fits_encode_budget(budget_pixels_per_sec, (0, 0)) {
             let (resolution, fps) = best_fit(self.video.resolution, self.video.fps, budget_pixels_per_sec);
             self.video.set_size(resolution, fps);
         }
@@ -137,6 +138,17 @@ mod tests {
             let expected = (to, from != to);
             assert_eq!(lowered(Hevc, false, from, budget), expected, "{from:?}");
         }
+    }
+
+    #[test]
+    fn native_counts_with_its_real_size() {
+        let mut cfg = AppConfig::default();
+        cfg.video.set_size(Native, Fps60);
+        let fits = |cfg: &AppConfig, source| cfg.fits_encode_budget(250_000_000, source);
+        assert!(fits(&cfg, (0, 0)) && fits(&cfg, (2560, 1440)));
+        assert!(!fits(&cfg, (3840, 2160)));
+        cfg.video.set_size(P1080, Fps60);
+        assert!(fits(&cfg, (3840, 2160)));
     }
 
     #[test]

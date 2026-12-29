@@ -23,6 +23,8 @@ fn kind_of(class: &str) -> Option<Kind> {
         "unrealwindow" | "unitywndclass" => Kind::Engine,
         "riotwindowclass" | "valve001" | "windowsclient" => Kind::Engine,
         "sdl_app" | "glfw30" | "lwjgl" | "cryengine" => Kind::Engine,
+        // GTA V and FiveM.
+        "grcwindow" => Kind::Engine,
         // Chrome and everything built on it, Firefox.
         "chrome_widgetwin_1" | "mozillawindowclass" => Kind::App,
         // Explorer, both consoles, the Task Manager.
@@ -238,6 +240,8 @@ mod tests {
         assert_eq!(shown("Old Game", "SomethingElse", true).as_deref(), Some("Old Game"));
         assert_eq!(shown("Small Game", "sdl_APP", false).as_deref(), Some("Small Game"));
         assert_eq!(shown("Roblox", "ApplicationFrameWindow", false).as_deref(), Some("Roblox"));
+        assert_eq!(shown("FiveM® by Cfx.re - GTA V Roleplay", "grcWindow", false).as_deref(), Some("FiveM"));
+        assert_eq!(shown(r"D:\FiveM\server.cfg - Notepad++", "Notepad++", false), None);
         assert_eq!(shown("Notes", "Notepad", false), None);
         assert_eq!(shown("Minecraft Wiki - Brave", "Chrome_WidgetWin_1", true), None);
         assert_eq!(shown("Rewarp", "x", true), None);
@@ -312,6 +316,13 @@ mod tests {
             let look = judge_look("Steam Big Picture Mode", "SDL_app", true, &added, &[]);
             assert!(judge_program(look, STEAM, &added, &[]).is_some(), "{added:?}");
         }
+    }
+
+    #[test]
+    fn the_snipping_tool_is_no_game_in_any_language() {
+        let look = judge_look("Overlay d'outil Capture", "Windows.UI.Input", true, &[], &[]);
+        assert!(matches!(look, Verdict::Game(_)));
+        assert_eq!(judge_program(look, Some("SnippingTool.exe"), &[], &[]), None);
     }
 
     #[test]
