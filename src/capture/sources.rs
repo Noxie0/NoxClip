@@ -400,6 +400,8 @@ impl Health {
             self.full = full;
             self.last_good = now;
             self.black = false;
+            // What it did not show in the other mode says nothing about this one.
+            self.asked = Some(now);
         }
     }
 
@@ -759,9 +761,10 @@ mod tests {
             assert_eq!(health.needs_copy(at * MS, false), None, "{at}");
         }
         assert_eq!(health.needs_copy(1200 * MS, false), Some(Why::FullScreen));
-        // It was over before that: then the window has to show something.
+        // It is over before that: the window has a second to show something.
         health.tick(1100 * MS, false);
-        assert_eq!(health.needs_copy(1100 * MS, false), Some(Why::OnlyWay));
+        assert_eq!(health.needs_copy(2099 * MS, false), None);
+        assert_eq!(health.needs_copy(2100 * MS, false), Some(Why::OnlyWay));
     }
 
     #[test]
