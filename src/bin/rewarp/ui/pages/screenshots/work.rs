@@ -18,8 +18,8 @@ pub(super) enum Job {
     /// One as a picture, more of them as files.
     Copy(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
-    /// Those in the Trash of this folder.
-    Deleted(PathBuf),
+    /// Those in the Trash of this folder, and the number of this look.
+    Deleted(PathBuf, u64),
     /// And what to say when it worked.
     Restore(Vec<PathBuf>, &'static str),
     Forever(Vec<PathBuf>),
@@ -29,7 +29,7 @@ pub(super) enum Job {
 
 pub(super) enum Done {
     List(Vec<Shot>),
-    Deleted(Vec<Shot>),
+    Deleted(Vec<Shot>, u64),
     Large(PathBuf, Option<ColorImage>),
     /// From here to there.
     Moved(PathBuf, PathBuf),
@@ -55,6 +55,11 @@ impl Work {
                 ctx.request_repaint();
             }
         });
+        Self { jobs, done }
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_tests(jobs: Sender<Job>, done: Receiver<Done>) -> Self {
         Self { jobs, done }
     }
 
@@ -99,11 +104,11 @@ fn run(job: Job) -> Done {
                 Some(e) => problem("Couldn't delete the screenshot", e),
             }
         }
-        Job::Deleted(folder) => {
+        Job::Deleted(folder, look) => {
             let mut when: HashMap<_, _> = trash::waiting(&folder).into_iter().collect();
             let mut list = shots_in(&trash::folder(&folder));
             list.sort_by_cached_key(|s| std::cmp::Reverse(when.remove(&s.path)));
-            Done::Deleted(list)
+            Done::Deleted(list, look)
         }
         Job::Restore(paths, says) => match (paths.iter().filter_map(|p| trash::restore(p).err()).last(), paths.len()) {
             (None, _) => Done::Say(says),

@@ -72,9 +72,9 @@ pub struct Screenshots {
     compared: Option<Rc<[Shot]>>,
     /// These were asked to be deleted in this frame.
     to_delete: Vec<PathBuf>,
-    /// Those in the Trash, for its page, and when they were looked up.
+    /// Those in the Trash, for its page. `None` until they were looked up.
     deleted: Option<Vec<Shot>>,
-    looked: f64,
+    look: deleted::Look,
 }
 
 /// The ones that are shown, and what they were chosen by.
@@ -254,7 +254,6 @@ impl Screenshots {
     pub(super) fn rest(&mut self) {
         if self.place != Place::Nowhere {
             self.enter(Place::Nowhere);
-            self.deleted = None;
             self.small.tidy();
         }
     }
@@ -264,6 +263,8 @@ impl Screenshots {
             (self.place, self.stale) = (place, true);
             (self.menu, self.large) = (None, None);
             self.picked.clear();
+            self.deleted = None;
+            self.look.out_of_date();
         }
     }
 
@@ -316,6 +317,7 @@ impl Screenshots {
         self.list_rev += 1;
         self.keep_shown();
         paths.iter().for_each(|path| self.small.forget(path));
+        self.look.out_of_date();
         self.ask(Job::Delete(paths.to_vec()));
     }
 
@@ -334,7 +336,11 @@ impl Screenshots {
                     self.list = Some(list);
                     self.list_rev += 1;
                 }
-                Done::Deleted(list) => self.deleted = Some(list),
+                Done::Deleted(list, look) => {
+                    if self.look.is_up_to_date(look) {
+                        self.deleted = Some(list);
+                    }
+                }
                 Done::Large(path, picture) => {
                     if let Some(large) = self.large.as_mut().filter(|l| l.path == path) {
                         large.picture = texture(picture);
@@ -652,6 +658,41 @@ mod tests {
         assert!(page.shown()[0].favorite);
         page.look_for(Only::All, "quake".into());
         assert!(page.shown().is_empty());
+    }
+
+    #[test]
+    fn what_was_deleted_since_is_never_missing_in_the_trash() {
+        let ctx = egui::Context::default();
+        let (tell, done) = std::sync::mpsc::channel();
+        let (jobs, asked) = std::sync::mpsc::channel();
+        let mut page = Screenshots { work: Some(Work::for_tests(jobs, done)), list: Some(vec![a_shot("c.png", 3)]), ..Default::default() };
+        let look = |page: &mut Screenshots, now| {
+            page.enter(Place::Trash);
+            page.take(&ctx);
+            page.look_again(Path::new(""), now);
+            asked.try_iter().filter_map(|job| if let Job::Deleted(_, look) = job { Some(look) } else { None }).collect::<Vec<_>>()
+        };
+        let first = look(&mut page, 1.0);
+        assert!(first.len() == 1 && look(&mut page, 9.0).is_empty(), "one at a time");
+        let found = |shots: &[&str], look: u64| Done::Deleted(shots.iter().map(|path| a_shot(path, 1)).collect(), look);
+        tell.send(found(&["a.png", "b.png"], first[0])).unwrap();
+        assert!(look(&mut page, 2.0).is_empty() && page.deleted().len() == 2);
+
+        // One more goes there from the page, right after that.
+        page.enter(Place::Page);
+        page.delete(&["c.png".into()], false);
+        let second = look(&mut page, 3.0);
+        assert!(second.len() == 1 && !page.deleted_are_known());
+        tell.send(found(&["a.png", "b.png"], first[0])).unwrap();
+        assert!(look(&mut page, 3.1).is_empty() && !page.deleted_are_known(), "that is from before");
+        tell.send(found(&["a.png", "b.png", "c.png"], second[0])).unwrap();
+        assert!(look(&mut page, 3.2).is_empty() && page.deleted().len() == 3);
+
+        // One is restored while the folder is being looked at.
+        let third = look(&mut page, 8.0);
+        page.restore(vec!["a.png".into()], "");
+        tell.send(found(&["a.png", "b.png", "c.png"], third[0])).unwrap();
+        assert!(look(&mut page, 8.1).len() == 1 && page.deleted().len() == 2, "it does not come back");
     }
 
     #[test]
