@@ -56,8 +56,8 @@ use windows::Win32::System::LibraryLoader::{
 };
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentThread, GetProcessHandleCount, GetProcessTimes, SetThreadPriority,
-    THREAD_PRIORITY, THREAD_PRIORITY_BELOW_NORMAL,
+    GetCurrentProcess, GetCurrentThread, GetProcessHandleCount, GetProcessTimes, GetThreadPriority,
+    SetThreadPriority, THREAD_PRIORITY, THREAD_PRIORITY_BELOW_NORMAL,
 };
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -219,6 +219,11 @@ pub fn lower_thread_priority() {
 fn set_current_thread_priority(priority: THREAD_PRIORITY) {
     // SAFETY: the pseudo handle of the calling thread is always valid.
     let _ = unsafe { SetThreadPriority(GetCurrentThread(), priority) };
+}
+
+fn current_thread_priority() -> THREAD_PRIORITY {
+    // SAFETY: the pseudo handle of the calling thread is always valid.
+    THREAD_PRIORITY(unsafe { GetThreadPriority(GetCurrentThread()) })
 }
 
 /// The process a window belongs to, or `None` when there is no such window.

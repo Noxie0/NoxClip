@@ -9,9 +9,8 @@ use std::time::Duration;
 
 use rewarp::audio::{play, Chime};
 use rewarp::log;
-use rewarp::screenshot::{
-    capture_gdi, local_time_now, screenshot_file_name, FrameSender, RawFrame,
-};
+use rewarp::screenshot::copy::FrameSender;
+use rewarp::screenshot::{capture_gdi, local_time_now, screenshot_file_name, RawFrame};
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 use super::core::{hold, Core, DaemonCore, DESKTOP};
@@ -106,10 +105,10 @@ fn ask_capture() -> Option<RawFrame> {
     let (tx, rx) = channel();
     *hold(&SCREENSHOT_PENDING) = Some(tx);
     SCREENSHOT_REQUESTED.store(true, Ordering::Release);
-    let frame = rx.recv_timeout(CAPTURE_ANSWERS_WITHIN).ok();
+    let read = rx.recv_timeout(CAPTURE_ANSWERS_WITHIN).ok();
     SCREENSHOT_REQUESTED.store(false, Ordering::Release);
     *hold(&SCREENSHOT_PENDING) = None;
-    frame
+    read?()
 }
 
 #[cfg(test)]
@@ -124,7 +123,7 @@ mod tests {
                 thread::sleep(Duration::from_millis(1));
             }
             let tx = hold(&SCREENSHOT_PENDING).take().unwrap();
-            let _ = tx.send(RawFrame { width: 1, height: 1, bgra: vec![0; 4] });
+            let _ = tx.send(Box::new(|| Some(RawFrame { width: 1, height: 1, bgra: vec![0; 4] })));
         })
     }
 

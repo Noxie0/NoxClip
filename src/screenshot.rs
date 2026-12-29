@@ -1,41 +1,26 @@
-//! Still pictures: read back from the graphics card without waiting for it,
-//! or copied from the screen with GDI, and saved as PNG.
+//! Still pictures: read back from the graphics card, or copied from the screen
+//! with GDI, and saved as PNG.
 
 pub mod app;
+pub mod copy;
 pub mod original;
 pub mod small;
 pub mod trash;
 
-use crate::gpu::texture_desc;
 use std::ffi::c_void;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Sender;
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ExtendedColorType, ImageEncoder};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use crate::canvas::{Canvas, ScreenDc};
-use crate::read_text::built_in::Area;
-use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BOX,
-    ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
-    D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_FLAG_DO_NOT_WAIT, D3D11_MAP_READ, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_STAGING,
-};
-use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, 
-};
-use windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING;
 use windows::Win32::Graphics::Gdi::{BitBlt, ClientToScreen, DeleteObject, CAPTUREBLT, SRCCOPY};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::WindowsAndMessaging::{
     DrawIconEx, GetClientRect, GetCursorInfo, GetIconInfo, GetSystemMetrics, CURSORINFO, CURSOR_SHOWING, DI_NORMAL, ICONINFO, IsIconic, IsWindow, SM_CXSCREEN, SM_CYSCREEN,
 };
-
-/// Give up on a picture the card has not finished after this many looks.
-const MAX_POLLS: u32 = 120;
 
 const BYTES_PER_PIXEL: usize = 4;
 
@@ -44,138 +29,6 @@ pub struct RawFrame {
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
-}
-
-/// Where a finished picture goes. When it is dropped without a picture the
-/// receiver falls back to GDI.
-pub type FrameSender = Sender<RawFrame>;
-
-/// A copy the graphics card is still working on.
-pub struct GpuReadback {
-    staging: ID3D11Texture2D,
-    width: u32,
-    height: u32,
-    polls: u32,
-    tx: FrameSender,
-}
-
-pub enum ReadbackPoll {
-    Pending(GpuReadback),
-    Done,
-}
-
-/// Starts copying `src`, or a part of it, to memory the processor can read. `None` when the
-/// picture is not plain 8-bit BGRA (HDR) or the copy cannot be made.
-///
-/// # Safety
-/// `context` must be the immediate context of `device`, `src` must belong to
-/// it, and the caller must be the thread that uses the context.
-pub unsafe fn begin_readback(
-    device: &ID3D11Device,
-    context: &ID3D11DeviceContext,
-    src: &ID3D11Texture2D,
-    part: Option<Area>,
-    tx: FrameSender,
-) -> Option<GpuReadback> {
-    let mut desc = D3D11_TEXTURE2D_DESC::default();
-    // SAFETY: `desc` outlives the call.
-    unsafe { src.GetDesc(&mut desc) };
-    let readable = matches!(desc.Format, DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)
-        && desc.SampleDesc.Count == 1
-        && desc.Width > 0
-        && desc.Height > 0;
-    if !readable {
-        return None;
-    }
-    let [left, top, right, bottom] =
-        part.map_or([0, 0, desc.Width, desc.Height], |part| part.in_pixels(desc.Width, desc.Height));
-    let (width, height) = (right.saturating_sub(left), bottom.saturating_sub(top));
-    if width == 0 || height == 0 {
-        return None;
-    }
-    let area = D3D11_BOX { left, top, front: 0, right, bottom, back: 1 };
-    let copy = D3D11_TEXTURE2D_DESC {
-        Usage: D3D11_USAGE_STAGING,
-        CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-        ..texture_desc((width, height), desc.Format)
-    };
-    let mut staging = None;
-    // SAFETY: the caller vouches for device, context and source; both textures
-    // have the same format, and the area fits into both.
-    unsafe {
-        device.CreateTexture2D(&copy, None, Some(&mut staging)).ok()?;
-        let staging = staging?;
-        context.CopySubresourceRegion(&staging, 0, 0, 0, 0, src, 0, Some(&area));
-        // Without this the copy may sit in the queue while the screen is still.
-        context.Flush();
-        Some(GpuReadback { staging, width, height, polls: 0, tx })
-    }
-}
-
-impl GpuReadback {
-    /// Looks whether the copy is ready, without waiting, and sends it if so.
-    ///
-    /// # Safety
-    /// `context` must be the one given to [`begin_readback`], on its thread.
-    pub unsafe fn poll(mut self, context: &ID3D11DeviceContext) -> ReadbackPoll {
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        // SAFETY: the staging texture was made readable and is not mapped yet.
-        let result = unsafe {
-            context.Map(
-                &self.staging,
-                0,
-                D3D11_MAP_READ,
-                D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32,
-                Some(&mut mapped),
-            )
-        };
-        match result {
-            Ok(()) => {
-                let pitch = mapped.RowPitch as usize;
-                let row = self.width as usize * BYTES_PER_PIXEL;
-                let rows = self.height as usize;
-                let bgra = (!mapped.pData.is_null() && pitch >= row).then(|| {
-                    // SAFETY: a mapped texture has `rows` rows `pitch` bytes
-                    // apart, and the last one holds at least `row` bytes.
-                    let bytes = unsafe {
-                        std::slice::from_raw_parts(
-                            mapped.pData.cast::<u8>().cast_const(),
-                            pitch * (rows - 1) + row,
-                        )
-                    };
-                    pack_rows(bytes, pitch, row)
-                });
-                // SAFETY: mapped just above, and `bgra` is its own memory.
-                unsafe { context.Unmap(&self.staging, 0) };
-                if let Some(bgra) = bgra {
-                    // The receiver may have stopped waiting.
-                    let _ = self.tx.send(RawFrame { width: self.width, height: self.height, bgra });
-                }
-                ReadbackPoll::Done
-            }
-            Err(e) if e.code() == DXGI_ERROR_WAS_STILL_DRAWING => {
-                self.polls += 1;
-                if self.polls < MAX_POLLS {
-                    ReadbackPoll::Pending(self)
-                } else {
-                    ReadbackPoll::Done
-                }
-            }
-            Err(_) => ReadbackPoll::Done,
-        }
-    }
-}
-
-/// Drops the padding the graphics card puts after each row.
-fn pack_rows(bytes: &[u8], pitch: usize, row: usize) -> Vec<u8> {
-    if pitch == row {
-        return bytes.to_vec();
-    }
-    let mut packed = Vec::with_capacity(bytes.len().div_ceil(pitch) * row);
-    for line in bytes.chunks(pitch) {
-        packed.extend_from_slice(&line[..row]);
-    }
-    packed
 }
 
 /// Copies what is on the screen: the inside of `hwnd`, or the main screen when
@@ -369,13 +222,6 @@ mod tests {
     #[test]
     fn pixels_become_opaque_rgba() {
         assert_eq!(into_rgba(vec![1, 2, 3, 0]), [3, 2, 1, 255]);
-    }
-
-    #[test]
-    fn row_padding_is_dropped() {
-        // Two rows of 4 bytes, 6 apart; the last one has no padding.
-        assert_eq!(pack_rows(&[1, 2, 3, 4, 0, 0, 5, 6, 7, 8], 6, 4), [1, 2, 3, 4, 5, 6, 7, 8]);
-        assert_eq!(pack_rows(&[1, 2, 3, 4], 2, 2), [1, 2, 3, 4]);
     }
 
     #[test]

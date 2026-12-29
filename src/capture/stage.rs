@@ -10,7 +10,7 @@ pub(super) struct Picture {
 }
 
 /// A screenshot and a look at the words, and one more of each.
-pub(super) const MOST_READINGS: usize = 4;
+pub(super) const MOST_WANTED: usize = 4;
 
 /// Everything that happens to a picture between the source and the encoder.
 pub(super) struct Stage {
@@ -37,7 +37,6 @@ pub(super) struct Stage {
     pub(super) found_no_place: u32,
     /// Who wants the next picture, or a part of it.
     pub(super) wanted: Vec<(FrameSender, Option<Area>)>,
-    pub(super) reading: Vec<GpuReadback>,
     pub(super) context: ID3D11DeviceContext,
     pub(super) device: ID3D11Device,
 }
@@ -72,7 +71,6 @@ impl Stage {
             resized: None,
             found_no_place: 0,
             wanted: Vec::new(),
-            reading: Vec::new(),
             context,
             device,
         }
@@ -117,7 +115,7 @@ impl Stage {
             self.open_pool();
         }
         lap("a new size");
-        self.start_reading(tex);
+        self.copy_for_others(tex);
         lap("copying for a screenshot");
         let tex = self.improve(tex, &desc);
         if let Some(spare) = &mut self.spare {
@@ -246,23 +244,14 @@ impl Stage {
         self.put(&tex)
     }
 
-    pub(super) fn start_reading(&mut self, tex: &ID3D11Texture2D) {
+    pub(super) fn copy_for_others(&mut self, tex: &ID3D11Texture2D) {
         for (tx, part) in std::mem::take(&mut self.wanted) {
             // SAFETY: `tex` is on this device and alive during the call.
-            self.reading.extend(unsafe { begin_readback(&self.device, &self.context, tex, part, tx) });
+            if let Some(read) = unsafe { start_copy(&self.device, &self.context, tex, part) } {
+                // They may have stopped waiting.
+                let _ = tx.send(read);
+            }
         }
-    }
-
-    pub(super) fn poll_readings(&mut self) {
-        if self.reading.is_empty() {
-            return;
-        }
-        // SAFETY: the same context they were started with.
-        let look = |reading: GpuReadback| match unsafe { reading.poll(&self.context) } {
-            ReadbackPoll::Pending(reading) => Some(reading),
-            ReadbackPoll::Done => None,
-        };
-        self.reading = std::mem::take(&mut self.reading).into_iter().filter_map(look).collect();
     }
 }
 

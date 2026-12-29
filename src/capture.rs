@@ -81,7 +81,7 @@ use stage::*;
 use crate::enhance::GpuEffect;
 use crate::game_detector::{has_title_bar, is_window_alive, monitor_for_hwnd, monitor_size_of};
 use crate::read_text::built_in::Area;
-use crate::screenshot::{begin_readback, FrameSender, GpuReadback, ReadbackPoll};
+use crate::screenshot::copy::{start_copy, FrameSender};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16G16B16A16_FLOAT;
 
 // Encoder settings the `windows` crate does not name.
@@ -276,16 +276,15 @@ impl GpuCapturePipeline {
         self.encoding.force_idr.store(true, Ordering::Release);
     }
 
-    /// Sends the next new picture to `tx`. If that cannot work `tx` is
-    /// dropped, which tells the receiver to find another way.
+    /// Tells `tx` how to read the next new picture. If that cannot work `tx`
+    /// is dropped, and the receiver has to find another way.
     pub fn request_screenshot(&mut self, tx: FrameSender) {
         self.request_part(tx, None);
     }
 
     /// The same for a part of the picture.
     pub fn request_part(&mut self, tx: FrameSender, part: Option<Area>) {
-        let waiting = self.stage.wanted.len() + self.stage.reading.len();
-        if self.has_hardware_encoder() && waiting < MOST_READINGS {
+        if self.has_hardware_encoder() && self.stage.wanted.len() < MOST_WANTED {
             self.stage.wanted.push((tx, part));
         }
     }
@@ -300,8 +299,6 @@ impl GpuCapturePipeline {
             self.reinit_pending = true;
         }
         lap("the recorder");
-        self.stage.poll_readings();
-        lap("reading a screenshot");
         if let Some(picture) = self.next_picture() {
             self.encode(picture);
         }
