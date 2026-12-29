@@ -323,6 +323,10 @@ pub(crate) fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgba_premultiplied(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()), m(a.a(), b.a()))
 }
 
+pub(crate) fn has_hotkey(combo: &str) -> bool {
+    !combo.trim().is_empty() && !combo.eq_ignore_ascii_case("none")
+}
+
 /// Hotkey field used in pop-outs and settings: a dark box with the key caps.
 /// On hover a pencil shows; clicking starts rebinding (the caller sets
 /// `state.rebind_target`). While `rebinding`, it asks for the new keys.
@@ -334,7 +338,7 @@ pub(super) fn hotkey_box(ui: &mut Ui, id: Id, combo: &str, rebinding: bool, size
     if rebinding {
         ui.painter().rect_stroke(rect, Rounding::same(radius::SM), Stroke::new(1.0_f32, color::TEXT_MUTED));
         ui.painter().text(rect.center(), Align2::CENTER_CENTER, tr_ui("Press your keys…"), text::label(), color::TEXT);
-    } else if combo.trim().is_empty() || combo.eq_ignore_ascii_case("none") {
+    } else if !has_hotkey(combo) {
         ui.painter().text(rect.center(), Align2::CENTER_CENTER, tr_ui("Not set"), text::body(), color::TEXT_DIM);
     } else {
         let kw = keycap_width(ui, combo);

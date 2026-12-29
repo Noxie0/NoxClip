@@ -5,7 +5,7 @@ use super::*;
 
 /// Keycaps followed by a label, in a chip.
 pub(super) fn shortcut_chip(ui: &mut Ui, room: Room, combo: &str, label: &str, open: bool, fg: Color32) -> (Rect, egui::Response) {
-    let has_key = room == Room::All && !combo.trim().is_empty() && !combo.eq_ignore_ascii_case("none");
+    let has_key = room == Room::All && widgets::has_hotkey(combo);
     let key_w = if has_key { widgets::keycap_width(ui, combo) + space::SM + 2.0 } else { 0.0 };
     let g = ui.painter().layout_no_wrap(label.to_owned(), text::nav(), fg);
     let (rect, resp) = chip(ui, key_w + g.size().x + 22.0, open);
@@ -64,18 +64,16 @@ pub(super) fn clips_popout(ctx: &egui::Context, state: &mut RewarpUiState, ancho
     let mut manage = false;
     let close = widgets::popout(ctx, id, anchor, 400.0, |ui| {
         manage |= heading_with_hotkeys(ui, "Clips");
+        let ready = state.snapshot.config.replay.on;
         ui.horizontal_wrapped(|ui| {
             icons::paint(ui.painter(), ui.cursor().left_top() + Vec2::new(7.0, 9.0), icons::INFO, 13.0, color::TEXT_DIM);
             ui.add_space(18.0);
-            ui.label(
-                RichText::new(format!(
-                    "{} {}.",
-                    tr_ui("Saves the last"),
-                    tr_ui(state.snapshot.config.replay.length.settings_label()),
-                ))
-                    .font(text::caption())
-                    .color(color::TEXT_MUTED),
-            );
+            let note = if ready {
+                format!("{} {}.", tr_ui("Saves the last"), tr_ui(state.snapshot.config.replay.length.settings_label()))
+            } else {
+                tr_ui("Turn on instant replay to save clips.").to_owned()
+            };
+            ui.label(RichText::new(note).font(text::caption()).color(color::TEXT_MUTED));
         });
         ui.horizontal(|ui| {
             let total = ui.available_width();
@@ -120,7 +118,6 @@ pub(super) fn clips_popout(ctx: &egui::Context, state: &mut RewarpUiState, ancho
             });
         }
         ui.add_space(space::XS);
-        let ready = state.snapshot.config.replay.on;
         let fg = if ready { color::TEXT } else { color::TEXT_DIM };
         let fills = if ready { GREY } else { [color::GREY_BUTTON; 2] };
         let save = solid_button(ui, tr_ui("Save clip"), fg, fills, |p, at| {

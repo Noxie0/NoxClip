@@ -436,7 +436,7 @@ pub(super) fn segmented<T: Copy + PartialEq>(
 /// Dark box showing a hotkey as key caps. A pencil appears on hover; while
 /// `rebinding` it reads "Press a key…". Click toggles rebinding.
 pub(super) fn hotkey_field(ui: &mut Ui, combo: &str, rebinding: bool) -> Response {
-    let unset = combo.trim().is_empty() || combo.eq_ignore_ascii_case("None");
+    let unset = !cw::has_hotkey(combo);
     let display = if unset { String::new() } else { rewarp::win_ffi::hotkey_display_label(combo) };
     let caps_w = if unset { 0.0 } else { cw::keycap_width(ui, &display) };
     let w = (caps_w + space::MD * 2.0 + 28.0).max(200.0);
