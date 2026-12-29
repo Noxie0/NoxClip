@@ -17,7 +17,6 @@ use crate::state::{RewarpUiState};
 use crate::ui::{format_kbps, tr_ui};
 
 pub(super) const SLIDER_W: f32 = 220.0;
-const VALUE_W: f32 = 64.0;
 /// Room for "150,000 kbps".
 const KBPS_W: f32 = 96.0;
 const GPU_MENU_W: f32 = 320.0;
@@ -134,7 +133,8 @@ pub(super) fn encoding(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
             };
             let mut v = state.snapshot.config.video.quality as f32;
             row(ui, "CQ level", &desc, |ui| {
-                kit::value_label(ui, &format!("{}", v.round()), VALUE_W + 8.0);
+                // As wide as for the bitrate, so the two sliders are in line.
+                kit::value_label(ui, &format!("{}", v.round()), KBPS_W);
                 if kit::slider(ui, "cqp", &mut v, *QP_RANGE.start() as f32..=*QP_RANGE.end() as f32, SLIDER_W) {
                     state.snapshot.config.video.quality = v.round() as u32;
                     commit_soon(ui, state, now);
