@@ -103,6 +103,10 @@ pub(in crate::ui) fn render(ctx: &egui::Context, state: &mut RewarpUiState, now_
             let mut foot = ui.new_child(UiBuilder::new().max_rect(foot).layout(Layout::right_to_left(Align::Center)));
             footer(&mut foot, state, step, now_secs);
         });
+    if state.first_run.step != step {
+        // Or a double-click would leave out a step.
+        crate::ui::second_click::once(ctx);
+    }
 }
 
 /// The bar of every other page: logo and window buttons at the same places.
@@ -148,8 +152,6 @@ fn footer(ui: &mut Ui, state: &mut RewarpUiState, step: usize, now_secs: f64) {
             finish(state, now_secs);
         } else {
             go_to(state, step + 1);
-            // Or a double-click would leave out a step.
-            crate::ui::second_click::once(ui.ctx());
         }
     }
     if step > 0 && ui.add(Button::secondary(tr_ui("Back"))).clicked() {

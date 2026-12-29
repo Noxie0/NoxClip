@@ -318,6 +318,8 @@ pub struct WhatsNew {
     /// The newest screenshot, to try the photo editor with. Looked up in the
     /// background.
     newest: Option<Arc<OnceLock<Option<PathBuf>>>>,
+    /// Of the tallest page so far.
+    height: f32,
 }
 
 /// What is not out yet is left out, except where the app is being tried out.
@@ -357,7 +359,7 @@ impl WhatsNew {
     }
 
     fn since(since: String) -> Self {
-        Self { since, page: 0, pictures: Vec::new(), newest: None }
+        Self { since, page: 0, pictures: Vec::new(), newest: None, height: 0.0 }
     }
 
     fn picture(&mut self, ctx: &egui::Context, n: usize, page: &Page) -> Option<egui::TextureHandle> {
@@ -404,6 +406,7 @@ pub(in crate::ui) fn render(ctx: &egui::Context, state: &mut RewarpUiState) {
     let mut go = None;
     let (turn, dismissed) = rewarp::ui_kit::modal(ctx, Id::new("whats_new"), WIDE, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
+        let top = ui.cursor().top();
         match pages.get(now) {
             Some(page) => {
                 let wide = ui.available_width();
@@ -423,10 +426,17 @@ pub(in crate::ui) fn render(ctx: &egui::Context, state: &mut RewarpUiState) {
             }
             None => go = rest(ui, state, &new.since),
         }
-        ui.add_space(space::LG);
+        // The buttons stay in one place from page to page.
+        let height = ui.cursor().top() - top;
+        new.height = new.height.max(height);
+        ui.add_space(new.height - height + space::LG);
         let turn = foot(ui, now, count, pages.get(now).is_some());
         go.map_or(turn, Turn::Go)
     });
+    if turn != Turn::Stay {
+        // Or a double-click would leave out a page.
+        crate::ui::second_click::once(ctx);
+    }
     match turn {
         Turn::Back => new.page = now.saturating_sub(1),
         Turn::Next => new.page = now + 1,
