@@ -31,6 +31,7 @@ pub mod library;
 pub mod local_game_icons;
 
 // Between the programs, and with the world.
+pub mod cloud;
 pub mod discord_rpc;
 pub mod https;
 pub mod ipc;
@@ -70,3 +71,5 @@ pub mod scripted {
 }
 #[cfg(test)]
 mod test_dir;
+#[cfg(test)]
+mod test_server;

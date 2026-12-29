@@ -88,7 +88,7 @@ pub(super) fn credits(ui: &mut Ui) {
         divider(ui);
         link(ui, "License", "Free software under the GPL v3, without warranty.", "Open", &page("NOTICE.md"));
         divider(ui);
-        link(ui, "Privacy", "Your clips stay on your PC.", "Open", &page("docs/PRIVACY.md"));
+        link(ui, "Privacy", "Your clips stay on your PC unless you upload them.", "Open", &page("docs/PRIVACY.md"));
     });
 }
 

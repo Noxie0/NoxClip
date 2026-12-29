@@ -19,6 +19,8 @@ struct Facts {
     close_clicked: bool,
     saving_edit: bool,
     allowed: bool,
+    /// Clips the user wants in the cloud storage are on their way.
+    uploading: bool,
     /// Something goes on without the window that the user should know about.
     worth_a_notice: bool,
 }
@@ -28,6 +30,7 @@ enum Step {
     Nothing,
     CloseNow,
     AskAboutEdit,
+    AskAboutUpload,
     ShowNotice,
 }
 
@@ -36,6 +39,8 @@ fn next_step(f: &Facts) -> Step {
         Step::CloseNow
     } else if f.close_clicked && f.saving_edit {
         Step::AskAboutEdit
+    } else if f.close_clicked && !f.allowed && f.uploading {
+        Step::AskAboutUpload
     } else if f.close_clicked && !f.allowed && f.worth_a_notice {
         Step::ShowNotice
     } else {
@@ -75,9 +80,10 @@ pub fn handle(ctx: &egui::Context, state: &mut RewarpUiState) -> Frame {
             editor::hold_close(ctx, state);
             come_to_front(ctx, &mut state.frame);
         }
-        Step::ShowNotice => {
+        step @ (Step::ShowNotice | Step::AskAboutUpload) => {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             state.frame.close_notice = true;
+            state.frame.about_upload = step == Step::AskAboutUpload;
             come_to_front(ctx, &mut state.frame);
         }
     }
@@ -107,6 +113,7 @@ fn facts(ctx: &egui::Context, state: &RewarpUiState) -> Facts {
         close_clicked: ctx.input(|i| i.viewport().close_requested()),
         saving_edit: state.editor_save.is_some(),
         allowed: state.frame.may_close,
+        uploading: state.uploads.asked_for() > 0,
         worth_a_notice: state.link.up
             && (snapshot.capture.wanted || snapshot.recording.on)
             && !snapshot.config.app.close_without_notice,
@@ -127,6 +134,7 @@ mod tests {
         close_clicked: false,
         saving_edit: false,
         allowed: false,
+        uploading: false,
         worth_a_notice: true,
     };
 
@@ -157,8 +165,13 @@ mod tests {
         assert_eq!(next_step(&clicked), Step::ShowNotice);
         assert_eq!(next_step(&Facts { allowed: true, ..clicked }), Step::Nothing);
         assert_eq!(next_step(&Facts { worth_a_notice: false, ..clicked }), Step::Nothing);
+        let uploading = Facts { uploading: true, ..clicked };
+        assert_eq!(next_step(&uploading), Step::AskAboutUpload);
+        assert_eq!(next_step(&Facts { worth_a_notice: false, ..uploading }), Step::AskAboutUpload);
+        assert_eq!(next_step(&Facts { allowed: true, ..uploading }), Step::Nothing);
+        assert_eq!(next_step(&Facts { told_to_close: true, ..uploading }), Step::CloseNow, "a game starts: it goes on later");
         // An edit being saved comes first, even when closing was allowed.
-        let saving = Facts { saving_edit: true, allowed: true, told_to_close: true, ..clicked };
+        let saving = Facts { saving_edit: true, allowed: true, told_to_close: true, ..uploading };
         assert_eq!(next_step(&saving), Step::AskAboutEdit);
     }
 }

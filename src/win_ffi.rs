@@ -4,6 +4,7 @@
 //! file a helper lives in. This file holds the small process-wide helpers; the
 //! submodules hold one subject each.
 
+mod checksum;
 mod clock;
 mod curtain;
 mod dialogs;
@@ -17,6 +18,7 @@ mod startup;
 mod timer;
 mod window;
 
+pub use checksum::{hex, hmac_sha256, sha256};
 pub use clock::*;
 pub use curtain::Curtain;
 pub use dialogs::*;

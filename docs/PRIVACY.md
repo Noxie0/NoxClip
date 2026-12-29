@@ -1,9 +1,9 @@
 # Privacy
 
-Everything Rewarp records stays on your PC. There is no account, no tracking and
-no statistics, and no clip is ever uploaded.
+Everything Rewarp records stays on your PC, unless you upload it to your own cloud
+storage. There is no account, no tracking and no statistics.
 
-Rewarp goes online for two things. While its window is open, it asks GitHub
+Without cloud storage, Rewarp goes online for two things. While its window is open, it asks GitHub
 whether there is a new version, and it downloads that version when you choose to
 install it. And if you choose to download more languages for Copy text, it gets the
 free PaddleOCR models (about 90 MB) from [Hugging Face](https://huggingface.co/privacy) once.
@@ -17,6 +17,19 @@ which game you are playing. Discord shows it on your profile.
 Rewarp does not read your keyboard. It registers your hotkeys with Windows, and
 Windows tells it when one of them is pressed. Only if you turn on push to talk
 does it check whether that one key is held down, while the microphone is recorded.
+
+## Cloud storage
+
+This is off until you connect a storage of your own in Settings > Cloud storage. Then
+Rewarp uploads the clips you choose, or every new clip if you turn on automatic
+upload. They go straight from your PC to your storage. We never see them, and what
+the company behind your storage may do with them is in its own privacy policy.
+
+Your secret key is kept by Windows in its Credential Manager. It is never in your
+settings, backups or reports.
+
+Everyone who has a link you copied can open that clip. A link works for 7 days, or
+until you remove the clip if you set up links that never expire.
 
 ## Reports
 

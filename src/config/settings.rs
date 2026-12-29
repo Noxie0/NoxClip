@@ -48,6 +48,7 @@ group! {
         games: GameSettings = GameSettings::default(),
         sharing: SharingSettings = SharingSettings::default(),
         screenshots: ScreenshotSettings = ScreenshotSettings::default(),
+        cloud: CloudSettings = CloudSettings::default(),
         app: AppSettings = AppSettings::default(),
         limits: LimitSettings = LimitSettings::default(),
         window: WindowSettings = WindowSettings::default(),
@@ -252,6 +253,31 @@ group! {
         mb: u32 = 20,
         height: u32 = 0,
         fps: u32 = 0,
+    }
+}
+
+group! {
+    /// The user's own cloud storage. Its secret key is not here, see
+    /// `cloud::secret`.
+    CloudSettings {
+        address: String = String::new(),
+        /// The storage said so. Empty = goes by the address.
+        region: String = String::new(),
+        /// Empty = no storage is connected.
+        bucket: String = String::new(),
+        key_id: String = String::new(),
+        /// In the bucket.
+        folder: String = "Rewarp".to_owned(),
+        /// Where everybody can open its files, if anywhere.
+        public_address: String = String::new(),
+        /// Clips from this moment on go there by themselves. 0 = none.
+        new_clips_from: i64 = 0,
+    }
+}
+
+impl CloudSettings {
+    pub fn is_connected(&self) -> bool {
+        !self.bucket.is_empty()
     }
 }
 

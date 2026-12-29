@@ -15,7 +15,7 @@ use rewarp::ui_kit::{icons, Button};
 
 use super::widgets::{self, menu_divider, menu_heading, menu_item, menu_submenu, ItemKind};
 use super::{folders, screenshots, LibraryView, Section};
-use crate::state::{RewarpUiState, SortOrder};
+use crate::state::{CloudMark, RewarpUiState, SortOrder};
 use crate::ui::tr_ui;
 
 mod card;

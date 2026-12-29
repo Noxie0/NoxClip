@@ -10,7 +10,7 @@ use rewarp::ui_kit::theme::{color, radius, space, text};
 use rewarp::ui_kit::Button;
 
 use super::kit::{self, divider, row};
-use super::{app, audio, commit, recording, screenshots};
+use super::{app, audio, cloud, commit, recording, screenshots};
 use crate::state::{RewarpUiState};
 use crate::ui::pages::widgets;
 use crate::ui::tr_ui;
@@ -83,6 +83,8 @@ pub(in crate::ui::pages) fn storage(ui: &mut Ui, state: &mut RewarpUiState, now:
         app::storage_limit_row(ui, state, now);
         divider(ui);
         app::auto_delete_row(ui, state, now);
+        divider(ui);
+        cloud::setup_row(ui, state);
     });
     ui.add_space(space::MD);
     restore_offer(ui, state, now);

@@ -286,7 +286,7 @@ pub(super) fn quality_tiles(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         for &q in row {
             let (res, fps) = q.parts();
             let cfg = &state.snapshot.config;
-            let selected = cfg.video.resolution == res && cfg.video.fps == fps;
+            let selected = cfg.video.resolution == res && cfg.video.fps.as_u32() == fps.as_u32();
             let fits = fits(q) && (!fps.is_high() || cfg.can_use_high_fps());
             let (title, detail) = q.title();
             let tile = kit::ChoiceTile {

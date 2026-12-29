@@ -46,8 +46,9 @@ use eframe::egui::{
 use game_badge::paint_game_badge;
 use helpers::{
     ease_out_cubic, fit_text_width, format_m_ss, friendly_clip_title, reveal_clip_with_toast,
-    tr_ui, white_a,
+    white_a,
 };
+pub(crate) use helpers::tr_ui;
 use rewarp::ipc::Request;
 use rewarp::library::ClipRecord;
 use rewarp::ui_kit::theme::color;
@@ -59,6 +60,8 @@ use layers::Layers;
 pub fn render_app(ctx: &egui::Context, state: &mut RewarpUiState) {
     let now = ctx.input(|i| i.time);
     state.poll_background_ipc(ctx, now);
+    // Not in the window for a single picture, or both would upload.
+    state.poll_uploads(now);
 
     let captured = hotkey_capture::run(ctx, state, now);
     if !captured {
@@ -126,6 +129,7 @@ fn draw_on_top(ctx: &egui::Context, state: &mut RewarpUiState, now: f64, setup: 
         pages::send_logs::render(ctx, state, now);
     }
     pages::deleting::render(ctx, state, now);
+    pages::cloud::render(ctx, state, now);
     modals::render_close_notice(ctx, state, now);
     editor::render_close_question(ctx, state);
     let blocked = Layers::of(state).block_shell(state);

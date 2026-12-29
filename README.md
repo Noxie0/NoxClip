@@ -9,7 +9,7 @@
 <a href="https://github.com/reqonn/Rewarp"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2Freqonn%2FRewarp&query=%24.stargazers_count&style=for-the-badge&labelColor=1c1c1f&label=Star%20on%20GitHub&color=b6f03c&logo=github&logoColor=white" alt="Star on GitHub" height="30" /></a>
 
 **A fast, lightweight game clipper for Windows, written in Rust.**<br />
-No account. No ads. No uploads.
+No account. No ads. No tracking.
 
 </div>
 
@@ -23,6 +23,7 @@ No account. No ads. No uploads.
 - **Library:** sorted by game, with folders, favorites and search
 - **Separate sound tracks:** game, microphone and other apps
 - **Small files:** choose a size and the clip fits
+- **Your own cloud storage:** upload clips to Cloudflare R2, Backblaze B2, Amazon S3 or any other S3 storage, and share a link
 - **Safe:** Trash, automatic backups and crash recovery
 
 ### Video editor

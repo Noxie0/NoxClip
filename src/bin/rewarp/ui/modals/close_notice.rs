@@ -3,7 +3,7 @@ use crate::state::RewarpUiState;
 use crate::ui::{closing, tr_ui};
 use eframe::egui::{self, Id, RichText, Ui};
 use rewarp::ui_kit::theme::{color, space, text};
-use rewarp::ui_kit::{modal, Button, Toggle};
+use rewarp::ui_kit::{modal, Button, ConfirmDialog, DialogOutcome, Toggle};
 
 enum Choice {
     KeepOpen,
@@ -13,6 +13,10 @@ enum Choice {
 
 pub fn render(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) {
     if !state.frame.close_notice {
+        return;
+    }
+    if state.frame.about_upload {
+        about_upload(ctx, state);
         return;
     }
     let recording = state.snapshot.recording.on;
@@ -34,6 +38,17 @@ pub fn render(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) {
             state.snapshot.config.app.close_without_notice = true;
             state.push_config_update(now);
         }
+        closing::close_window(ctx, state);
+    }
+}
+
+fn about_upload(ctx: &egui::Context, state: &mut RewarpUiState) {
+    let answer = ConfirmDialog::new("close_upload", tr_ui("Close Rewarp while it uploads?"), tr_ui("The upload continues when you open Rewarp again."))
+        .confirm(tr_ui("Close window"))
+        .cancel(tr_ui("Cancel"))
+        .show(ctx);
+    state.frame.close_notice = answer == DialogOutcome::Open;
+    if answer == DialogOutcome::Confirmed {
         closing::close_window(ctx, state);
     }
 }

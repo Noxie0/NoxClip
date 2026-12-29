@@ -24,6 +24,8 @@ enum Kind {
     Saving(u32),
     /// A recording is about to start.
     Counting,
+    /// Clips are on their way into the cloud storage.
+    Uploading,
 }
 
 #[derive(Clone, PartialEq)]
@@ -31,6 +33,14 @@ struct Toast {
     text: String,
     kind: Kind,
     undo: Option<i64>,
+    /// Clips that can be shared with a link now.
+    links: Vec<i64>,
+}
+
+impl Toast {
+    fn new(text: impl Into<String>, kind: Kind) -> Self {
+        Self { text: text.into(), kind, undo: None, links: Vec::new() }
+    }
 }
 
 /// Messages are plain strings (many come from the daemon); the ones that
@@ -48,17 +58,17 @@ fn current(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) -> Option<T
     if let Some(p) = &state.waiting.compress {
         let pct = p.load(std::sync::atomic::Ordering::Acquire).min(100);
         ctx.request_repaint_after(std::time::Duration::from_millis(80));
-        return Some(Toast { text: tr_ui("Compressing").to_owned(), kind: Kind::Working(pct), undo: None });
+        return Some(Toast::new(tr_ui("Compressing"), Kind::Working(pct)));
     }
     if let Some(job) = &state.editor_save {
         let pct = job.progress.load(std::sync::atomic::Ordering::Acquire).min(100);
         ctx.request_repaint_after(std::time::Duration::from_millis(80));
-        return Some(Toast { text: tr_ui("Saving your edit").to_owned(), kind: Kind::Saving(pct), undo: None });
+        return Some(Toast::new(tr_ui("Saving your edit"), Kind::Saving(pct)));
     }
     let left = state.snapshot.recording.countdown;
     if left > 0 && !state.snapshot.recording.on {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
-        return Some(Toast { text: format!("{} {left}", tr_ui("Recording starts in")), kind: Kind::Counting, undo: None });
+        return Some(Toast::new(format!("{} {left}", tr_ui("Recording starts in")), Kind::Counting));
     }
     let hidden = ctx.data(|d| d.get_temp::<i64>(Id::new(HIDDEN_UNDO)));
     let undo = state.snapshot.library.undo.filter(|id| Some(*id) != hidden);
@@ -67,12 +77,18 @@ fn current(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) -> Option<T
         if left > 0.0 {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.min(60.0)));
             let deleted = undo.is_some() && msg.starts_with("Clip deleted");
-            let kind = if deleted { Kind::Deleted } else if is_problem(msg) { Kind::Problem } else { Kind::Done };
-            return Some(Toast { text: tr_ui(msg).to_owned(), kind, undo: undo.filter(|_| deleted) });
+            let kind = match msg.as_str() {
+                _ if deleted => Kind::Deleted,
+                crate::state::UPLOADING => Kind::Uploading,
+                _ if is_problem(msg) => Kind::Problem,
+                _ => Kind::Done,
+            };
+            let links = state.uploads.said(msg).map(<[i64]>::to_vec).unwrap_or_default();
+            return Some(Toast { undo: undo.filter(|_| deleted), links, ..Toast::new(tr_ui(msg), kind) });
         }
         state.banner = None;
     }
-    undo.map(|id| Toast { text: tr_ui("Clip deleted").to_owned(), kind: Kind::Deleted, undo: Some(id) })
+    undo.map(|id| Toast { undo: Some(id), ..Toast::new(tr_ui("Clip deleted"), Kind::Deleted) })
 }
 
 const HIDDEN_UNDO: &str = "toast_hidden_undo";
@@ -106,7 +122,11 @@ pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState
         Kind::Working(_) | Kind::Saving(_) => Some(tr_ui("Stop")),
         Kind::Counting => Some(tr_ui("Cancel")),
         _ if toast.undo.is_some() => Some(tr_ui("Undo")),
-        _ => None,
+        _ => match toast.links.len() {
+            0 => None,
+            1 => Some(tr_ui("Copy link")),
+            _ => Some(tr_ui("Copy links")),
+        },
     };
     let action_g = action.map(|a| ctx.fonts(|f| f.layout_no_wrap(a.to_owned(), text::label(), color::TEXT)));
     // "100%" so the card keeps its width while counting.
@@ -151,6 +171,7 @@ pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState
             Kind::Counting => (icons::RECORDING, color::DANGER),
             Kind::Saving(_) => (icons::CLIPS, color::ACCENT_DEFAULT),
             Kind::Working(_) => (icons::COMPRESS, color::ACCENT_DEFAULT),
+            Kind::Uploading => (icons::CLOUD_UP, color::TEXT_MUTED),
         };
         icons::paint(&p, Pos2::new(rect.left() + pad + ICON / 2.0, mid), icon, ICON, fg);
         let x = rect.left() + pad + ICON + space::SM;
@@ -189,6 +210,7 @@ pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState
                         }
                     }
                     Kind::Counting => state.dispatch_ipc(Request::Record, now),
+                    _ if !toast.links.is_empty() => state.copy_cloud_links(&toast.links),
                     _ => undo(state, &toast, now),
                 }
             }

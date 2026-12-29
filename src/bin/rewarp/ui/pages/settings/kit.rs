@@ -487,16 +487,17 @@ pub(super) fn hotkey_field(ui: &mut Ui, combo: &str, rebinding: bool) -> Respons
 }
 
 /// Single-line text input on a dark field.
-pub(super) fn text_field(ui: &mut Ui, value: &mut String, hint: &str, width: f32, password: bool) -> Response {
+pub(in crate::ui) fn text_field(ui: &mut Ui, value: &mut String, hint: &str, width: f32, password: bool) -> Response {
     egui::Frame::none()
         .fill(color::BG)
         .rounding(Rounding::same(radius::MD))
-        .inner_margin(Margin::symmetric(space::MD, 9.0))
+        .inner_margin(Margin::symmetric(space::LG, 11.0))
         .show(ui, |ui| {
             ui.add(
                 TextEdit::singleline(value)
                     .frame(false)
-                    .desired_width(width - space::MD * 2.0)
+                    .margin(Margin::ZERO)
+                    .desired_width(width - space::LG * 2.0)
                     .hint_text(RichText::new(tr_ui(hint)).color(color::TEXT_DIM))
                     .font(text::body())
                     .text_color(color::TEXT)

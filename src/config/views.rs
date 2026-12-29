@@ -42,8 +42,8 @@ impl AppConfig {
     }
 
     /// Back to the defaults, except for what is not a matter of taste: where
-    /// the clips are, how the library is arranged, what was measured on this
-    /// PC, the window, and what Windows itself has been told.
+    /// the clips are, how the library is arranged, the cloud storage, what was
+    /// measured on this PC, the window, and what Windows itself has been told.
     pub fn reset(&self) -> Self {
         let kept = self.clone();
         let mut fresh = Self { window: kept.window, speed: kept.speed, ..Self::default() };
@@ -54,6 +54,7 @@ impl AppConfig {
         fresh.library.by_game = kept.library.by_game;
         fresh.app.welcomed = kept.app.welcomed;
         fresh.replay.on = kept.replay.on;
+        fresh.cloud = super::CloudSettings { new_clips_from: 0, ..kept.cloud };
         fresh
     }
 
@@ -113,6 +114,7 @@ mod tests {
             },
             speed: crate::config::EncoderSpeed { pixels_per_sec: 5, measured_on: "GPU".into(), h264_at_120: true },
             replay: crate::config::ReplaySettings { on: false, ..Default::default() },
+            cloud: crate::config::CloudSettings { bucket: "clips".into(), key_id: "AK".into(), ..Default::default() },
             ..Default::default()
         };
         let changed = AppConfig {
@@ -123,6 +125,7 @@ mod tests {
             },
             keys: crate::config::Hotkeys { save_clip: "F1".into(), ..kept.keys.clone() },
             library: crate::config::LibrarySettings { limit_gb: 0, ..kept.library.clone() },
+            cloud: crate::config::CloudSettings { new_clips_from: 5, ..kept.cloud.clone() },
             ..kept.clone()
         };
         assert_eq!(changed.reset(), kept);

@@ -13,6 +13,7 @@ mod player;
 mod recorder;
 #[cfg(test)]
 mod tests;
+mod uploads;
 mod viewer;
 
 use std::cmp::Ordering;
@@ -31,6 +32,7 @@ use rewarp::updater::ReleaseInfo;
 
 pub use parts::*;
 pub use player::Player;
+pub use uploads::{Mark as CloudMark, Uploads, UPLOADING};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavTab {
@@ -112,12 +114,13 @@ pub enum SettingsCategory {
     Hotkeys,
     Games,
     Storage,
+    Cloud,
     General,
     About,
 }
 
 impl SettingsCategory {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Capture,
         Self::Clipping,
         Self::Screenshots,
@@ -125,6 +128,7 @@ impl SettingsCategory {
         Self::Hotkeys,
         Self::Games,
         Self::Storage,
+        Self::Cloud,
         Self::General,
         Self::About,
     ];
@@ -185,6 +189,7 @@ pub struct RewarpUiState {
     pub import: ImportDialog,
     pub pictures: Pictures,
     pub waiting: Waiting,
+    pub uploads: Uploads,
     /// Text and the time it was set; shown for 3.5 s from that time.
     pub banner: Option<(String, f64)>,
     /// Result of "show in Explorer".
@@ -236,6 +241,7 @@ impl RewarpUiState {
             import: Default::default(),
             pictures: Default::default(),
             waiting: Default::default(),
+            uploads: Uploads::new(waker.clone()),
             banner: None,
             reveal_tx,
 

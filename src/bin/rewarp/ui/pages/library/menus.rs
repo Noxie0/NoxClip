@@ -97,6 +97,9 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
     let folder_names = folders::folder_list(state);
 
     let can_montage = !viewing && crate::ui::editor::can_be_montage(chosen(state, &targets));
+    // Nothing about it until somebody has connected a storage.
+    let connected = state.snapshot.config.cloud.is_connected();
+    let marks: Vec<Option<CloudMark>> = if connected { chosen(state, &targets).map(|c| state.uploads.mark(c)).collect() } else { Vec::new() };
 
     enum Act {
         Edit,
@@ -111,6 +114,10 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
         NewFolder,
         Unfile,
         Delete,
+        Upload,
+        StopUpload,
+        CopyLinks,
+        RemoveFromCloud,
     }
     let mut act = None;
     let id = Id::new("page_clip_menu");
@@ -141,6 +148,27 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
                 act = Some(Act::Copy);
             }
             exp_at = menu_submenu(ui, "export", "Compress");
+        }
+        if !marks.is_empty() {
+            menu_divider(ui);
+        }
+        if marks.contains(&None) && menu_item(ui, "Upload to cloud", ItemKind::Normal, None) {
+            act = Some(Act::Upload);
+        }
+        let going = marks.iter().flatten().find(|mark| **mark != CloudMark::There);
+        if let Some(mark) = going {
+            let percent = if let CloudMark::Going(percent) = mark { Some(format!("{percent}%")) } else { None };
+            if menu_item(ui, "Stop upload", ItemKind::Normal, percent.as_deref()) {
+                act = Some(Act::StopUpload);
+            }
+        }
+        if marks.contains(&Some(CloudMark::There)) {
+            if menu_item(ui, if many { "Copy links" } else { "Copy link" }, ItemKind::Normal, None) {
+                act = Some(Act::CopyLinks);
+            }
+            if menu_item(ui, "Remove from cloud", ItemKind::Normal, None) {
+                act = Some(Act::RemoveFromCloud);
+            }
         }
         menu_divider(ui);
         let fav = !many && clip.favorite;
@@ -230,6 +258,14 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
                     state.close_clip_modal();
                 }
                 crate::ui::pages::deleting::clips(state, targets.clone(), now_secs);
+            }
+            Act::Upload => state.upload_clips(&targets, now_secs),
+            Act::StopUpload => state.uploads.stop(&targets),
+            Act::CopyLinks => state.copy_cloud_links(&targets),
+            Act::RemoveFromCloud => {
+                let there = |c: &&ClipRecord| state.uploads.mark(c) == Some(CloudMark::There);
+                let clips = chosen(state, &targets).filter(there).map(|c| c.id).collect();
+                state.pages.cloud.ask_to_remove(clips);
             }
         }
         state.pages.clip_menu = None;

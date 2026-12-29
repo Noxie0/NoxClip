@@ -4,6 +4,7 @@
 //! The clip viewer, dialogs and toasts live in the sibling modules of
 //! `src/bin/rewarp/ui/`.
 
+pub(in crate::ui) mod cloud;
 mod folders;
 mod clip_audio;
 mod home;
@@ -131,6 +132,7 @@ pub struct PagesState {
     pub screenshots: screenshots::Screenshots,
     /// Backups page of the settings.
     pub backups: settings::Backups,
+    pub cloud: cloud::Cloud,
     list_cache: library::ClipListCache,
     home_cache: library::ClipListCache,
     /// The sharp picture of the latest clip on Home.

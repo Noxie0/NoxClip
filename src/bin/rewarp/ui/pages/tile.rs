@@ -6,6 +6,7 @@ use rewarp::ui_kit::icons;
 use rewarp::ui_kit::theme::{color, radius, text};
 
 use super::widgets;
+use crate::state::CloudMark;
 
 pub(super) const GAP: f32 = 16.0;
 /// Height of the panel under the picture: a name and one line.
@@ -64,12 +65,34 @@ pub(super) fn picture(p: &Painter, place: Rect, texture: Option<&TextureHandle>,
     crate::art::paint_rounded_image(p, t.id(), place, TOP, part, tint(deleted));
 }
 
-/// How long it is, in the corner of the picture.
-pub(super) fn duration(p: &Painter, place: Rect, words: String) {
+/// How long it is, in the corner of the picture. Says where that is.
+pub(super) fn duration(p: &Painter, place: Rect, words: String) -> Rect {
     let g = p.layout_no_wrap(words, text::caption(), color::TEXT);
-    let chip = Rect::from_min_size(Pos2::new(place.right() - g.size().x - 14.0, place.bottom() - 26.0), Vec2::new(g.size().x + 8.0, 18.0));
-    p.rect_filled(chip, Rounding::same(4.0), Color32::from_black_alpha(180));
+    let chip = chip(p, Pos2::new(place.right() - 6.0, place.bottom() - 26.0), g.size().x);
     p.galley(chip.center() - g.size() / 2.0, g, color::TEXT);
+    chip
+}
+
+/// A dark box for so much, that ends here.
+fn chip(p: &Painter, top_right: Pos2, wide: f32) -> Rect {
+    let chip = Rect::from_min_size(top_right - Vec2::new(wide + 8.0, 0.0), Vec2::new(wide + 8.0, 18.0));
+    p.rect_filled(chip, Rounding::same(4.0), Color32::from_black_alpha(180));
+    chip
+}
+
+/// Left of the length: the clip is in the cloud storage, or on its way.
+pub(super) fn cloud(p: &Painter, length: Rect, mark: CloudMark) {
+    const ICON: f32 = 13.0;
+    let (icon, words, ink) = match mark {
+        CloudMark::There => (icons::CLOUD_DONE, String::new(), color::TEXT),
+        CloudMark::Going(percent) => (icons::CLOUD_UP, format!("{percent}%"), color::TEXT),
+        CloudMark::Waiting => (icons::CLOUD_UP, String::new(), color::TEXT_MUTED),
+    };
+    let g = p.layout_no_wrap(words, text::caption(), ink);
+    let words_w = if g.is_empty() { 0.0 } else { g.size().x + 4.0 };
+    let chip = chip(p, Pos2::new(length.left() - 4.0, length.top()), ICON + words_w);
+    icons::paint(p, Pos2::new(chip.left() + 4.0 + ICON / 2.0, chip.center().y), icon, ICON, ink);
+    p.galley(Pos2::new(chip.right() - 4.0 - g.size().x, chip.center().y - g.size().y / 2.0), g, ink);
 }
 
 /// Name and line under the picture, the line from `line_x`.

@@ -11,6 +11,7 @@ mod audio;
 #[cfg(feature = "auto-clips")]
 mod auto_clips;
 mod backups;
+mod cloud;
 mod kit;
 mod game_lists;
 mod game_profiles;
@@ -25,7 +26,7 @@ pub(crate) use app::Startup;
 pub(crate) use backups::Backups;
 pub(crate) use game_lists::TypedGame;
 pub(crate) use open_apps::OpenApps;
-pub(in crate::ui) use kit::slider as settings_slider;
+pub(in crate::ui) use kit::{slider as settings_slider, text_field as settings_field};
 
 use egui::{
     Align, Align2, CursorIcon, FontFamily, FontId, Id, Layout, Margin, Pos2, Rect, RichText,
@@ -52,7 +53,7 @@ const GROUPS: [(&str, &[SettingsCategory]); 3] = [
         ],
     ),
     ("Clips and screenshots", &[SettingsCategory::Clipping, SettingsCategory::Screenshots, SettingsCategory::Hotkeys]),
-    ("App", &[SettingsCategory::General, SettingsCategory::Storage, SettingsCategory::About]),
+    ("App", &[SettingsCategory::General, SettingsCategory::Storage, SettingsCategory::Cloud, SettingsCategory::About]),
 ];
 
 /// Icon, title, one-line description, tabs and search keywords of a page.
@@ -116,6 +117,13 @@ fn meta(cat: SettingsCategory) -> PageMeta {
             "Clips folder, storage limit and backups.",
             &["Files", "Backups"],
             "storage clips folder disk quota limit delete import space trash backup restore",
+        ),
+        C::Cloud => (
+            icons::CLOUD,
+            "Cloud storage",
+            super::cloud::ABOUT,
+            &[],
+            "cloud storage upload share link online s3 bucket cloudflare r2 backblaze b2 amazon aws wasabi minio google drive onedrive dropbox",
         ),
         C::General => (
             icons::SETTINGS,
@@ -362,6 +370,7 @@ fn page_body(ui: &mut Ui, state: &mut RewarpUiState, cat: SettingsCategory, tab:
             app::folder(ui, state, now);
         }
         (C::Storage, _) => backups::page(ui, state, now),
+        (C::Cloud, _) => cloud::page(ui, state, now),
         (C::About, _) => {
             about::updates(ui, state);
             about::help(ui, state);
@@ -381,6 +390,11 @@ pub(super) use screenshots::default_app_row as default_screenshot_app_row;
 
 fn commit(state: &mut RewarpUiState, now_secs: f64) {
     state.push_config_update(now_secs);
+}
+
+/// A card like the ones here, for what else is shown on a page.
+pub(super) fn plain_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    kit::card(ui, "", add);
 }
 
 /// Queues the config to be sent once the user stops dragging or typing

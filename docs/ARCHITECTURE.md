@@ -87,7 +87,8 @@ Shared by all three binaries.
 | `audio::gate` | The microphone's switch and push to talk. Applied where its sound comes in, so nothing said before counts. |
 | `audio::mic_fx`, `denoise`, `sides` | The microphone: noise reduction (RNNoise), and those that use only one side. |
 | `audio::limiter` | Turns sounds that are too loud together down for a moment. Used wherever sounds are added up while recording, playing or exporting. |
-| `test_dir` | Tests only: a folder that removes itself. |
+| `test_dir`, `test_server` | Tests only: a folder that removes itself; a web server on this PC that answers what it is told. |
+| `cloud` + `cloud/` | The user's own S3 storage. `address` finds bucket and host in what was typed, `sign` signs requests and links (AWS Signature V4), `storage` checks a storage and puts its answers into plain words (`Problem`), `upload` sends a clip, a big one in parts, so that a bad line only costs one of them, `secret` keeps the secret key in Windows' Credential Manager. The key and signed links never go into the settings, the log or a report. |
 | `auto_clip` | All builds understand existing marks and montages. With `auto-clips`, highlights (kill, multikill, ace, round won) from League's Live Client Data (`league`, read with WinHTTP in `live_client`) and Valve's Game State Integration (`gsi`; its cfg file in the game, `gsi_files`); `Combiner` makes one clip of a multikill. |
 | `updater`, `discord_rpc`, `log`, `app_icon` | Update checks, Discord status, logging, icons. |
 
@@ -95,7 +96,9 @@ Shared by all three binaries.
 
 - `state.rs`: `RewarpUiState`, everything the window remembers between frames,
   plus the IPC client and helpers that send requests (`state/`: `nav`, `viewer`,
-  `recorder`, `pictures`, `player`: everything about the clip that plays).
+  `recorder`, `pictures`, `player`: everything about the clip that plays;
+  `uploads`: what goes to the cloud storage, on a thread of its own, and what
+  is there already).
 - `ui.rs`: `render_app` plus shared theme/text helpers. The screens live in
   `ui/`: `pages/` (rail, top bar, library, folders, home, settings,
   setup), `viewer.rs` + `viewer/` (clip viewer, player controls, export
@@ -104,6 +107,10 @@ Shared by all three binaries.
   `inspect`, `menu`, `save`; projects on disk in `drafts`, listed by
   `pages/projects.rs`), `photo.rs` + `photo/` (the photo editor), `modals.rs`
   (dialogs), `toast.rs` and `import.rs`.
+- `pages/page_bar.rs`: the bar at the top of everything that fills the window: an
+  open clip or screenshot, the editors, the first steps.
+- `pages/cloud.rs` + `pages/cloud/`: connecting a cloud storage. `providers` has
+  the steps for each company, `guide` draws them.
 - `art.rs`: small pieces of painting that several pages share.
 - `app.rs`: opens the window; `window_place` puts it where it was; `dev` has the
   switches for scripted checks in debug builds or with the Cargo feature `dev`.
@@ -133,7 +140,7 @@ Use these instead of writing the same again.
 | Media Foundation: starting it, media types, finding encoders | `mf` |
 | A bitmap for GDI | `canvas` |
 | Registry, monitors, clipboard, file pickers, start-up entry | `win_ffi` |
-| Web requests | `https` |
+| Web requests | `https`; one connection for many of them: `https::line` |
 | Processor cores and memory limits | `limits`, `threads` |
 | A folder for a test | `test_dir::TestDir` |
 

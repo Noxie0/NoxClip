@@ -43,6 +43,10 @@ pub const RECORDING: &str = glyph::RECORD;
 pub const REPLAY: &str = bold::CLOCK_COUNTER_CLOCKWISE;
 pub const STOP: &str = glyph::STOP;
 pub const STORAGE: &str = glyph::HARD_DRIVES;
+pub const CLOUD: &str = glyph::CLOUD;
+/// On the way there, and there.
+pub const CLOUD_UP: &str = glyph::CLOUD_ARROW_UP;
+pub const CLOUD_DONE: &str = glyph::CLOUD_CHECK;
 pub const SETTINGS: &str = glyph::GEAR_SIX;
 pub const SEARCH: &str = bold::MAGNIFYING_GLASS;
 pub const NOTIFICATIONS: &str = glyph::BELL;
@@ -82,6 +86,7 @@ pub const TRIM_START: &str = "shape:trim-start";
 pub const TRIM_END: &str = "shape:trim-end";
 pub const SNAP: &str = bold::MAGNET;
 pub const DETACH: &str = bold::LINK_BREAK;
+pub const LINK: &str = bold::LINK;
 pub const TURN: &str = bold::ARROW_CLOCKWISE;
 pub const FIT: &str = bold::ARROWS_OUT_LINE_HORIZONTAL;
 pub const TEXT: &str = bold::TEXT_T;
@@ -109,7 +114,7 @@ pub const SHOWN: &str = glyph::EYE;
 pub const HIDDEN: &str = glyph::EYE_SLASH;
 pub const PICK: &str = glyph::EYEDROPPER;
 
-const LINE_ICONS: [&str; 25] = [FLIP, AREA, ARROW, LINE, SQUARE, CIRCLE, SNAP, DETACH, UNDO, REDO, TURN, FIT, TEXT, FRAME, CLOSE, ADD, MINUS, MORE, CHECK, CHEVRON_DOWN, CHEVRON_UP, BACK, FORWARD, GO, SEARCH];
+const LINE_ICONS: [&str; 26] = [LINK, FLIP, AREA, ARROW, LINE, SQUARE, CIRCLE, SNAP, DETACH, UNDO, REDO, TURN, FIT, TEXT, FRAME, CLOSE, ADD, MINUS, MORE, CHECK, CHEVRON_DOWN, CHEVRON_UP, BACK, FORWARD, GO, SEARCH];
 
 /// The font an icon must be drawn with.
 pub fn font(icon: &str, size: f32) -> FontId {

@@ -11,6 +11,7 @@ use std::path::Path;
 use serde_json::json;
 
 use crate::https::Fail;
+use crate::win_ffi::hex;
 
 const REPORT_URL: &str = "https://rewarp.app/report";
 /// Leading zero bits of the proof; the bot asks for the same.
@@ -93,7 +94,8 @@ pub fn settings(config: &crate::config::AppConfig) -> String {
     // Named one by one, so say here when a new setting is private.
     let private = [
         "/library/folder", "/library/folders", "/library/trashed", "/sound/output", "/sound/mic/device",
-        "/video/screen", "/app/discord_id",
+        "/video/screen", "/app/discord_id", "/cloud/address", "/cloud/region", "/cloud/bucket", "/cloud/key_id",
+        "/cloud/folder", "/cloud/public_address",
     ];
     for place in private {
         if let Some(value) = all.pointer_mut(place) {
@@ -233,15 +235,7 @@ fn code_of(id: &str) -> String {
 }
 
 fn sha256(data: &[u8]) -> [u8; 32] {
-    use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
-    let mut hash = [0_u8; 32];
-    // SAFETY: a fixed algorithm and buffers of the right size.
-    let _ = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut hash) };
-    hash
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    crate::win_ffi::sha256(data).unwrap_or_default()
 }
 
 fn zero_bits(hash: &[u8]) -> u32 {
@@ -318,6 +312,29 @@ mod tests {
         assert!(clean.contains("Saved clip: <name>\n"), "{clean}");
         assert!(!clean.to_lowercase().contains("deltu"), "{clean}");
         assert!(clean.ends_with("app starting\n"));
+    }
+
+    #[test]
+    fn settings_say_nothing_about_who_it_is() {
+        use crate::config::{AppConfig, AppSettings, CloudSettings, LibrarySettings};
+        let who = "deltu".to_owned();
+        let config = AppConfig {
+            library: LibrarySettings { folder: who.clone(), folders: vec![who.clone()], ..Default::default() },
+            app: AppSettings { discord_id: who.clone(), ..Default::default() },
+            cloud: CloudSettings {
+                address: format!("https://{who}.example.com"),
+                region: who.clone(),
+                bucket: who.clone(),
+                key_id: who.clone(),
+                folder: who.clone(),
+                public_address: format!("https://clips.{who}.com"),
+                new_clips_from: 5,
+            },
+            ..Default::default()
+        };
+        let sent = settings(&config);
+        assert!(!sent.contains(&who), "{sent}");
+        assert!(sent.contains(r#""bucket":"set""#) && sent.contains(r#""new_clips_from":5"#), "{sent}");
     }
 
     #[test]

@@ -111,8 +111,10 @@ pub(in crate::ui) fn clip_card(
         p.rect_filled(thumb, round, Color32::from_black_alpha(dim));
     }
 
-    // Duration chip
-    tile::duration(&p, thumb, clip.duration_str());
+    let length = tile::duration(&p, thumb, clip.duration_str());
+    if let Some(mark) = state.uploads.mark(clip).filter(|_| !trash) {
+        tile::cloud(&p, length, mark);
+    }
 
     let mut clicked = false;
     if trash {

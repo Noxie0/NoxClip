@@ -166,6 +166,9 @@ impl RewarpUiState {
         if recording.on || recording.countdown > 0 {
             return Some("Waits until your recording is stopped.");
         }
+        if self.uploads.asked_for() > 0 {
+            return Some("Waits until your upload is finished.");
+        }
         let changed = self.photo.as_ref().is_some_and(|photo| photo.is_changed());
         (changed || photo_window_is_open()).then_some("Waits until the screenshot editor is closed. Keep Rewarp open.")
     }
