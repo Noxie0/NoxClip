@@ -20,6 +20,8 @@ mod window_source;
 mod worker;
 
 #[cfg(test)]
+mod busy_test;
+#[cfg(test)]
 mod cards_test;
 #[cfg(test)]
 mod fullscreen_test;

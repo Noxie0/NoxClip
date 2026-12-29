@@ -574,9 +574,11 @@ pub(super) mod tests {
         let at: Vec<i32> = std::env::var("REWARP_WINDOW").unwrap_or_default().split(',').filter_map(|n| n.parse().ok()).collect();
         let [left, top, right, bottom] = at.try_into().unwrap_or([200, 150, 900, 600]);
         let window = RECT { left, top, right, bottom };
-        for (name, scale, draw) in [("window", 1.0, false), ("area", 1.0, true), ("large", 1.5, false), ("moved", 1.0, false)] {
+        for (name, scale, draw) in [("window", 1.0, false), ("area", 1.0, true), ("large", 1.5, false), ("moved", 1.0, false), ("any", 1.0, false), ("any_small", 1.0, false)] {
             let mut choice = choice::Choice::new(whole, &[window], vec![whole], POINT { x: (left + right) / 2, y: (top + bottom) / 2 });
-            if !draw {
+            if name.starts_with("any") {
+                choice.set_shape(choice::Shape::Area);
+            } else if !draw {
                 choice.set_shape(choice::Shape::Window);
             } else {
                 choice.press(POINT { x: 300, y: 200 });
@@ -586,6 +588,9 @@ pub(super) mod tests {
             if name == "large" {
                 overlay = overlay.in_style(true);
                 overlay.open_menu(bar::Menu::Kind);
+            }
+            if name == "any_small" {
+                overlay = overlay.in_style(true);
             }
             if name == "moved" {
                 overlay.drag_bar(POINT { x: 400, y: h as i32 - 60 });
