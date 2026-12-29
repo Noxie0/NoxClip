@@ -394,6 +394,12 @@ pub(super) fn clips(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
                 picked
             });
         });
+        divider(ui);
+        row(ui, "Reminder when capture is disabled", tr_ui("Appears when you start a game."), |ui| {
+            if ui.add(Toggle::new(&mut state.snapshot.config.replay.remind, color::ACCENT_DEFAULT)).changed() {
+                commit(state, now);
+            }
+        });
     });
 }
 

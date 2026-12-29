@@ -91,6 +91,8 @@ group! {
         /// Switched off by hand, so it stays off after the next start, too.
         /// Before 2.6.0 this was not noted and the desktop switched it on.
         kept_off: bool = false,
+        /// Says so when a game starts while the replay is off.
+        remind: bool = true,
         length: ClipLength = ClipLength::Sec30,
         /// Seconds kept after the key press.
         after_secs: u32 = 0,

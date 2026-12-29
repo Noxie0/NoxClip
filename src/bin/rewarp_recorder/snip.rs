@@ -10,7 +10,6 @@ mod filming;
 mod last;
 mod overlay;
 mod popup;
-mod sheet;
 mod tip;
 mod tool;
 mod waiting;
@@ -205,7 +204,7 @@ fn show_after(core: &Core, picture: RawFrame, path: PathBuf) {
 }
 
 /// Exclusive full screen: a window on top would throw the game out of it.
-fn has_screen_to_itself() -> bool {
+pub(super) fn has_screen_to_itself() -> bool {
     // SAFETY: only asks.
     unsafe { SHQueryUserNotificationState() }.is_ok_and(|state| state == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
@@ -400,7 +399,7 @@ fn on_screen(area: RECT, screen: RECT) -> Option<RECT> {
 /// Takes away an order to quit that an earlier window of this thread left
 /// behind, as it does when it loses the keyboard while closing. The next window
 /// would close at once.
-fn forget_quit() {
+pub(super) fn forget_quit() {
     let mut message = MSG::default();
     // SAFETY: the message outlives the call.
     while unsafe { PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool() {}
@@ -484,7 +483,7 @@ fn screens() -> Vec<RECT> {
 
 /// How much larger things are on the screen with this point (1 is 100 %), and
 /// the room beside its taskbar.
-fn scale_at(at: POINT) -> (f32, RECT) {
+pub(super) fn scale_at(at: POINT) -> (f32, RECT) {
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     let (mut dpi, mut same) = (96, 96);
     // SAFETY: the out parameters outlive the calls; there is always a nearest
@@ -534,7 +533,7 @@ fn seen(hwnd: HWND) -> Option<RECT> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -555,7 +554,7 @@ mod tests {
     }
 
     /// As Windows would show it over a lighter desktop.
-    pub(super) fn on_grey((all, pixels): (RECT, Vec<u8>)) -> RawFrame {
+    pub(in super::super) fn on_grey((all, pixels): (RECT, Vec<u8>)) -> RawFrame {
         let bgra = pixels.chunks_exact(4).flat_map(|p| [0, 1, 2, 3].map(|c| if c == 3 { 255 } else { p[c] + ((255 - u32::from(p[3])) * 120 / 255) as u8 })).collect();
         RawFrame { width: all.right as u32, height: all.bottom as u32, bgra }
     }

@@ -94,8 +94,16 @@ impl Sheet {
 }
 
 /// A window for sheets: on top, without the keyboard, not in recordings. Its
-/// size comes with the first [`Sheet::show`].
+/// size comes with the first [`Sheet::show`], and it cannot be seen before.
 pub(super) fn open(class: PCWSTR, on_message: WNDPROC) -> windows::core::Result<HWND> {
+    let hwnd = open_plain(class, on_message)?;
+    // SAFETY: made above.
+    let _ = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) };
+    Ok(hwnd)
+}
+
+/// The same, but recordings show it.
+pub(super) fn open_plain(class: PCWSTR, on_message: WNDPROC) -> windows::core::Result<HWND> {
     // SAFETY: the class name is constant, and the window procedure lives as
     // long as the program.
     unsafe {
@@ -112,7 +120,6 @@ pub(super) fn open(class: PCWSTR, on_message: WNDPROC) -> windows::core::Result<
         let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
         let hwnd = CreateWindowExW(style, class, windows::core::w!("Rewarp"), WS_POPUP, 0, 0, 1, 1, None, HMENU::default(), instance, None)?;
         leave_taskbar(hwnd);
-        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         Ok(hwnd)
     }

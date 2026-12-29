@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::popup::{Choice, Popup};
-use super::sheet::{self, Motion, Sheet};
+use super::super::sheet::{self, Motion, Sheet};
 
 const STAYS: Duration = Duration::from_secs(5);
 const STAYS_IN_GAME: Duration = Duration::from_secs(3);

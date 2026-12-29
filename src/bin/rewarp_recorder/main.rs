@@ -16,11 +16,13 @@ mod hotkeys;
 mod lifecycle;
 mod menu;
 mod recording;
+mod reminder;
 mod requests;
 mod saving;
 #[cfg(feature = "auto-clips")]
 mod screen_words;
 mod screenshot;
+mod sheet;
 mod snip;
 mod talk_key;
 #[cfg(test)]

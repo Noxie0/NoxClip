@@ -16,7 +16,7 @@ use super::core::{hold, Core, DaemonCore, DESKTOP};
 use super::lifecycle::{stopped, GAME_CHANGE};
 use super::recording::{end_recording_in_trouble, stop_recording_locked};
 use super::requests::finish_recording;
-use super::window;
+use super::{reminder, window};
 
 /// The user pinned another game or none.
 pub(super) static PREFERRED_GAME_CHANGED: AtomicBool = AtomicBool::new(false);
@@ -121,7 +121,10 @@ impl GameWatch {
         // Without a game in front the tracked one stays: its window is alive.
         if let Some(game) = chosen.filter(|game| known.hwnd != Some(game.hwnd)) {
             let window_open = is_rewarp_ui_open();
-            self.game_found(&mut hold(core), &game, pin_changed, window_open);
+            let launched = self.game_found(&mut hold(core), &game, pin_changed, window_open);
+            if launched {
+                reminder::game_started(core, &game);
+            }
         }
         self.end_left_recording(core, Instant::now());
         self.looked_before = true;
@@ -196,13 +199,14 @@ impl GameWatch {
         }
     }
 
+    /// True if the game was started just now.
     fn game_found(
         &mut self,
         core: &mut DaemonCore,
         game: &DetectedGame,
         just_pinned: bool,
         window_open: bool,
-    ) {
+    ) -> bool {
         let same_game = core.active_game.as_deref() == Some(&game.display_name);
         log::info("game", &format!("found {} ({})", game.display_name, game.exe_name));
         // The desktop comes first when there is a switch, so that the game is
@@ -221,6 +225,7 @@ impl GameWatch {
             core.auto_close_ui_counter += 1;
             self.closed_window = true;
         }
+        launched
     }
 }
 

@@ -6,6 +6,7 @@ Cloud storage, custom frame rates and a snipping tool.
 - Rewarp Snipping Tool in the Start menu, with a New button and a delay
 - Screenshots: click a window to capture it, or drag an area
 - CQ level down to 10 for better quality
+- Reminder when a game starts while capture is disabled
 
 ### Improved
 - Move, minimize and maximize the window while a clip is open

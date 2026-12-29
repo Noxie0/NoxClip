@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::super::core::{hold, Core, Phase, ScreenArea};
 use super::super::recording::toggle_recording;
-use super::sheet::{self, Motion, Sheet};
+use super::super::sheet::{self, Motion, Sheet};
 
 const BACK: Rgb = [30, 30, 33];
 const HOVER: Rgb = [48, 48, 53];

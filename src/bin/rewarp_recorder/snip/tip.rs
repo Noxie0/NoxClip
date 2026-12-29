@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Gdi::DT_CENTER;
 use windows::Win32::UI::WindowsAndMessaging::{DefWindowProcW, DestroyWindow, GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_TRANSPARENT};
 
 use super::bar::{HOW, TEXT};
-use super::sheet::{self, Sheet};
+use super::super::sheet::{self, Sheet};
 
 const BACK: Rgb = [48, 48, 53];
 
