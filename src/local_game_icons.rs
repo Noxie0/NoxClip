@@ -27,6 +27,9 @@ use crate::game_detector::DetectedGame;
 const ICON_SIZE: i32 = 128;
 const ASK_AGAIN: Duration = Duration::from_secs(10 * 60);
 const MAX_FOLDER_ENTRIES: usize = 500;
+/// Some games show their frame rate in the title, so it is another one all the
+/// time.
+const NAMES_PER_WINDOW: usize = 5;
 
 /// Longest first, so that the whole ending is cut off.
 const ANTI_CHEAT_ENDINGS: [&str; 4] = ["_battleye", "_eac_eos", "_eac", "_be"];
@@ -114,15 +117,13 @@ struct Queue {
 impl Queue {
     fn is_new(&mut self, job: &Job) -> bool {
         self.recent.retain(|(_, _, at)| at.elapsed() < ASK_AGAIN);
-        let known = self
-            .recent
-            .iter()
-            .any(|(name, window, _)| *window == job.window && *name == job.name);
-        if !known {
+        let of_window = || self.recent.iter().filter(|(_, window, _)| *window == job.window);
+        let is_new = of_window().all(|(name, _, _)| *name != job.name) && of_window().count() < NAMES_PER_WINDOW;
+        if is_new {
             self.recent
                 .push((job.name.clone(), job.window, Instant::now()));
         }
-        !known
+        is_new
     }
 
     fn send(&mut self, job: Job) {
@@ -506,6 +507,14 @@ mod tests {
         assert!(!queue.is_new(&job("Hades", 1)));
         assert!(queue.is_new(&job("Hades", 2)));
         assert!(queue.is_new(&job("Celeste", 1)));
+    }
+
+    #[test]
+    fn a_title_that_always_changes_is_not_asked_for_ever() {
+        let mut queue = Queue { recent: Vec::new(), jobs: None };
+        let mut asked = |window, fps: usize| queue.is_new(&Job { name: format!("Quake - {fps} FPS"), window });
+        assert_eq!((0..200).filter(|fps| asked(1, *fps)).count(), NAMES_PER_WINDOW);
+        assert!(asked(2, 0));
     }
 
     #[test]

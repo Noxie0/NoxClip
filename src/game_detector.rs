@@ -27,7 +27,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindow, IsWindowVisible,
+    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
     EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GWL_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
     WS_CAPTION, WS_EX_TOOLWINDOW,
 };
@@ -159,16 +159,18 @@ fn text(buffer: &[u16], len: i32) -> String {
 }
 
 /// Visible and at least as big as its screen. Where it sits does not matter:
-/// some games are a few pixels off.
+/// some games are a few pixels off. An app that is only maximised does not
+/// count, also where no taskbar takes a part of the screen.
 fn fills_its_screen(hwnd: HWND) -> bool {
     let mut window = RECT::default();
     // SAFETY: these calls accept any handle value; `window` outlives them.
-    let shown = unsafe {
-        IsWindowVisible(hwnd).as_bool()
+    let (shown, maximized) = unsafe {
+        let shown = IsWindowVisible(hwnd).as_bool()
             && !IsIconic(hwnd).as_bool()
-            && GetWindowRect(hwnd, &mut window).is_ok()
+            && GetWindowRect(hwnd, &mut window).is_ok();
+        (shown, IsZoomed(hwnd).as_bool())
     };
-    if !shown {
+    if !shown || maximized && has_title_bar(hwnd.0 as isize) {
         return false;
     }
     monitor_size_of(hwnd.0 as isize).is_some_and(|(width, height)| {
