@@ -130,7 +130,8 @@ mod tests {
     }
 
     /// Settings there never was an old key for.
-    const NEW: [&str; 40] = [
+    const NEW: [&str; 41] = [
+        "replay.kept_off",
         "cloud.address", "cloud.region", "cloud.bucket", "cloud.key_id", "cloud.folder", "cloud.public_address", "cloud.new_clips_from",
         "sound.game", "sound.rest_volume", "sound.third.app", "sound.third.on", "sound.third.volume", "sound.fourth.app", "sound.fourth.on", "sound.fourth.volume",
         "app.own_sounds", "limits.cpu_percent", "limits.editing_mb", "limits.replay_mb",

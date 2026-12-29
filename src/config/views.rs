@@ -2,7 +2,7 @@
 
 use crate::library::Layout;
 
-use super::{AppConfig, GameProfile, LibrarySettings};
+use super::{AppConfig, GameProfile, LibrarySettings, ReplaySettings};
 
 const SECS_PER_DAY: i64 = 86_400;
 
@@ -18,6 +18,22 @@ impl LibrarySettings {
     pub fn set_layout(&mut self, layout: Layout) {
         self.real_files = layout == Layout::AsInApp;
         self.by_game = layout == Layout::ByGame;
+    }
+}
+
+impl ReplaySettings {
+    pub fn switch(&mut self, on: bool) {
+        (self.on, self.kept_off) = (on, !on);
+    }
+
+    pub fn switch_like(&mut self, other: &Self) {
+        (self.on, self.kept_off) = (other.on, other.kept_off);
+    }
+
+    /// When the recorder starts. The desktop is recorded from then on, unless
+    /// that was switched off.
+    pub fn begin(&mut self) {
+        self.on |= self.desktop && !self.kept_off;
     }
 }
 
@@ -53,7 +69,7 @@ impl AppConfig {
         fresh.library.real_files = kept.library.real_files;
         fresh.library.by_game = kept.library.by_game;
         fresh.app.welcomed = kept.app.welcomed;
-        fresh.replay.on = kept.replay.on;
+        fresh.replay.switch_like(&kept.replay);
         fresh.cloud = super::CloudSettings { new_clips_from: 0, ..kept.cloud };
         fresh
     }
@@ -73,6 +89,26 @@ impl AppConfig {
 mod tests {
     use super::*;
     use crate::config::{ClipLength, FrameRate, Resolution};
+
+    #[test]
+    fn a_replay_switched_off_stays_off() {
+        let started = |replay: &ReplaySettings| {
+            let mut replay = replay.clone();
+            replay.begin();
+            replay.on
+        };
+        for desktop in [false, true] {
+            let mut replay = ReplaySettings { desktop, ..Default::default() };
+            assert!(started(&replay));
+            replay.switch(false);
+            assert!(!started(&replay));
+            replay.switch(true);
+            assert!(started(&replay));
+            // As versions before 2.6.0 left it.
+            let former = ReplaySettings { desktop, on: false, ..Default::default() };
+            assert_eq!(started(&former), desktop);
+        }
+    }
 
     #[test]
     fn a_profile_replaces_only_what_it_sets() {

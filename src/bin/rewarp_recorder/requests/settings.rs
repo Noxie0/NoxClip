@@ -46,7 +46,7 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
     new.speed.measured_on = g.config.speed.measured_on.clone();
     new.speed.h264_at_120 = g.config.speed.h264_at_120;
     // Both have a request of their own; a hotkey may have changed them just now.
-    new.replay.on = g.config.replay.on;
+    new.replay.switch_like(&g.config.replay);
     new.sound.mic.on = g.config.sound.mic.on;
     let same_card = other_card.is_none();
     if let Some(mut found) = other_card {
@@ -77,7 +77,7 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
         g.game_since = std::time::Instant::now();
     } else if !records_desktop && (desktop_only || desktop_now && !(is.follow_games && g.active_game.is_some())) {
         g.manual_source = Some("Desktop".to_owned());
-        new.replay.on = true;
+        new.replay.switch(true);
     }
 
     let mut live = effective_config(&new, g.profile_game.as_deref(), &g.hardware);

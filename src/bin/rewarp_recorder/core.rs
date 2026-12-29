@@ -496,7 +496,7 @@ impl DaemonCore {
 
     pub(super) fn set_replay(&mut self, on: bool) {
         super::lifecycle::source_changed();
-        self.config.replay.on = on;
+        self.config.replay.switch(on);
         {
             let mut sink = hold(&self.packet_sink);
             sink.keep_replay = on;

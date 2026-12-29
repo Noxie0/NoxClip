@@ -34,7 +34,7 @@ impl DaemonCore {
         complete_name(&mut config.sound.mic.device, &inputs);
 
         let on_desktop = config.replay.desktop;
-        config.replay.on |= config.replay.desktop;
+        config.replay.begin();
 
         let mut core = Self::assemble(data_dir, config, hardware, opened.library);
         core.manual_source = on_desktop.then(|| DESKTOP.to_owned());

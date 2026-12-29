@@ -344,6 +344,29 @@ mod tests {
     }
 
     #[test]
+    fn what_was_switched_off_stays_off_after_a_restart() {
+        let core = TestCore::new();
+        let mut config = core.hold().config.clone();
+        (config.replay.desktop, config.replay.follow_games) = (true, true);
+        assert!(ask(&core, Request::Settings(config.clone())).ok);
+        let after_a_restart = || {
+            core.wait_for_saves();
+            let mut saved = core.saved_settings().replay;
+            saved.begin();
+            saved.on
+        };
+        assert!(after_a_restart());
+        core.hold().set_replay(false);
+        assert!(!after_a_restart());
+        // The window saves something else and does not know of it yet.
+        config.video.quality = 27;
+        assert!(ask(&core, Request::Settings(config)).ok);
+        assert!(!after_a_restart());
+        core.hold().set_replay(true);
+        assert!(after_a_restart());
+    }
+
+    #[test]
     fn the_place_of_the_window_is_saved_and_nothing_else_changes() {
         let core = TestCore::new();
         let before = core.hold().config.clone();

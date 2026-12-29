@@ -16,6 +16,7 @@ Cloud storage, custom frame rates and a snipping tool.
 
 ### Fixed
 - Recording split into several videos when a game changes its resolution
+- Instant replay turning itself back on after a restart
 - AV1 and HEVC shown as unsupported when only Microsoft's extension is missing
 
 **To install or update:** run `Rewarp-Setup-x64.exe` below, or click the bell in the app. Your clips and settings stay.
