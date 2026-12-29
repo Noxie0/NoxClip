@@ -16,6 +16,7 @@ Cloud storage, custom frame rates and a snipping tool.
 
 ### Fixed
 - Recording split into several videos when a game changes its resolution
+- Blurry clips from games that start in a small window
 - Instant replay turning itself back on after a restart
 - Wrong storage size after saving a clip
 - AV1 and HEVC shown as unsupported when only Microsoft's extension is missing
