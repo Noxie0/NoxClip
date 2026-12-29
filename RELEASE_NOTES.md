@@ -1,24 +1,21 @@
-Better sound, faster app window, new Setup and fewer false positives.
+Cloud storage, custom frame rates and a snipping tool.
 
 ### New
-- New Setup and uninstaller
-- Message when another app already uses your hotkey
+- Cloud storage: upload clips to your own storage and share a link
+- Custom frame rate from 15 to 240 fps
+- Rewarp Snipping Tool in the Start menu
+- CQ level down to 10 for better quality
 
 ### Improved
-- App window uses less memory, processor and graphics power
-- Background noise reduction for the microphone
-- Microphone and app tracks in better quality
-- Bitrate in kbps instead of MB per clip in Video settings
-- Hotkeys no longer read the keyboard
-- Win + Shift + S is now set up in Screenshots settings
+- Move, minimize and maximize the window while a clip is open
+- Maximize button in Setup and in the first-run setup
+- Help is now in Settings > About
+- Screenshots with Win + Shift + S no longer start the recorder
+- English only for now
 
 ### Fixed
-- False positives on VirusTotal
-- Crackling and missing sound while the PC is busy
-- Distorted sound in loud clips
-- Microphones heard on only one side
-- App window opening small instead of maximized or in full screen
-- Possible fix for the PC slowing down while the app window is open
+- Recording split into several videos when a game changes its resolution
+- AV1 and HEVC shown as unsupported when only Microsoft's extension is missing
 
 **To install or update:** run `Rewarp-Setup-x64.exe` below, or click the bell in the app. Your clips and settings stay.
 

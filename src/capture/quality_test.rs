@@ -2,6 +2,7 @@
 //! measured on real frames
 //! (written by `dump_frames`):
 //! `REWARP_FRAMES=<dir of 1080p png> cargo test --lib encoder_listens -- --ignored --nocapture`
+//! `REWARP_LEVELS=10,14,20` compares these CQ levels instead of the modes.
 
 use super::worker::{EncodeJob, EncodeThread, Quality};
 use super::*;
@@ -64,24 +65,30 @@ fn encoder_listens() {
         println!("{} frames", pictures.len());
 
         let codecs = [("hevc", VideoCodec::Hevc), ("h264", VideoCodec::H264), ("av1", VideoCodec::Av1)];
-        // The mode, its bitrate and its maximum.
-        let modes = [
-            (RateControl::Cqp, 30, 60),
-            (RateControl::Vbr, 15, 30),
-            (RateControl::Vbr, 30, 60),
-            (RateControl::Cbr, 15, 15),
-            (RateControl::Cbr, 50, 50),
+        // The mode, its CQ level, its bitrate and its maximum.
+        let mut modes = vec![
+            (RateControl::Cqp, 20, 30, 60),
+            (RateControl::Vbr, 20, 15, 30),
+            (RateControl::Vbr, 20, 30, 60),
+            (RateControl::Cbr, 20, 15, 15),
+            (RateControl::Cbr, 20, 50, 50),
         ];
-        let runs = codecs.into_iter().flat_map(|codec| modes.map(|mode| (codec, mode)));
-        for ((name, codec), (rate_control, mbps, max_mbps)) in runs {
+        if let Ok(levels) = std::env::var("REWARP_LEVELS") {
+            modes = levels.split(',').map(|level| (RateControl::Cqp, level.parse().unwrap(), 30, 60)).collect();
+        }
+        let runs = codecs.into_iter().flat_map(|codec| modes.iter().map(move |mode| (codec, *mode)));
+        for ((name, codec), (rate_control, quality, mbps, max_mbps)) in runs {
             if std::env::var("REWARP_MODE").is_ok_and(|only| rate_control.label() != only) {
                 continue;
             }
-            let name = format!("{name} {} {mbps}/{max_mbps}", rate_control.label());
+            let name = match rate_control {
+                RateControl::Cqp => format!("{name} CQ {quality}"),
+                _ => format!("{name} {} {mbps}/{max_mbps}", rate_control.label()),
+            };
             let cfg = AppConfig {
                 video: crate::config::VideoSettings {
                     codec,
-                    quality: 20,
+                    quality,
                     rate_control,
                     mbps,
                     max_mbps,
@@ -137,7 +144,7 @@ fn encoder_listens() {
             if std::env::var_os("REWARP_MODE").is_some() {
                 continue;
             }
-            let path = std::env::temp_dir().join("rewarp-quality.mp4");
+            let path = std::env::temp_dir().join(format!("rewarp-quality-{}.mp4", std::process::id()));
             crate::remuxer::save_packets(&path, &all, crate::ring_buffer::StreamFormat {
                 width: 1920,
                 height: 1080,
