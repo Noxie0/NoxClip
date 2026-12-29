@@ -317,7 +317,7 @@ end;
 
 { The window goes first, as it would start a new recorder. The recorder saves
   what it works on. }
-function CloseRewarp: Boolean;
+function CloseAll: Boolean;
 begin
   Result := CloseOne(WindowRuns, 10);
   if Result then
@@ -326,6 +326,19 @@ begin
     Result := CloseOne(RecorderRuns, 120);
   if Result then
     Result := IsGone(HiddenWindowRuns, 22);
+end;
+
+{ Looks once more at the end: a window that was only just starting holds
+  nothing yet, and somebody may have opened Rewarp again. }
+function CloseRewarp: Boolean;
+var
+  Rounds: Integer;
+begin
+  Rounds := 3;
+  repeat
+    Result := CloseAll;
+    Rounds := Rounds - 1;
+  until not Result or (Rounds = 0) or not (IsHeld(WindowRuns) or IsHeld(ToolRuns) or IsHeld(RecorderRuns));
 end;
 
 { ---- The task up to 2.5.1 ---- }

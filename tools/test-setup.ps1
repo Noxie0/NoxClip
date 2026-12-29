@@ -139,6 +139,10 @@ Confirm-That 'Setup ends well' ((Invoke-Program $setup "/SILENT /SUPPRESSMSGBOXE
 Confirm-That 'the app is there again' (Test-Path "$portable\Rewarp.exe")
 Confirm-That 'nothing else was installed' (-not ((Test-Path $folder) -or (Test-Path $appKey)))
 
+# GitHub's PCs have no graphics card, so no window can open there.
+Write-Host 'Problems in the log of Rewarp:'
+Get-Content "$settings\logs\rewarp.log", "$portable\logs\rewarp.log" -ErrorAction SilentlyContinue |
+    Where-Object { $_ -match ' (WARN|ERROR) ' } | Select-Object -Last 20 | ForEach-Object { Write-Host "    $_" }
 if ($script:wrong) { Write-Host "$script:wrong of these are wrong." -ForegroundColor Red; Stop-Test 1 }
 Write-Host 'Setup works.' -ForegroundColor Green
 Stop-Test 0
