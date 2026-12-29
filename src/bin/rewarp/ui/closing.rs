@@ -21,7 +21,7 @@ struct Facts {
     allowed: bool,
     /// The open clip has changes that were not saved.
     changed_clip: bool,
-    unfinished: Option<Unfinished>,
+    unfinished: Unfinished,
     /// Something goes on without the window that the user should know about.
     worth_a_notice: bool,
 }
@@ -32,21 +32,19 @@ enum Step {
     CloseNow,
     AskAboutEdit,
     AskAboutClip,
-    AskAbout(Unfinished),
+    AskAboutWork,
     ShowNotice,
 }
 
 fn next_step(f: &Facts) -> Step {
-    // An upload goes on the next time, what is written now would be lost.
-    let writing = f.saving_edit || matches!(f.unfinished, Some(Unfinished::Export | Unfinished::Compress));
-    if f.told_to_close && !writing {
+    if f.told_to_close && !f.saving_edit && !f.unfinished.would_be_lost() {
         Step::CloseNow
     } else if f.close_clicked && f.saving_edit {
         Step::AskAboutEdit
     } else if f.close_clicked && !f.allowed && f.changed_clip {
         Step::AskAboutClip
-    } else if let (true, false, Some(what)) = (f.close_clicked, f.allowed, f.unfinished) {
-        Step::AskAbout(what)
+    } else if f.close_clicked && !f.allowed && f.unfinished.is_any() {
+        Step::AskAboutWork
     } else if f.close_clicked && !f.allowed && f.worth_a_notice {
         Step::ShowNotice
     } else {
@@ -91,10 +89,10 @@ pub fn handle(ctx: &egui::Context, state: &mut RewarpUiState) -> Frame {
             state.viewer.ask_discard = Some(Leaving::Window);
             come_to_front(ctx, &mut state.frame);
         }
-        step @ (Step::ShowNotice | Step::AskAbout(_)) => {
+        step @ (Step::ShowNotice | Step::AskAboutWork) => {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             state.frame.close_notice = true;
-            state.frame.unfinished = if let Step::AskAbout(what) = step { Some(what) } else { None };
+            state.frame.asks_about_work = step == Step::AskAboutWork;
             come_to_front(ctx, &mut state.frame);
         }
     }
@@ -142,13 +140,14 @@ pub fn close_window(ctx: &egui::Context, state: &mut RewarpUiState) {
 mod tests {
     use super::*;
 
+    const NOTHING: Unfinished = Unfinished { export: false, compress: false, copy: false, upload: false };
     const QUIET: Facts = Facts {
         told_to_close: false,
         close_clicked: false,
         saving_edit: false,
         allowed: false,
         changed_clip: false,
-        unfinished: None,
+        unfinished: NOTHING,
         worth_a_notice: true,
     };
 
@@ -179,18 +178,23 @@ mod tests {
         assert_eq!(next_step(&clicked), Step::ShowNotice);
         assert_eq!(next_step(&Facts { allowed: true, ..clicked }), Step::Nothing);
         assert_eq!(next_step(&Facts { worth_a_notice: false, ..clicked }), Step::Nothing);
-        let uploading = Facts { unfinished: Some(Unfinished::Upload), ..clicked };
-        assert_eq!(next_step(&uploading), Step::AskAbout(Unfinished::Upload));
-        assert_eq!(next_step(&Facts { worth_a_notice: false, ..uploading }), Step::AskAbout(Unfinished::Upload));
+        let uploading = Facts { unfinished: Unfinished { upload: true, ..NOTHING }, ..clicked };
+        assert_eq!(next_step(&uploading), Step::AskAboutWork);
+        assert_eq!(next_step(&Facts { worth_a_notice: false, ..uploading }), Step::AskAboutWork);
         assert_eq!(next_step(&Facts { allowed: true, ..uploading }), Step::Nothing);
         assert_eq!(next_step(&Facts { told_to_close: true, ..uploading }), Step::CloseNow, "a game starts: it goes on later");
         let changed = Facts { changed_clip: true, ..uploading };
         assert_eq!(next_step(&changed), Step::AskAboutClip, "one question after the other");
         assert_eq!(next_step(&Facts { allowed: true, ..changed }), Step::Nothing);
         assert_eq!(next_step(&Facts { told_to_close: true, ..changed }), Step::CloseNow);
-        for what in [Unfinished::Export, Unfinished::Compress] {
-            let writing = Facts { unfinished: Some(what), ..clicked };
-            assert_eq!(next_step(&writing), Step::AskAbout(what));
+        let written = [
+            Unfinished { export: true, ..NOTHING },
+            Unfinished { compress: true, upload: true, ..NOTHING },
+            Unfinished { copy: true, ..NOTHING },
+        ];
+        for unfinished in written {
+            let writing = Facts { unfinished, ..clicked };
+            assert_eq!(next_step(&writing), Step::AskAboutWork);
             assert_eq!(next_step(&Facts { allowed: true, ..writing }), Step::Nothing, "it closes");
             let told = Facts { told_to_close: true, close_clicked: false, ..writing };
             assert_eq!(next_step(&told), Step::Nothing, "a game that starts waits for it");

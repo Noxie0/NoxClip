@@ -91,12 +91,25 @@ impl Marked {
 }
 
 /// Work of the window that ends with it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unfinished {
-    Upload,
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Unfinished {
     /// Clips are copied into a folder.
-    Export,
-    Compress,
+    pub export: bool,
+    pub compress: bool,
+    /// An edited clip is made for the clipboard.
+    pub copy: bool,
+    pub upload: bool,
+}
+
+impl Unfinished {
+    pub fn is_any(self) -> bool {
+        self != Self::default()
+    }
+
+    /// An upload goes on the next time, the others would be lost.
+    pub fn would_be_lost(self) -> bool {
+        self.export || self.compress || self.copy
+    }
 }
 
 /// The window itself.
@@ -112,8 +125,8 @@ pub struct Frame {
     pub cover: crate::ui::Cover,
     /// Explains that a recording goes on without the window.
     pub close_notice: bool,
-    /// It asks about what this would break off instead.
-    pub unfinished: Option<Unfinished>,
+    /// It asks about the work this would break off instead.
+    pub asks_about_work: bool,
     pub may_close: bool,
     pub close_now: bool,
     /// "Quit Rewarp" was chosen in the tray.

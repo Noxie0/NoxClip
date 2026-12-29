@@ -173,6 +173,46 @@ fn hotkey_capture_takes_esc() {
     assert!(state.frame.fullscreen);
 }
 
+/// The page behind has keys of its own.
+#[test]
+fn a_key_chosen_as_hotkey_does_nothing_else() {
+    let (ctx, mut state) = (context(), rest::with_clips());
+    state.navigate(crate::state::NavTab::AllClips);
+    frame(&ctx, &mut state, vec![]);
+    state.marked.flip(3);
+    state.pages.clips_open = true;
+    state.settings.rebind = Some(Hotkey::SaveClip);
+    for keys in [key(Key::Delete), key(Key::F), with_ctrl(Key::A)] {
+        frame(&ctx, &mut state, keys);
+    }
+    assert_eq!(state.marked.ids, [3]);
+    assert!(state.sent().is_empty() && state.settings.rebind.is_some());
+    // Afterwards they are for the page again.
+    (state.pages.clips_open, state.settings.rebind) = (false, None);
+    frame(&ctx, &mut state, with_ctrl(Key::A));
+    assert_eq!(state.marked.ids.len(), 40);
+}
+
+#[test]
+fn closing_names_all_that_is_under_way() {
+    let (ctx, mut state) = (context(), RewarpUiState::for_tests());
+    let (_copied, export) = std::sync::mpsc::channel();
+    let (_made, copy) = std::sync::mpsc::channel();
+    (state.waiting.export, state.waiting.copy) = (Some(export), Some(copy));
+    frame_with_close(&ctx, &mut state);
+    let mut asked = || {
+        let shown = (0..8).map(|_| texts(&frame(&ctx, &mut state, vec![]))).last().unwrap();
+        let has = |words: &str| shown.iter().any(|t| t.contains(words));
+        (has("Close Rewarp while it is still working?"), has("missing in the folder"), has("ready to paste"))
+    };
+    assert_eq!(asked(), (true, true, true));
+    drop(_copied);
+    assert_eq!(asked(), (false, false, true), "one of them is done");
+    drop(_made);
+    assert_eq!(asked(), (false, false, false));
+    assert!(!state.frame.close_notice && !state.frame.may_close);
+}
+
 #[test]
 fn closing_asks_and_remembers_the_switch() {
     let (ctx, mut state) = (context(), RewarpUiState::for_tests());

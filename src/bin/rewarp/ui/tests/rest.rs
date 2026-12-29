@@ -76,13 +76,11 @@ pub(super) const PLACES: &[(&str, Open)] = &[
     ("removing clips from the cloud", |_, s| s.pages.cloud.ask_to_remove(vec![1, 2])),
     ("closing during an export", |_, s| {
         s.waiting.export = Some(std::sync::mpsc::channel().1);
-        s.frame.close_notice = true;
-        s.frame.unfinished = Some(crate::state::Unfinished::Export);
+        (s.frame.close_notice, s.frame.asks_about_work) = (true, true);
     }),
     ("closing during an upload", |_, s| {
         connect(s);
-        s.frame.close_notice = true;
-        s.frame.unfinished = Some(crate::state::Unfinished::Upload);
+        (s.frame.close_notice, s.frame.asks_about_work) = (true, true);
     }),
 ];
 

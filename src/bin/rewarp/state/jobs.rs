@@ -160,15 +160,13 @@ impl RewarpUiState {
         }
     }
 
-    /// What would be broken off if the window closed now. What cannot go on
-    /// the next time comes first.
-    pub fn unfinished(&self) -> Option<Unfinished> {
-        if self.waiting.export.is_some() {
-            Some(Unfinished::Export)
-        } else if self.waiting.compress.is_some() {
-            Some(Unfinished::Compress)
-        } else {
-            (self.uploads.asked_for() > 0).then_some(Unfinished::Upload)
+    /// What would be broken off if the window closed now.
+    pub fn unfinished(&self) -> Unfinished {
+        Unfinished {
+            export: self.waiting.export.is_some(),
+            compress: self.waiting.compress.is_some(),
+            copy: self.waiting.copy.is_some(),
+            upload: self.uploads.asked_for() > 0,
         }
     }
 

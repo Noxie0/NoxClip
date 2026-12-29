@@ -60,12 +60,27 @@ pub(crate) fn message(msg: &MSG) {
     });
 }
 
-/// True until the chosen key is let go, so Esc cannot exit fullscreen.
+/// True until the chosen key is let go, so Esc cannot exit fullscreen. The page
+/// behind gets none of the keys: Delete would also delete the chosen clips.
 pub fn run(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) -> bool {
     let (combo, held) = CHOICE.with_borrow_mut(|choice| (choice.pressed.take(), choice.held.is_some()));
-    if state.settings.rebind.is_none() {
-        return held;
+    let waits = state.settings.rebind.is_some();
+    if waits {
+        take(ctx, state, combo, now);
     }
+    if waits || held {
+        ctx.input_mut(|i| i.events.retain(|e| !is_typed(e)));
+    }
+    waits || held
+}
+
+/// Ctrl+C and the like come as something of their own.
+fn is_typed(event: &egui::Event) -> bool {
+    use egui::Event::{Copy, Cut, Key, Paste, Text};
+    matches!(event, Key { .. } | Text(_) | Copy | Cut | Paste(_))
+}
+
+fn take(ctx: &egui::Context, state: &mut RewarpUiState, combo: Option<String>, now: f64) {
     match combo {
         Some(combo) if combo == ESC_HOTKEY => state.escape_rebind(now),
         Some(combo) => state.apply_rebind(combo, now),
@@ -74,7 +89,6 @@ pub fn run(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) -> bool {
         }))) => state.escape_rebind(now),
         None => {}
     }
-    true
 }
 
 #[test]

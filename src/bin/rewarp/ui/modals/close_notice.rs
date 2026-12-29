@@ -1,5 +1,5 @@
 use super::button_row;
-use crate::state::{RewarpUiState, Unfinished};
+use crate::state::RewarpUiState;
 use crate::ui::{closing, tr_ui};
 use eframe::egui::{self, Id, RichText, Ui};
 use rewarp::ui_kit::theme::{color, space, text};
@@ -15,8 +15,8 @@ pub fn render(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) {
     if !state.frame.close_notice {
         return;
     }
-    if let Some(what) = state.frame.unfinished {
-        about_unfinished(ctx, state, what);
+    if state.frame.asks_about_work {
+        about_work(ctx, state);
         return;
     }
     let recording = state.snapshot.recording.on;
@@ -42,18 +42,27 @@ pub fn render(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) {
     }
 }
 
-fn about_unfinished(ctx: &egui::Context, state: &mut RewarpUiState, what: Unfinished) {
-    let (title, body) = match what {
-        Unfinished::Upload => ("Close Rewarp while it uploads?", "The upload starts over when you open Rewarp again."),
-        Unfinished::Export => ("Close Rewarp while it copies your clips?", "The clips that are not copied yet will be missing in the folder."),
-        Unfinished::Compress => ("Close Rewarp while it compresses your clip?", "The smaller copy will not be saved."),
+/// About all that is under way now. Some of it may get done while the question is
+/// open.
+fn about_work(ctx: &egui::Context, state: &mut RewarpUiState) {
+    let now = state.unfinished();
+    let work = [
+        (now.export, "Close Rewarp while it copies your clips?", "The clips that are not copied yet will be missing in the folder."),
+        (now.compress, "Close Rewarp while it compresses your clip?", "The compressed clip will not be saved."),
+        (now.copy, "Close Rewarp while it copies your edited clip?", "The edited clip will not be ready to paste."),
+        (now.upload, "Close Rewarp while it uploads?", "The upload starts over when you open Rewarp again."),
+    ];
+    let work: Vec<_> = work.into_iter().filter(|(goes_on, ..)| *goes_on).collect();
+    let title = match work[..] {
+        [] => {
+            state.frame.close_notice = false;
+            return;
+        }
+        [(_, title, _)] => title,
+        _ => "Close Rewarp while it is still working?",
     };
-    // It got done while the question was open.
-    if state.unfinished().is_none() {
-        state.frame.close_notice = false;
-        return;
-    }
-    let answer = ConfirmDialog::new("close_unfinished", tr_ui(title), tr_ui(body))
+    let body = work.iter().map(|(.., lost)| tr_ui(lost)).collect::<Vec<_>>().join("\n");
+    let answer = ConfirmDialog::new("close_unfinished", tr_ui(title), &body)
         .confirm(tr_ui("Close window"))
         .cancel(tr_ui("Cancel"))
         .show(ctx);
