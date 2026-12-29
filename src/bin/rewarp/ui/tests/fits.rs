@@ -62,7 +62,11 @@ fn places(size: Vec2) -> Vec<String> {
     }
     for page in SettingsCategory::ALL {
         for tab in 0..3 {
-            all.push((format!("{page:?} {tab}"), Box::new(move |_, s| s.open_settings(page, tab))));
+            all.push((format!("{page:?} {tab}"), Box::new(move |_, s| {
+                // The longest text a codec can have.
+                s.snapshot.hardware.need_extension = vec![rewarp::config::VideoCodec::Hevc];
+                s.open_settings(page, tab);
+            })));
         }
     }
     for step in 0..6 {

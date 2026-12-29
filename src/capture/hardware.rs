@@ -61,6 +61,8 @@ impl Default for Codecs {
 pub struct HardwareInfo {
     pub gpu: Gpu,
     pub codecs: Codecs,
+    /// Formats left out only because Windows lacks Microsoft's extension for them.
+    pub need_extension: Vec<VideoCodec>,
     /// How fast it records at best. 0 = not measured yet.
     pub pixels_per_sec: u64,
     /// All cards that are switched on, the main one first.
@@ -98,6 +100,11 @@ impl HardwareInfo {
             VideoCodec::Hevc => self.codecs.hevc,
             VideoCodec::Av1 => self.codecs.av1,
         }
+    }
+
+    /// Whether the card could record in `codec` once Windows can play it.
+    pub fn needs_extension(&self, codec: VideoCodec) -> bool {
+        self.need_extension.contains(&codec)
     }
 }
 
@@ -138,13 +145,20 @@ pub fn detect_hardware(wanted: &str) -> HardwareInfo {
     let cards = real_cards();
     let recording = recording_index(&cards, wanted);
     let can_encode = |format| !encoders_for(format, &cards, recording).is_empty();
+    // Clips must also play on this PC, and Windows may lack the decoder.
+    let mut need_extension = Vec::new();
+    let mut can_use = |codec, format| {
+        let (records, plays) = (can_encode(format), has_decoder(format));
+        if records && !plays {
+            need_extension.push(codec);
+        }
+        records && plays
+    };
+    let hevc = can_use(VideoCodec::Hevc, MFVideoFormat_HEVC);
+    let av1 = can_use(VideoCodec::Av1, MFVideoFormat_AV1);
     let mut info = HardwareInfo {
-        codecs: Codecs {
-            h264: can_encode(MFVideoFormat_H264),
-            // Clips must also play on this PC, and Windows may lack the decoder.
-            hevc: can_encode(MFVideoFormat_HEVC) && has_decoder(MFVideoFormat_HEVC),
-            av1: can_encode(MFVideoFormat_AV1) && has_decoder(MFVideoFormat_AV1),
-        },
+        codecs: Codecs { h264: can_encode(MFVideoFormat_H264), hevc, av1 },
+        need_extension,
         cards: cards.iter().map(Card::shown).collect(),
         choices: choices(&cards),
         ..HardwareInfo::default()

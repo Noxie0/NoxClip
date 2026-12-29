@@ -1,5 +1,6 @@
 //! Video, Clips and Hotkeys. Sound is in `audio`.
 
+use rewarp::capture::HardwareInfo;
 use rewarp::config::Hotkey;
 use egui::{Ui, Vec2};
 use rewarp::config::{
@@ -76,12 +77,13 @@ pub(super) fn encoding(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         });
         divider(ui);
         let codec = state.snapshot.config.video.codec;
-        row(ui, "Video codec", tr_ui("HEVC and AV1 make smaller files than H.264."), |ui| {
+        row(ui, "Video codec", tr_ui(about_codecs(&hw)), |ui| {
             kit::dropdown(ui, "codec", tr_ui(codec.label()), DD_W, 240.0, |ui| {
                 let mut picked = false;
                 for c in VideoCodec::ALL {
-                    if !state.snapshot.hardware.is_codec_supported(c) {
-                        kit::option_disabled(ui, c.label(), "Not on this GPU");
+                    if !hw.is_codec_supported(c) {
+                        let why = if hw.needs_extension(c) { "Extension missing" } else { "Not on this GPU" };
+                        kit::option_disabled(ui, c.label(), why);
                     } else if kit::option(ui, c.label(), codec == c) {
                         state.snapshot.config.video.codec = c;
                         commit(state, now);
@@ -165,6 +167,16 @@ pub(super) fn encoding(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
             }
         });
     });
+}
+
+/// Says what to install where only that keeps a format from being chosen.
+fn about_codecs(hardware: &HardwareInfo) -> &'static str {
+    match [VideoCodec::Hevc, VideoCodec::Av1].map(|c| hardware.needs_extension(c)) {
+        [true, true] => "For HEVC and AV1, install their extensions from the Microsoft Store, then restart your PC.",
+        [true, false] => "For HEVC, install \"HEVC Video Extensions\" from the Microsoft Store, then restart your PC.",
+        [false, true] => "For AV1, install \"AV1 Video Extension\" from the Microsoft Store, then restart your PC.",
+        [false, false] => "HEVC and AV1 make smaller files than H.264.",
+    }
 }
 
 fn full_name(mode: RateControl) -> &'static str {

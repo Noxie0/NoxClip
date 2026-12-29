@@ -57,15 +57,19 @@ pub(super) fn config_for_card(config: &AppConfig, card: &mut HardwareInfo) -> Ap
 
 /// For the log. A report takes the name of the card from the start of it.
 pub(super) fn describe(hardware: &HardwareInfo, config: &AppConfig) -> String {
-    let yes_no = |able: bool| if able { "yes" } else { "no" };
+    let able = |codec, able: bool| match able {
+        true => "yes",
+        false if hardware.needs_extension(codec) => "no (extension missing)",
+        false => "no",
+    };
     let cards: Vec<_> = hardware.cards.iter().map(|card| card.name.as_str()).collect();
     format!(
         "{} ({} MB), video encoders: H.264 {}, HEVC {}, AV1 {}; capture {} at {} fps, {}; chosen: {}; all graphics cards: {}",
         hardware.gpu.name,
         hardware.gpu.vram_mb,
-        yes_no(hardware.codecs.h264),
-        yes_no(hardware.codecs.hevc),
-        yes_no(hardware.codecs.av1),
+        able(VideoCodec::H264, hardware.codecs.h264),
+        able(VideoCodec::Hevc, hardware.codecs.hevc),
+        able(VideoCodec::Av1, hardware.codecs.av1),
         config.video.resolution.label(),
         config.video.fps.as_u32(),
         config.video.codec.short_name(),
@@ -397,6 +401,13 @@ mod tests {
             gpu: Gpu { vendor: NVIDIA, ..Default::default() },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_log_tells_a_missing_extension_from_a_missing_encoder() {
+        let line = |need_extension| describe(&HardwareInfo { need_extension, ..card() }, &AppConfig::default());
+        assert!(line(vec![VideoCodec::Av1]).contains("HEVC yes, AV1 no (extension missing);"));
+        assert!(line(Vec::new()).contains("HEVC yes, AV1 no;"));
     }
 
     fn config(resolution: Resolution, fps: FrameRate, codec: VideoCodec) -> AppConfig {
