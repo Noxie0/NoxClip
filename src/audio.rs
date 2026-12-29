@@ -51,7 +51,7 @@ const LAST_WORDS: Duration = Duration::from_millis(500);
 
 /// Names of the programs that make sound right now.
 pub fn enumerate_active_audio_apps() -> Vec<String> {
-    sessions::app_names(&sessions::scan_sessions())
+    sessions::app_names(&sessions::scan_sessions(&[], None))
 }
 
 pub struct AudioCaptureManager {
@@ -75,10 +75,12 @@ pub struct AudioCaptureManager {
     microphone: Microphone,
 }
 
-/// The program that is being played.
+/// The game that is being played.
 struct Game {
+    /// The process with its window.
     pid: u32,
-    root: u32,
+    /// The one to record.
+    program: u32,
 }
 
 impl AudioCaptureManager {
@@ -111,7 +113,6 @@ impl AudioCaptureManager {
             return;
         }
         self.last_scan = None;
-        self.settings = None;
         self.one_by_one = false;
         self.game.clear();
         self.other.clear();
@@ -126,7 +127,7 @@ impl AudioCaptureManager {
         }
         self.playing = pid.map(|pid| Game {
             pid,
-            root: tree_root(pid),
+            program: sessions::program_of_game(pid),
         });
         self.silence.start_over();
         self.scan_now = true;
@@ -136,10 +137,7 @@ impl AudioCaptureManager {
     /// now. Cheap unless a scan is due. True if a stream had been lost.
     pub fn refresh(&mut self, cfg: &AppConfig) -> bool {
         let lost = self.streams().any(|stream| stream.lost);
-        let changed = !self
-            .settings
-            .as_ref()
-            .is_some_and(|settings| settings.matches(cfg));
+        let changed = self.has_new_settings(cfg);
         let every = if self.one_by_one {
             SCAN_PROGRAMS_EVERY
         } else {
@@ -148,15 +146,12 @@ impl AudioCaptureManager {
         if !(lost || changed || self.scan_now || is_over(self.last_scan, every)) {
             return false;
         }
-        if changed {
-            self.settings = Some(Settings::of(cfg));
-        }
         self.scan_now = false;
 
-        let scans = sessions::scan_sessions();
+        // What is turned off must not be heard before it was found.
+        let scans = sessions::scan_sessions(&cfg.sound.left_out, self.playing.as_ref());
         self.apps = sessions::app_names(&scans);
-        let game_root = self.playing.as_ref().map(|game| game.root);
-        let plan = Plan::new(&scans, cfg, game_root);
+        let plan = Plan::new(&scans, cfg, self.the_game());
         self.one_by_one = plan.is_one_by_one();
         self.update_mixed(cfg, &scans, plan.game, plan.other);
         let everything_on = self.game.whole_device().or(self.other.whole_device());
@@ -169,10 +164,26 @@ impl AudioCaptureManager {
         lost
     }
 
+    /// Whether something was chosen in the settings since the last call.
+    fn has_new_settings(&mut self, cfg: &AppConfig) -> bool {
+        let old = self.settings.as_ref();
+        if old.is_some_and(|old| old.matches(cfg)) {
+            return false;
+        }
+        if old.is_some_and(|old| !old.same_sound(cfg)) {
+            // That something could not be recorded says nothing about what is
+            // wanted now. All sound on one track would go on with the game
+            // although that was turned off.
+            self.silence.start_over();
+        }
+        self.settings = Some(Settings::of(cfg));
+        true
+    }
+
     /// All sound since the last call, at most one packet for each track. The
     /// streams gather it by themselves, so it can wait.
     pub fn read(&mut self, cfg: &AppConfig) -> Vec<EncodedPacket> {
-        let the_game = self.playing.as_ref().map(|game| game.root);
+        let the_game = self.the_game();
         let volume = |stream: &SoundStream| volume_of(&cfg.sound, the_game, stream.program, stream.only);
         let mixed = [&mut self.game, &mut self.other];
         let mut packets: Vec<EncodedPacket> = mixed.into_iter().filter_map(|mixed| mixed.track.read(volume)).collect();
@@ -186,6 +197,11 @@ impl AudioCaptureManager {
     /// The last `read` did not get everything: it takes a second at a time.
     pub fn has_more(&self) -> bool {
         self.streams().any(SoundStream::has_more)
+    }
+
+    /// The program that is recorded as the game.
+    fn the_game(&self) -> Option<u32> {
+        self.playing.as_ref().map(|game| game.program)
     }
 
     fn streams(&self) -> impl Iterator<Item = &SoundStream> {
@@ -233,6 +249,7 @@ impl AudioCaptureManager {
     /// recorded.
     fn check_silence(&mut self, cfg: &AppConfig, scans: &[SessionScan]) -> Fix {
         let now = Instant::now();
+        let game = self.the_game().filter(|_| cfg.sound.records_game());
         let mixed = if self.other.is_used() && !self.game.is_used() { &mut self.other } else { &mut self.game };
         let since = *mixed.listening_since.get_or_insert(now);
         let Some(route) = &mixed.route else {
@@ -247,7 +264,6 @@ impl AudioCaptureManager {
             return Fix::None;
         }
         // On a track with others the game is looked at alone: they would cover for it.
-        let game = self.playing.as_ref().map(|game| game.root).filter(|_| cfg.sound.records_game());
         let is_game = |stream: &SoundStream| stream.only && game == Some(stream.program);
         let by_itself = game.filter(|_| mixed.track.streams.iter().any(is_game));
         let heard = mixed.track.streams.iter().any(|stream| stream.heard && (by_itself.is_none() || is_game(stream)));
@@ -494,20 +510,16 @@ impl Settings {
     }
 
     fn matches(&self, cfg: &AppConfig) -> bool {
+        self.mic_device == cfg.sound.mic.device && self.mic_on == cfg.sound.mic.on && self.same_sound(cfg)
+    }
+
+    /// All but the microphone.
+    fn same_sound(&self, cfg: &AppConfig) -> bool {
         self.game_device == cfg.sound.output
-            && self.mic_device == cfg.sound.mic.device
-            && self.mic_on == cfg.sound.mic.on
             && self.excluded_apps == cfg.sound.left_out
             && self.recorded == Self::recorded(cfg)
             && self.apart.iter().map(Option::as_deref).eq(cfg.sound.recorded_apart())
     }
-}
-
-fn tree_root(pid: u32) -> u32 {
-    crate::game_detector::build_process_tree_roots(&[pid])
-        .into_iter()
-        .find(|(of, _, _)| *of == pid)
-        .map_or(pid, |(_, _, root)| root)
 }
 
 /// True if `since` is at least `time` ago, or never was.
@@ -555,6 +567,27 @@ mod tests {
         assert_eq!(not_twice(None, &scans, &all, &[]), all);
     }
 
+    /// The game went on being heard for up to 15 minutes.
+    #[test]
+    fn another_choice_ends_the_recording_of_all_sound() {
+        let mut sounds = AudioCaptureManager::new(std::sync::Arc::new(|| true));
+        let mut cfg = AppConfig::default();
+        sounds.silence.use_whole_system();
+        // The same choice, and the microphone, change nothing about it.
+        assert!(sounds.has_new_settings(&cfg) && !sounds.has_new_settings(&cfg));
+        cfg.sound.mic.on = !cfg.sound.mic.on;
+        assert!(sounds.has_new_settings(&cfg) && sounds.silence.whole_system());
+        sounds.last_scan = Some(Instant::now());
+        sounds.clear();
+        assert!(!sounds.has_new_settings(&cfg) && sounds.silence.whole_system());
+        for game in [true, false] {
+            sounds.silence.use_whole_system();
+            cfg.sound.game = game;
+            cfg.sound.left_out.push("a.exe".into());
+            assert!(sounds.has_new_settings(&cfg) && !sounds.silence.whole_system());
+        }
+    }
+
     #[test]
     fn a_failed_program_waits_unless_it_plays() {
         let mut tries = Tries::default();
@@ -574,7 +607,7 @@ mod tests {
     #[test]
     #[ignore]
     fn live_game_apart_from_the_rest() {
-        let scans = sessions::scan_sessions();
+        let scans = sessions::scan_sessions(&[], None);
         let game = scans.iter().max_by(|a, b| a.peak.total_cmp(&b.peak)).expect("a program with sound");
         println!("as the game: {} at {:.3}", game.exe_name, game.peak);
         let mut cfg = AppConfig::default();

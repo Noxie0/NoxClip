@@ -22,6 +22,8 @@ Cloud storage, custom frame rates and a snipping tool.
 
 ### Fixed
 - Browser and other apps recorded on the Game Audio track
+- Missing game sound when the game was started from a browser
+- Apps turned off in Audio settings still heard for a moment
 - Recording split into several videos when a game changes its resolution
 - Blurry clips from games that start in a small window
 - Lower clip quality with stretched 4:3 resolutions
