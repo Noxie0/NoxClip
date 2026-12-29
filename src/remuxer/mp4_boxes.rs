@@ -210,6 +210,13 @@ fn build_minf(track: &Track<'_>) -> Vec<u8> {
 
 fn build_stbl(stsd: &[u8], samples: &[MuxedSample], is_video: bool) -> Vec<u8> {
     let mut out = stsd.to_vec();
+    if let Some((bytes, count)) = plain_sound(stsd, samples) {
+        out.extend(value_table(*b"stts", &[1], [count, 1].into_iter()));
+        out.extend(plain_chunks(samples));
+        out.extend(value_table(*b"stsz", &[bytes, count], std::iter::empty()));
+        out.extend(chunk_table(samples));
+        return out;
+    }
     out.extend(run_table(*b"stts", 0, samples.iter().map(|s| s.duration_ticks)));
     if samples.iter().any(|s| s.cts_offset != 0) {
         let version = u8::from(samples.iter().any(|s| s.cts_offset < 0));
@@ -226,6 +233,34 @@ fn build_stbl(stsd: &[u8], samples: &[MuxedSample], is_video: bool) -> Vec<u8> {
     out.extend(value_table(*b"stsz", &[0, count], samples.iter().map(|s| s.size)));
     out.extend(chunk_table(samples));
     out
+}
+
+/// Whether the bytes are the sound itself.
+pub(super) fn is_uncompressed(stsd: &[u8]) -> bool {
+    const KINDS: [&[u8]; 8] = [b"sowt", b"twos", b"lpcm", b"in24", b"in32", b"fl32", b"fl64", b"ipcm"];
+    stsd.get(20..24).is_some_and(|kind| KINDS.contains(&kind))
+}
+
+/// Bytes and number of the samples of uncompressed sound. Players take each for one tick,
+/// so for these the tables must not count our packets. `None` for everything else.
+fn plain_sound(stsd: &[u8], samples: &[MuxedSample]) -> Option<(u32, u32)> {
+    let first = samples.first().filter(|_| is_uncompressed(stsd))?;
+    let bytes = first.size.checked_div(first.duration_ticks).filter(|bytes| *bytes > 0)?;
+    let count = samples.iter().try_fold(0_u32, |count, s| {
+        (s.duration_ticks.checked_mul(bytes) == Some(s.size)).then(|| count.checked_add(s.duration_ticks))?
+    })?;
+    Some((bytes, count))
+}
+
+/// Every packet is a chunk of its own; the table names those where the length changes.
+fn plain_chunks(samples: &[MuxedSample]) -> Vec<u8> {
+    let mut before = 0;
+    let changes = (1_u32..).zip(samples).filter_map(|(chunk, s)| {
+        let new = std::mem::replace(&mut before, s.duration_ticks) != s.duration_ticks;
+        new.then_some([chunk, s.duration_ticks, 1])
+    });
+    let changes: Vec<_> = changes.collect();
+    value_table(*b"stsc", &[changes.len() as u32], changes.into_iter().flatten())
 }
 
 /// A table of (how many in a row, value).
@@ -470,6 +505,27 @@ mod unit {
         assert_eq!((at, header.len()), (32, 16));
         assert_eq!(&header[..8], b"\0\0\0\x01mdat");
         assert_eq!(header[8..], (9 + u64::from(u32::MAX)).to_be_bytes());
+    }
+
+    #[test]
+    fn uncompressed_sound_is_counted_in_samples() {
+        let packet = |offset, ticks, size| MuxedSample { offset, size, duration_ticks: ticks, cts_offset: 0, is_sync: true };
+        let numbers = |tables: &[u8], tag: &[u8; 4]| -> Vec<u32> {
+            let (_, table) = boxes(tables).find(|(found, _)| found == tag).unwrap();
+            table.chunks(4).skip(1).map(|n| u32::from_be_bytes(n.try_into().unwrap())).collect()
+        };
+        let packets = [packet(100, 1024, 4096), packet(4196, 1024, 4096), packet(9000, 200, 800)];
+        let plain = build_stbl(&build_pcm_sowt_stsd(), &packets, false);
+        assert_eq!(numbers(&plain, b"stts"), [1, 2248, 1]);
+        assert_eq!(numbers(&plain, b"stsz"), [4, 2248]);
+        assert_eq!(numbers(&plain, b"stsc"), [2, 1, 1024, 1, 3, 200, 1]);
+        assert_eq!(numbers(&plain, b"stco"), [3, 100, 4196, 9000]);
+
+        // AAC, and sound with a gap in it, stay packets.
+        let aac = build_stbl(&build_aac_stsd(&[]), &packets, false);
+        assert_eq!(numbers(&aac, b"stsz"), [0, 3, 4096, 4096, 800]);
+        let gap = [packet(100, 1024, 4096), packet(4196, 1500, 4096)];
+        assert_eq!(numbers(&build_stbl(&build_pcm_sowt_stsd(), &gap, false), b"stsz"), [0, 2, 4096, 4096]);
     }
 
     #[test]

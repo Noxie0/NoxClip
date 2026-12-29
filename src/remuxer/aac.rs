@@ -3,6 +3,9 @@
 use crate::mf;
 use std::mem::ManuallyDrop;
 
+use windows::core::GUID;
+#[cfg(test)]
+use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Media::MediaFoundation::*;
 
 use crate::mf::{transforms, MediaFoundation};
@@ -11,6 +14,16 @@ use crate::mf::{transforms, MediaFoundation};
 const PACKET_BYTES: usize = 4096;
 /// 192 kbit/s, the best that Windows' encoder has.
 pub(super) const BEST_BYTES_PER_SEC: u32 = 24_000;
+/// Samples in a packet.
+const PACKET_SAMPLES: u64 = 1024;
+/// Microsoft's own AAC encoder. Other programs can add theirs.
+const MICROSOFTS: GUID = GUID::from_u128(0x93af0c51_2275_45d2_a35b_f2ba21caed00);
+
+#[cfg(test)]
+thread_local! {
+    /// The encoder takes this many packets and refuses the rest.
+    pub(super) static BREAKS_AFTER: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
+}
 
 /// A whole sound at once: its packets and the decoder setup. `None` when it is
 /// shorter than a packet or Windows has no encoder.
@@ -38,6 +51,9 @@ pub(crate) struct AacEncoder {
     /// Sound not yet making up a full packet.
     rest: Vec<u8>,
     pts_100ns: i64,
+    /// Samples it was given, and packets that came out.
+    given: u64,
+    made: u64,
     /// The decoder setup for the file header.
     pub(crate) config: Vec<u8>,
 }
@@ -45,9 +61,14 @@ pub(crate) struct AacEncoder {
 impl AacEncoder {
     /// The encoder knows 12000, 16000, 20000 and 24000 bytes per second.
     pub(crate) fn new(bytes_per_sec: u32) -> Option<Self> {
+        // SAFETY: plain COM calls.
+        unsafe { encoders() }.iter().find_map(|found| Self::open(found, bytes_per_sec))
+    }
+
+    fn open(found: &IMFActivate, bytes_per_sec: u32) -> Option<Self> {
         // SAFETY: COM calls with checked results.
         unsafe {
-            let mft = find_encoder()?;
+            let mft: IMFTransform = found.ActivateObject().ok()?;
             mft.SetInputType(0, &mf::sound_type(&MFAudioFormat_PCM, 48_000 * 4).ok()?, 0).ok()?;
             let aac = mf::sound_type(&MFAudioFormat_AAC, bytes_per_sec).ok()?;
             aac.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0).ok()?;
@@ -55,8 +76,15 @@ impl AacEncoder {
             let config = decoder_setup(&mft).unwrap_or_else(|| vec![0x11, 0x90]);
             let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
             let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
-            Some(Self { mft, rest: Vec::new(), pts_100ns: 0, config })
+            Some(Self { mft, rest: Vec::new(), pts_100ns: 0, given: 0, made: 0, config })
         }
+    }
+
+    /// Whether the packets hold all of the sound. To be asked after `finish`.
+    pub(crate) fn is_whole(&self) -> bool {
+        // Some begin or end with a packet less.
+        let most_missing = (self.given / 10).clamp(2 * PACKET_SAMPLES, 24_000);
+        self.made * PACKET_SAMPLES + most_missing >= self.given
     }
 
     pub(crate) fn push(&mut self, pcm: &[u8], out: &mut Vec<Vec<u8>>) {
@@ -74,10 +102,25 @@ impl AacEncoder {
         if rest.len() >= 4 {
             self.feed(&rest, out);
         }
-        unsafe {
-            let _ = self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
-            drain_aac_outputs(&self.mft, out);
+        // SAFETY: a plain call.
+        let _ = unsafe { self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0) };
+        self.take_packets(out);
+    }
+
+    fn take_packets(&mut self, out: &mut Vec<Vec<u8>>) {
+        let before = out.len();
+        // SAFETY: plain calls on the encoder of this thread.
+        unsafe { drain_aac_outputs(&self.mft, out) };
+        self.made += (out.len() - before) as u64;
+    }
+
+    fn give(&self, sample: &IMFSample) -> windows::core::Result<()> {
+        #[cfg(test)]
+        if self.given > BREAKS_AFTER.get().saturating_mul(PACKET_SAMPLES) {
+            return Err(E_FAIL.into());
         }
+        // SAFETY: a plain call.
+        unsafe { self.mft.ProcessInput(0, sample, 0) }
     }
 
     fn feed(&mut self, pcm: &[u8], out: &mut Vec<Vec<u8>>) {
@@ -98,21 +141,24 @@ impl AacEncoder {
                 Ok(sample)
             }
         };
+        self.given += (pcm.len() / 4) as u64;
         let Ok(sample) = sample() else { return };
         self.pts_100ns += LENGTH;
-        // SAFETY: plain calls.
-        unsafe {
-            let _ = self.mft.ProcessInput(0, &sample, 0);
-            drain_aac_outputs(&self.mft, out);
+        if self.give(&sample).is_err_and(|e| e.code() == MF_E_NOTACCEPTING) {
+            // It wants to get rid of something first.
+            self.take_packets(out);
+            let _ = self.give(&sample);
         }
+        self.take_packets(out);
     }
 }
 
-/// The first AAC encoder Windows offers.
-unsafe fn find_encoder() -> Option<IMFTransform> {
+/// Every AAC encoder on this PC, Microsoft's first.
+unsafe fn encoders() -> Vec<IMFActivate> {
     let aac = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Audio, guidSubtype: MFAudioFormat_AAC };
-    let found = transforms(MFT_CATEGORY_AUDIO_ENCODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_LOCALMFT, None, Some(aac));
-    found.iter().find_map(|a| a.ActivateObject().ok())
+    let mut found = transforms(MFT_CATEGORY_AUDIO_ENCODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_LOCALMFT, None, Some(aac));
+    found.sort_by_key(|a| a.GetGUID(&MFT_TRANSFORM_CLSID_Attribute).ok() != Some(MICROSOFTS));
+    found
 }
 
 /// What a decoder has to know; Windows puts 12 bytes of its own in front.

@@ -625,9 +625,12 @@ fn files_of_older_versions_can_be_edited() {
 
     let sound = &new.tracks[1];
     assert_eq!(sound.handler_name, "Rewind Audio");
-    let silent: Vec<_> =
-        sound.samples.iter().map(|s| sample_data(&file, s).iter().all(|b| *b == 0)).collect();
+    let bytes = sound.samples.iter().map(|s| sample_data(&file, s)).collect::<Vec<_>>().concat();
+    let silent: Vec<_> = bytes.chunks(192_000).map(|second| second.iter().all(|b| *b == 0)).collect();
     assert_eq!(silent, [false, true, false]);
+    // Those versions wrote whole seconds, which players took for four samples.
+    let heard = decode_audio_tracks_for_export(&target, 10.0);
+    assert_eq!(heard.iter().map(|(_, pcm)| pcm.len()).collect::<Vec<_>>(), [3 * 192_000]);
 }
 
 /// Uses a file in every way there is. Only panics and changes to the file count.
@@ -720,7 +723,8 @@ fn half_a_file_keeps_what_is_there() {
     fs::write(&path, &file).unwrap();
     edit_mp4_lossless(&path, &dir.join("edit.mp4"), &trim(0.0, 4.0)).unwrap();
     let new = movie(&dir.join("edit.mp4"));
-    assert_eq!((new.tracks[0].samples.len(), new.tracks[1].samples.len()), (40, 2));
+    let sound: u32 = new.tracks[1].samples.iter().map(|s| s.duration_ticks).sum();
+    assert_eq!((new.tracks[0].samples.len(), sound), (40, 2 * 48_000));
 }
 
 /// `REWARP_TEST_CLIP=<clip.mp4> cargo test real_clip -- --ignored`: MP4 to MKV and back.

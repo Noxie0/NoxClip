@@ -6,7 +6,7 @@ use std::cell::Cell;
 use crate::mf::MediaFoundation;
 
 use super::aac::{AacEncoder, BEST_BYTES_PER_SEC};
-use super::pcm::TimelineTrack;
+use super::pcm::{TimelineTrack, FRAME_BYTES};
 use super::MIX_TRACK_NAME;
 use crate::config::{AppNames, APP_TRACKS};
 use crate::ring_buffer::{EncodedPacket, PacketTrack};
@@ -20,10 +20,48 @@ const PACKET: usize = 1024;
 pub(super) enum SoundFormat {
     /// AAC, with the decoder setup.
     Aac(Vec<u8>),
-    /// 48 kHz stereo s16, when Windows has no AAC encoder.
+    /// 48 kHz stereo s16, when Windows has no AAC encoder that works.
     Pcm,
 }
 
+/// Where the packets of a track go.
+pub(super) trait SoundSink {
+    fn add(&mut self, packet: &[u8], samples: u32) -> Result<(), String>;
+
+    /// Forgets all of them: the track is written anew.
+    fn restart(&mut self) -> Result<(), String>;
+}
+
+/// Writes a track. `play` hands over all of its sound, 48 kHz stereo s16, from the
+/// beginning each time. Sound must never be missing in a clip, so without an encoder that
+/// can be trusted the samples are written as they are.
+pub(super) fn write_sound(
+    sink: &mut impl SoundSink,
+    samples: usize,
+    mut play: impl FnMut(&mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<(), String>,
+) -> Result<SoundFormat, String> {
+    let session = MediaFoundation::start().ok();
+    // The encoder needs a whole packet to begin with.
+    let aac = session.as_ref().filter(|_| samples >= PACKET).and_then(|_| AacEncoder::new(BEST_BYTES_PER_SEC));
+    if let Some(mut aac) = aac {
+        let mut packets = Vec::new();
+        play(&mut |pcm| {
+            aac.push(pcm, &mut packets);
+            packets.drain(..).try_for_each(|packet| sink.add(&packet, PACKET as u32))
+        })?;
+        aac.finish(&mut packets);
+        packets.drain(..).try_for_each(|packet| sink.add(&packet, PACKET as u32))?;
+        if aac.is_whole() {
+            return Ok(SoundFormat::Aac(aac.config.clone()));
+        }
+        crate::log::warn("sound", "the AAC encoder left something out, so the sound is saved as it is");
+        sink.restart()?;
+    }
+    play(&mut |pcm| {
+        pcm.chunks(PACKET * FRAME_BYTES).try_for_each(|part| sink.add(part, (part.len() / FRAME_BYTES) as u32))
+    })?;
+    Ok(SoundFormat::Pcm)
+}
 
 /// One track to write.
 pub(super) struct SoundTrack {
@@ -123,37 +161,55 @@ impl<'a> Sound<'a> {
         Ok(gain)
     }
 
-    /// Encodes a track; `sink` gets each packet and its length in samples.
-    pub(super) fn encode(
-        &mut self,
-        track: &SoundTrack,
-        mut sink: impl FnMut(&[u8], u32) -> Result<(), String>,
-    ) -> Result<SoundFormat, String> {
+    pub(super) fn write(&mut self, track: &SoundTrack, sink: &mut impl SoundSink) -> Result<SoundFormat, String> {
         let gain = self.gain(track)?;
-        let session = MediaFoundation::start().ok();
-        let mut aac = session.as_ref().and_then(|_| AacEncoder::new(BEST_BYTES_PER_SEC));
         let mut pcm = Vec::new();
-        let mut packets = Vec::new();
-        self.pieces(&track.layers, |sum| {
-            pcm.clear();
-            for &s in sum {
-                let v = if gain < 1.0 { (s as f32 * gain).round() as i32 } else { s };
-                let v = v.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
-                pcm.extend_from_slice(&v.to_le_bytes());
-            }
-            match &mut aac {
-                Some(enc) => {
-                    enc.push(&pcm, &mut packets);
-                    packets.drain(..).try_for_each(|p| sink(&p, PACKET as u32))
+        write_sound(sink, self.total_frames, |each| {
+            self.pieces(&track.layers, |sum| {
+                pcm.clear();
+                for &s in sum {
+                    let v = if gain < 1.0 { (s as f32 * gain).round() as i32 } else { s };
+                    let v = v.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                    pcm.extend_from_slice(&v.to_le_bytes());
                 }
-                None => pcm.chunks(PACKET * 4).try_for_each(|p| sink(p, (p.len() / 4) as u32)),
+                each(&pcm)
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::aac::BREAKS_AFTER;
+    use super::super::tests::{loudness, recording, save, trim};
+    use super::super::{edit_mp4_lossless, probe_mp4_audio_track_names};
+    use crate::config::VideoCodec;
+    use crate::player::decode_audio_tracks_for_export;
+    use crate::test_dir::TestDir;
+
+    /// Also in the middle of a track, when much of it is written already.
+    #[test]
+    fn a_broken_encoder_never_costs_the_sound() {
+        let dir = TestDir::new("broken-aac");
+        for (after, ending) in [(0, "mp4"), (150, "mp4"), (0, "mkv"), (150, "mkv")] {
+            let path = dir.join(format!("{after}.{ending}"));
+            BREAKS_AFTER.set(after);
+            save(&path, &recording(VideoCodec::H264), VideoCodec::H264, true);
+            let edited = dir.join(format!("{after}-{ending}-edit.mp4"));
+            let louder = [(0, 0.5)];
+            edit_mp4_lossless(&path, &edited, &crate::remuxer::ClipEditSpec { track_volumes: &louder, ..trim(1.0, 5.0) }).unwrap();
+            BREAKS_AFTER.set(u64::MAX);
+            assert_eq!(probe_mp4_audio_track_names(&path), ["Rewarp Mix", "Game Audio", "Microphone"]);
+            let tracks = decode_audio_tracks_for_export(&path, 100.0);
+            let [(_, game), (_, voice)] = tracks.as_slice() else { panic!("{} tracks", tracks.len()) };
+            for (pcm, hertz) in [(game, 440.0), (voice, 1000.0)] {
+                assert!((pcm.len() as f64 / 192_000.0 - 6.0).abs() < 0.03, "{path:?} {}", pcm.len());
+                for second in 0..5 {
+                    let loud = loudness(pcm, hertz, f64::from(second) + 0.1, f64::from(second) + 0.9);
+                    assert!((loud - 1.0).abs() < 0.05, "{path:?} {hertz} Hz at {second} s: {loud}");
+                }
             }
-        })?;
-        let Some(mut enc) = aac else { return Ok(SoundFormat::Pcm) };
-        enc.finish(&mut packets);
-        for p in packets {
-            sink(&p, PACKET as u32)?;
+            assert!(decode_audio_tracks_for_export(&edited, 100.0).iter().all(|(_, pcm)| pcm.len() > 3 * 192_000));
         }
-        Ok(SoundFormat::Aac(enc.config.clone()))
     }
 }

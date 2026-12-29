@@ -10,7 +10,7 @@ use super::mp4_boxes::{
 };
 use super::mp4_parse::Matrix;
 use super::pcm::frames_in;
-use super::sound::{Sound, SoundFormat};
+use super::sound::{Sound, SoundFormat, SoundSink};
 use super::video_nals::ParamSets;
 use super::{flush_to_disk, save_new_file, MuxedSample, WRITE_BUFFER};
 use crate::config::{AppNames, VideoCodec};
@@ -46,19 +46,45 @@ pub fn save_mp4(
         }];
         let mut sound = Sound::new(packets, video.start, video.sound_frames());
         for source in sound.tracks(separate) {
-            let mut samples = Vec::new();
-            let coded = sound.encode(&source, |data, frames| {
-                samples.push(out.add(data, frames)?);
-                Ok(())
-            })?;
-            let stsd = match coded {
-                SoundFormat::Aac(asc) => build_aac_stsd(&asc),
-                SoundFormat::Pcm => build_pcm_sowt_stsd(),
-            };
-            tracks.push(ClipTrack::sound(&source.name, source.is_mix, SOUND_RATE, stsd, samples));
+            let mut into = SoundInFile::new(&mut out);
+            let format = sound.write(&source, &mut into)?;
+            tracks.push(into.track(&source.name, source.is_mix, &format));
         }
         out.finish(&tracks)
     })
+}
+
+/// A track of new sound on its way into the file.
+pub(super) struct SoundInFile<'a> {
+    out: &'a mut ClipFile,
+    begin: u64,
+    samples: Vec<MuxedSample>,
+}
+
+impl<'a> SoundInFile<'a> {
+    pub fn new(out: &'a mut ClipFile) -> Self {
+        Self { begin: out.end(), out, samples: Vec::new() }
+    }
+
+    pub fn track(self, name: &str, on: bool, format: &SoundFormat) -> ClipTrack {
+        let stsd = match format {
+            SoundFormat::Aac(config) => build_aac_stsd(config),
+            SoundFormat::Pcm => build_pcm_sowt_stsd(),
+        };
+        ClipTrack::sound(name, on, SOUND_RATE, stsd, self.samples)
+    }
+}
+
+impl SoundSink for SoundInFile<'_> {
+    fn add(&mut self, packet: &[u8], samples: u32) -> Result<(), String> {
+        self.samples.push(self.out.add(packet, samples)?);
+        Ok(())
+    }
+
+    fn restart(&mut self) -> Result<(), String> {
+        self.samples.clear();
+        self.out.back_to(self.begin)
+    }
 }
 
 /// The recorded frames in time order and the time they cover, in 100 ns.

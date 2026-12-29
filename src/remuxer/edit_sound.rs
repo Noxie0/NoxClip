@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::aac::silent_aac_packet;
 use super::edit::ClipEditSpec;
-use super::mp4_boxes::SOUND_RATE;
+use super::mp4_boxes::{is_uncompressed, SOUND_RATE};
 use super::mp4_parse::{boxes, present_samples, seconds, start_times, ParsedTrack};
 use super::remade_sound::{Layer, RemadeSound};
 use super::{is_mix_track_name, MuxedSample, MIX_TRACK_NAME};
@@ -246,13 +246,10 @@ impl Silence {
     /// `None` if there is no safe way to silence a packet of this track.
     fn for_track(track: &ParsedTrack) -> Option<Self> {
         match track.stsd_box.get(20..24)? {
-            b"sowt" | b"twos" | b"lpcm" | b"in24" | b"in32" | b"fl32" | b"fl64" | b"ipcm" => {
-                Some(Silence::Zeros)
-            }
             b"mp4a" if is_plain_stereo_aac(&track.stsd_box) => {
                 silent_aac_packet().map(Silence::Packet)
             }
-            _ => None,
+            _ => is_uncompressed(&track.stsd_box).then_some(Silence::Zeros),
         }
     }
 }
