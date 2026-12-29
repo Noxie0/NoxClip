@@ -148,6 +148,8 @@ fn answer(request: Request, core: &Core) -> Answer {
             let mut c = hold(core);
             c.library.undo_delete_clip(id)?;
             c.forget_undo(|deleted| deleted == id);
+            // Files in the Trash are left alone, so it may not be up to date.
+            c.tag_later(id);
             c.clips_dirty = true;
             say(&mut c, "Clip restored")
         }
@@ -294,8 +296,10 @@ mod tests {
 
         let deleted = all(&two, ClipChange::ToTrash).state.unwrap();
         assert_eq!((deleted.library.clips.len(), deleted.library.trash.len(), deleted.library.undo), (1, 2, None));
+        core.hold().pending_tags.clear();
         let restored = all(&two, ClipChange::OutOfTrash).state.unwrap();
         assert_eq!((restored.library.clips.len(), restored.library.trash.len()), (3, 0));
+        assert_eq!(core.hold().pending_tags, two);
 
         // One of them is gone: the other is changed all the same.
         assert!(!all(&[99, ids[2]], ClipChange::Star).ok);
@@ -316,6 +320,7 @@ mod tests {
         assert_eq!(message(&restored), "Clip restored");
         let snapshot = restored.state.unwrap();
         assert_eq!((snapshot.library.clips.len(), snapshot.library.undo), (1, None));
+        assert_eq!(core.hold().pending_tags, [id]);
     }
 
     #[test]

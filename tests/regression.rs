@@ -13,7 +13,7 @@ use rewarp::clip_tag::{self, ClipTag};
 use rewarp::config::{
     normalize_loaded_config, AppConfig, ContainerFormat, VideoCodec,
 };
-use rewarp::library::{import_external_clips, ClipLibrary};
+use rewarp::library::{import_external_clips, ClipLibrary, Import};
 use rewarp::remuxer::{
     edit_mp4_lossless, is_mix_track_name, save_packets,
     probe_mp4_audio_track_names, probe_mp4_metadata, ClipEditSpec, Mp4Metadata, MIX_TRACK_NAME,
@@ -536,8 +536,8 @@ fn import_compares_contents() {
     let size = |file: &PathBuf| file.metadata().unwrap().len();
     assert_eq!(size(&files[0]), size(&files[1]));
     let import = || import_external_clips(&folders, &root, false).unwrap();
-    assert_eq!(import(), (2, 0));
-    assert_eq!(import(), (0, 2));
+    assert_eq!(import(), Import { imported: 2, known: 0, failed: 0 });
+    assert_eq!(import(), Import { imported: 0, known: 2, failed: 0 });
 }
 
 /// Rewarp writes its info into a clip and renames it. That must not make the
@@ -550,7 +550,7 @@ fn import_knows_tagged_clips() {
     std::fs::create_dir(&source).unwrap();
     std::fs::rename(test_clip(&folder), source.join("clip.mp4")).unwrap();
     let import = || import_external_clips(std::slice::from_ref(&source), &root, false).unwrap();
-    assert_eq!(import(), (1, 0));
+    assert_eq!(import(), Import { imported: 1, known: 0, failed: 0 });
     let ours = root.join("other recorder").join("clip.mp4");
     let tag = ClipTag {
         game: "Hades".into(),
@@ -559,7 +559,7 @@ fn import_knows_tagged_clips() {
     };
     clip_tag::write(&ours, &tag).unwrap();
     std::fs::rename(&ours, ours.with_file_name("Good run.mp4")).unwrap();
-    assert_eq!(import(), (0, 1));
+    assert_eq!(import(), Import { imported: 0, known: 1, failed: 0 });
 }
 
 // ---- Files and program ----

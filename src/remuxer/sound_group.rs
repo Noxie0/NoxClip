@@ -5,9 +5,15 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use super::is_mix_track_name;
-use super::mp4_boxes::{GROUP_AT, SOUND_GROUP};
-use super::mp4_parse::{be16, box_extent, handler_name};
+use super::mp4_boxes::{file_type, GROUP_AT, SOUND_GROUP};
+use super::mp4_parse::{be16, be32, box_extent, handler_name};
+use super::MIX_NAMES;
+
+/// How long the contents of `tkhd` are in our files.
+const TKHD_LEN: u64 = 84;
+/// Its first four bytes: version 0, and the track is on or only there.
+const ON: u32 = 3;
+const OFF: u32 = 2;
 
 /// Puts the mix of such a clip into the group of its other sounds, which changes two
 /// bytes of the file. False if there is nothing to do.
@@ -15,17 +21,24 @@ use super::mp4_parse::{be16, box_extent, handler_name};
 /// The file keeps its date: folders are sorted by it, and a project of the editor
 /// knows by it that the clip is still the same.
 pub fn group_sounds(path: &Path) -> io::Result<bool> {
-    if lone_mix(&mut File::open(path)?)?.is_none() {
+    let alone = |file: &mut File| Ok::<_, io::Error>(find_mix(file)?.filter(|mix| mix.group == 0));
+    if alone(&mut File::open(path)?)?.is_none() {
         return Ok(false);
     }
     // Looked for anew: by now the name may be that of another file.
     let mut file = OpenOptions::new().read(true).write(true).open(path)?;
-    let Some(at) = lone_mix(&mut file)? else { return Ok(false) };
+    let Some(mix) = alone(&mut file)? else { return Ok(false) };
     let made = file.metadata()?.modified()?;
-    file.seek(SeekFrom::Start(at))?;
+    file.seek(SeekFrom::Start(mix.group_at))?;
     file.write_all(&SOUND_GROUP.to_be_bytes())?;
     let _ = file.set_modified(made);
     Ok(true)
+}
+
+/// Where a clip says in two bytes which group its mix is in: all that is different after
+/// `group_sounds`.
+pub(crate) fn mix_group_at(file: &mut File) -> Option<u64> {
+    find_mix(file).ok().flatten().map(|mix| mix.group_at)
 }
 
 /// Where the contents of a box are in the file.
@@ -46,6 +59,11 @@ fn boxes_in(file: &mut File, from: u64, to: u64) -> io::Result<Vec<Contents>> {
     Ok(found)
 }
 
+/// Up to `most` bytes of the contents, none of what comes behind them.
+fn start_of(file: &mut File, contents: &Contents, most: u64) -> io::Result<Vec<u8>> {
+    read(file, contents.from, most.min(contents.to - contents.from))
+}
+
 /// Up to `most` bytes, less at the end of the file.
 fn read(file: &mut File, at: u64, most: u64) -> io::Result<Vec<u8>> {
     file.seek(SeekFrom::Start(at))?;
@@ -58,25 +76,42 @@ fn first<'a>(boxes: &'a [Contents], tag: &[u8; 4]) -> Option<&'a Contents> {
     boxes.iter().find(|b| b.tag == *tag)
 }
 
-/// Where the group of the mix is written, if it is in none and other sounds are in one.
-/// Only finds the mix of a clip of ours.
-fn lone_mix(file: &mut File) -> io::Result<Option<u64>> {
+struct Mix {
+    /// Where its group is in the file.
+    group_at: u64,
+    group: u16,
+}
+
+/// The mix of a clip that has other sounds as well. Only of ours: there every sound is
+/// written as it is here, in all versions, and nobody else's file is to be changed.
+fn find_mix(file: &mut File) -> io::Result<Option<Mix>> {
     let len = file.metadata()?.len();
     let whole = boxes_in(file, 0, len)?;
-    let Some(moov) = first(&whole, b"moov") else { return Ok(None) };
+    let (Some(ftyp), Some(moov)) = (first(&whole, b"ftyp"), first(&whole, b"moov")) else { return Ok(None) };
+    if start_of(file, ftyp, 64)? != file_type() {
+        return Ok(None);
+    }
     let (mut mix, mut others) = (None, false);
     for track in boxes_in(file, moov.from, moov.to)?.iter().filter(|b| b.tag == *b"trak") {
         let inside = boxes_in(file, track.from, track.to)?;
-        let (Some(tkhd), Some(mdia)) = (first(&inside, b"tkhd"), first(&inside, b"mdia")) else { continue };
+        let (Some(tkhd), Some(mdia)) = (first(&inside, b"tkhd"), first(&inside, b"mdia")) else { return Ok(None) };
         let media = boxes_in(file, mdia.from, mdia.to)?;
-        let Some(hdlr) = first(&media, b"hdlr") else { continue };
-        let (head, handler) = (read(file, tkhd.from, 84)?, read(file, hdlr.from, 64)?);
-        // Ours all have the short kind of `tkhd`.
-        let is_sound = head.first() == Some(&0) && handler.get(8..12) == Some(b"soun");
-        match be16(&head, GROUP_AT) {
-            Some(0) if is_sound && is_mix_track_name(&handler_name(&handler)) => mix = Some(tkhd.from + GROUP_AT as u64),
-            Some(1..) if is_sound => others = true,
-            _ => {}
+        let Some(hdlr) = first(&media, b"hdlr") else { return Ok(None) };
+        let handler = start_of(file, hdlr, 64)?;
+        if handler.get(8..12) != Some(b"soun") {
+            continue;
+        }
+        if tkhd.to - tkhd.from != TKHD_LEN {
+            return Ok(None);
+        }
+        let head = start_of(file, tkhd, TKHD_LEN)?;
+        let is_mix = MIX_NAMES.contains(&handler_name(&handler).as_str());
+        match (be32(&head, 0), be16(&head, GROUP_AT)) {
+            (Some(ON), Some(group @ (0 | SOUND_GROUP))) if is_mix && mix.is_none() => {
+                mix = Some(Mix { group_at: tkhd.from + GROUP_AT as u64, group });
+            }
+            (Some(OFF), Some(SOUND_GROUP)) if !is_mix => others = true,
+            _ => return Ok(None),
         }
     }
     Ok(mix.filter(|_| others))
@@ -121,6 +156,85 @@ mod tests {
         older(&path);
         edit_mp4_lossless(&path, &edited, &ClipEditSpec { start_secs: 0.0, end_secs: 100.0, ..Default::default() }).unwrap();
         assert!(!group_sounds(&edited).unwrap());
+    }
+
+    /// Where the contents of the `tkhd` of the mix begin.
+    fn tkhd_of_mix(bytes: &[u8]) -> usize {
+        let name = bytes.windows(MIX_TRACK_NAME.len()).rposition(|w| w == MIX_TRACK_NAME.as_bytes()).unwrap();
+        bytes[..name].windows(4).rposition(|w| w == b"tkhd").unwrap() + 4
+    }
+
+    #[test]
+    fn only_what_we_wrote_is_changed() {
+        let dir = TestDir::new("sound-group-ours");
+        let path = dir.join("clip.mp4");
+        save(&path, &recording(VideoCodec::H264), VideoCodec::H264, true);
+        let ours = older(&path);
+        let (tkhd, name) = (tkhd_of_mix(&ours), MIX_TRACK_NAME.as_bytes());
+        let name_at = ours.windows(name.len()).rposition(|w| w == name).unwrap();
+        let other = ours[tkhd + 84..].windows(4).position(|w| w == b"tkhd").unwrap() + tkhd + 84 + 4;
+        let brand = ours.windows(4).position(|w| w == b"isom").unwrap();
+        // Each is something another program could have written.
+        for (what, at, new) in [
+            ("another program", brand, &b"mp42"[..]),
+            ("the name in other letters", name_at, b"REWARP MIX"),
+            ("the mix is off", tkhd + 3, &[2]),
+            ("a new kind of header", tkhd, &[1]),
+            ("the other sound in a group of its own", other + GROUP_AT, &[0, 2]),
+            ("the other sound is on", other + 3, &[3]),
+            ("a sound in no group", other + GROUP_AT, &[0, 0]),
+        ] {
+            let mut bytes = ours.clone();
+            bytes[at..at + new.len()].copy_from_slice(new);
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(!group_sounds(&path).unwrap(), "{what}");
+            assert!(std::fs::read(&path).unwrap() == bytes, "{what}");
+        }
+        std::fs::write(&path, &ours).unwrap();
+        assert!(group_sounds(&path).unwrap());
+    }
+
+    #[test]
+    fn a_clip_put_right_is_still_the_same_for_an_import() {
+        let dir = TestDir::new("sound-group-import");
+        let (others, ours) = (dir.join("Hades"), dir.join("clips"));
+        std::fs::create_dir_all(&others).unwrap();
+        let path = others.join("clip.mp4");
+        save(&path, &recording(VideoCodec::H264), VideoCodec::H264, true);
+        older(&path);
+        let import = || {
+            let all = crate::library::import_external_clips(std::slice::from_ref(&others), &ours, false).unwrap();
+            (all.imported, all.known, all.failed)
+        };
+        assert_eq!(import(), (1, 0, 0));
+        let copy = ours.join("Hades").join("clip.mp4");
+        assert!(group_sounds(&copy).unwrap());
+        assert_eq!(import(), (0, 1, 0));
+        // Any other byte makes it another clip.
+        let mut bytes = std::fs::read(&copy).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 1;
+        std::fs::write(&copy, &bytes).unwrap();
+        assert_eq!(import(), (1, 0, 0));
+    }
+
+    #[test]
+    fn a_short_header_never_reaches_into_the_next_box() {
+        let dir = TestDir::new("sound-group-short");
+        let path = dir.join("clip.mp4");
+        save(&path, &recording(VideoCodec::H264), VideoCodec::H264, true);
+        let mut bytes = older(&path);
+        // The rest of it becomes a box of its own.
+        let tkhd = tkhd_of_mix(&bytes);
+        for len in [20, 32, 34, 72] {
+            let short = tkhd + len;
+            bytes[tkhd - 8..tkhd - 4].copy_from_slice(&(len as u32 + 8).to_be_bytes());
+            bytes[short..short + 4].copy_from_slice(&(84 - len as u32).to_be_bytes());
+            bytes[short + 4..short + 8].copy_from_slice(b"free");
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(!group_sounds(&path).unwrap(), "{len}");
+            assert!(std::fs::read(&path).unwrap() == bytes, "{len}");
+        }
     }
 
     #[test]

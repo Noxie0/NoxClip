@@ -72,11 +72,10 @@ pub(super) fn change_many(core: &Core, ids: &[i64], change: &ClipChange) -> Answ
             c.pending_undo = None;
             Some("Moved to the Trash".to_owned())
         }
-        ClipChange::OutOfTrash => {
-            c.forget_undo(|deleted| ids.contains(&deleted));
-            None
-        }
         _ => {
+            if matches!(change, ClipChange::OutOfTrash) {
+                c.forget_undo(|deleted| ids.contains(&deleted));
+            }
             for &id in ids {
                 c.tag_later(id);
             }
@@ -111,7 +110,7 @@ pub(super) fn import(core: &Core, folders: Vec<String>, move_files: bool) -> Ans
     let _claim = Claim::take(&RUNS).ok_or("Clips are being imported already")?;
     let root = PathBuf::from(&lock(core)?.config.library.folder);
     let folders: Vec<PathBuf> = folders.into_iter().map(PathBuf::from).collect();
-    let (imported, skipped) = import_external_clips(&folders, &root, move_files)?;
+    let brought = import_external_clips(&folders, &root, move_files)?;
     let synced = sync(&root);
     // They came into folders of their games, which tell the game.
     let layout = lock(core)?.config.library.layout();
@@ -122,11 +121,9 @@ pub(super) fn import(core: &Core, folders: Vec<String>, move_files: bool) -> Ans
     g.clips_dirty = true;
     let message = if let Err(e) = synced {
         rewarp::log::warn("daemon", &format!("import sync failed: {e}"));
-        format!("Imported {imported} clip(s) — library refresh failed, see log")
-    } else if skipped > 0 {
-        format!("Imported {imported} clip(s) ({skipped} already present)")
+        format!("Imported {} clip(s) — library refresh failed, see log", brought.imported)
     } else {
-        format!("Imported {imported} clip(s) into Rewarp")
+        brought.message()
     };
     g.push_event(message.clone());
     done(&mut g, message)

@@ -42,6 +42,7 @@ pub use mp4_parse::{
 };
 pub use sound::can_be_heard;
 pub use sound_group::group_sounds;
+pub(crate) use sound_group::mix_group_at;
 pub(crate) use mp4_stream::{Mp4Writer, AAC_FRAME};
 pub(crate) use video_nals::{annex_b_nals, av1_sequence_header};
 

@@ -255,13 +255,14 @@ mod tests {
     /// The boxes of a clip from before version 2.6: its mix is in no group.
     fn older_clip() -> Vec<u8> {
         let boxed = |tag: &[u8; 4], inside: &[u8]| [&(inside.len() as u32 + 8).to_be_bytes()[..], tag, inside].concat();
-        let sound = |name: &str, group: u8| {
+        let sound = |name: &str, on: u8, group: u8| {
             let mut head = [0; 84];
-            head[35] = group;
+            (head[3], head[35]) = (on, group);
             let handler = [&[0; 8][..], b"soun", &[0; 12], name.as_bytes(), &[0]].concat();
             boxed(b"trak", &[boxed(b"tkhd", &head), boxed(b"mdia", &boxed(b"hdlr", &handler))].concat())
         };
-        [boxed(b"ftyp", b"isom0000"), boxed(b"moov", &[sound("Rewarp Mix", 0), sound("Game Audio", 1)].concat())].concat()
+        let tracks = [sound("Rewarp Mix", 3, 0), sound("Game Audio", 2, 1)].concat();
+        [boxed(b"ftyp", b"isom\0\0\x02\0isomiso2avc1mp41"), boxed(b"moov", &tracks)].concat()
     }
 
     #[test]
