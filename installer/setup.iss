@@ -82,8 +82,8 @@ Source: "dist\rewarp.exe"; DestDir: "{app}"; DestName: "Rewarp.exe"; Flags: igno
 [Icons]
 Name: "{autodesktop}\Rewarp"; Filename: "{app}\Rewarp.exe"; WorkingDir: "{app}"; Check: OnDesktop
 Name: "{autoprograms}\Rewarp\Rewarp"; Filename: "{app}\Rewarp.exe"; WorkingDir: "{app}"; Check: InStartMenu
-; What Win + Shift + S starts as well, see src\screenshot\app.rs.
-Name: "{autoprograms}\Rewarp\Rewarp Snipping Tool"; Filename: "{app}\Rewarp-Recorder.exe"; Parameters: "ms-screenclip:"; WorkingDir: "{app}"; IconFilename: "{app}\Rewarp.exe"; Check: SnippingInStartMenu
+; Opens a small window. With the ID it has its own place in the taskbar. Both are in src\screenshot\app.rs too.
+Name: "{autoprograms}\Rewarp\Rewarp Snipping Tool"; Filename: "{app}\Rewarp-Recorder.exe"; Parameters: "--snipping-tool"; WorkingDir: "{app}"; IconFilename: "{app}\Rewarp.exe"; AppUserModelID: "Rewarp.SnippingTool"; Check: SnippingInStartMenu
 
 [Registry]
 ; The same entry as the switch in Rewarp's settings makes.
@@ -105,6 +105,8 @@ const
   { The window and the recorder hold these while they run. }
   WindowRuns = 'Local\RewarpUiSingleInstance';
   RecorderRuns = 'Local\RewarpCaptureDaemonSingleton';
+  { The snipping tool, when it runs without the recorder. }
+  ToolRuns = 'Local\RewarpSnippingTool';
   { Up to 2.5.5 a hidden window as well, which goes after 20 seconds. }
   HiddenWindowRuns = 'Local\RewarpUiShow';
   { The entry that starts the recorder with Windows, and the task up to 2.5.1. }
@@ -276,9 +278,14 @@ end;
 function AskToClose(Mutex: String): Boolean;
 var
   Quit: THandle;
-  Recorder: HWND;
+  Recorder, Tool: HWND;
 begin
-  if Mutex = WindowRuns then begin
+  if Mutex = ToolRuns then begin
+    { What it shows in the corner goes too. }
+    PostMessage(FindWindowByClassName('RewarpSnipCard'), WM_CLOSE, 0, 0);
+    Tool := FindWindowByClassName('RewarpSnippingTool');
+    Result := (Tool <> 0) and PostMessage(Tool, WM_CLOSE, 0, 0);
+  end else if Mutex = WindowRuns then begin
     Quit := OpenEvent(EVENT_MODIFY_STATE, False, 'Local\RewarpUiQuit');
     Result := Quit <> 0;
     if Result then begin
@@ -313,6 +320,8 @@ end;
 function CloseRewarp: Boolean;
 begin
   Result := CloseOne(WindowRuns, 10);
+  if Result then
+    Result := CloseOne(ToolRuns, 10);
   if Result then
     Result := CloseOne(RecorderRuns, 120);
   if Result then

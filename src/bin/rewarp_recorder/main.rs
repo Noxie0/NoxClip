@@ -93,17 +93,17 @@ fn main() {
     // Before a screenshot too, which needs the settings that are taken over.
     let ready = scripted || rewarp::store::is_ready();
     let mut film = None;
-    if app::is_asked(std::env::args().skip(1)) {
+    if let Some(wish) = app::wish(std::env::args().skip(1)) {
         if app::is_hint(std::env::args().skip(1)) {
             return;
         }
         if rewarp::ipc::is_recorder_running() {
-            return app::pass_on();
+            return app::pass_on(wish);
         }
-        // Without a recorder this is only the screenshot tool, until a
+        // Without a recorder this is only the snipping tool, until a
         // recording is wanted.
         rewarp::log::install_panic_hook("rewarp-screenshot");
-        film = snip::alone();
+        film = snip::alone(wish);
         if film.is_none() {
             return;
         }

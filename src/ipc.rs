@@ -73,6 +73,8 @@ pub enum Request {
     Record,
     /// Opens the bar for screenshots, like the key does.
     Screenshot,
+    /// The window of the snipping tool.
+    SnippingTool,
     /// What to capture instead of a game; `None` goes back to games.
     Source(Option<String>),
     /// The game to prefer while several run.

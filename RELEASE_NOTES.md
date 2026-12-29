@@ -3,7 +3,8 @@ Cloud storage, custom frame rates and a snipping tool.
 ### New
 - Cloud storage: upload clips to your own storage and share a link
 - Custom frame rate from 15 to 240 fps
-- Rewarp Snipping Tool in the Start menu
+- Rewarp Snipping Tool in the Start menu, with a New button and a delay
+- Screenshots: click a window to capture it, or drag an area
 - CQ level down to 10 for better quality
 
 ### Improved

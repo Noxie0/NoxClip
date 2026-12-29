@@ -9,28 +9,28 @@ use windows::Win32::Graphics::Gdi::{DRAW_TEXT_FORMAT, DT_CENTER, DT_LEFT, DT_NOC
 
 use super::choice::Shape;
 
-const BACK: Rgb = [30, 30, 33];
+pub(super) const BACK: Rgb = [30, 30, 33];
 /// Behind the buttons of which one is chosen.
-const GROOVE: Rgb = [18, 18, 20];
+pub(super) const GROOVE: Rgb = [18, 18, 20];
 /// A fine line around everything, so it stands out on dark pictures too.
 const RIM_INK: Rgb = [58, 58, 64];
 const LIT: Rgb = [48, 48, 53];
 const CHOSEN: Rgb = [62, 62, 69];
 const TEXT: Rgb = [236, 236, 239];
-const MUTED: Rgb = [168, 168, 176];
-const LIME: Rgb = [182, 240, 60];
+pub(super) const MUTED: Rgb = [168, 168, 176];
+pub(super) const LIME: Rgb = [182, 240, 60];
 
 /// In points.
 const HIGH: f32 = 36.0;
 const EDGE: f32 = 7.0;
 /// Around the buttons in a groove.
-const RIM: f32 = 3.0;
+pub(super) const RIM: f32 = 3.0;
 const APART: f32 = 9.0;
 const TOP: f32 = 18.0;
 /// From the edge of a button to its icon, the icon, and up to the word.
-const INSET: f32 = 11.0;
-const ICON: f32 = 18.0;
-const BESIDE: f32 = 7.0;
+pub(super) const INSET: f32 = 11.0;
+pub(super) const ICON: f32 = 18.0;
+pub(super) const BESIDE: f32 = 7.0;
 /// Room for the arrow of the one with a menu.
 const ARROW: f32 = 16.0;
 /// The line below the bar.
@@ -44,7 +44,7 @@ const SHADE: (f32, f32) = (10.0, 3.0);
 /// What one can wait, in seconds.
 pub(super) const WAITS: [u32; 4] = [3, 5, 10, 15];
 
-const HOW: DRAW_TEXT_FORMAT = DRAW_TEXT_FORMAT(DT_VCENTER.0 | DT_SINGLELINE.0 | DT_NOPREFIX.0 | DT_NOCLIP.0);
+pub(super) const HOW: DRAW_TEXT_FORMAT = DRAW_TEXT_FORMAT(DT_VCENTER.0 | DT_SINGLELINE.0 | DT_NOPREFIX.0 | DT_NOCLIP.0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Button {
@@ -58,7 +58,7 @@ pub(super) enum Button {
     Window,
     Screen,
     Delay,
-    /// In the menu of the delay.
+    /// In the menu of the delay, and in the window of the tool, where 0 is none.
     Wait(u32),
     Close,
 }
@@ -107,8 +107,8 @@ pub(super) struct Look {
     pub(super) open: Option<Menu>,
 }
 
-const KINDS: [Button; 3] = [Button::Photo, Button::Video, Button::Text];
-const PLACES: [Button; 3] = [Button::Area, Button::Window, Button::Screen];
+pub(super) const KINDS: [Button; 3] = [Button::Photo, Button::Video, Button::Text];
+pub(super) const PLACES: [Button; 3] = [Button::Area, Button::Window, Button::Screen];
 const FULL: [&[Button]; 4] = [&KINDS, &PLACES, &[Button::Delay], &[Button::Close]];
 const SMALL: [&[Button]; 4] = [&[Button::Kind], &[Button::Where], &[Button::Delay], &[Button::Close]];
 
@@ -128,7 +128,7 @@ impl Button {
     }
 
     /// English; empty for an icon alone.
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Photo | Self::Kind => "Photo",
             Self::Video => "Video",
@@ -137,6 +137,7 @@ impl Button {
             Self::Area | Self::Where => "Area",
             Self::Window => "Window",
             Self::Screen => "Screen",
+            Self::Wait(0) => "No delay",
             Self::Wait(_) | Self::Close => "",
         }
     }
@@ -147,7 +148,7 @@ impl Button {
             Self::Photo => "Takes a screenshot",
             Self::Video => "Records the selected area",
             Self::Text => "Copies text from your screen",
-            Self::Area => "Select an area",
+            Self::Area => "Drag an area or click a window",
             Self::Kind => "Photo, video or copy text",
             Self::Where => "Area, window or screen",
             Self::Window => "Captures a window",
@@ -157,7 +158,7 @@ impl Button {
         }
     }
 
-    fn is_chosen(self, look: Look) -> bool {
+    pub(super) fn is_chosen(self, look: Look) -> bool {
         match self {
             Self::Photo => look.take == Take::Photo,
             Self::Video => look.take == Take::Video,
@@ -191,18 +192,18 @@ fn next_step(look: Look) -> &'static str {
     match (look.shape, look.take) {
         (Shape::Window, _) => "Click a window",
         (Shape::Screen, _) => "Click the screen you want",
-        (Shape::Area, Take::Photo) => "Drag to select an area",
-        (Shape::Area, Take::Video) => "Drag to select the area to record",
-        (Shape::Area, Take::Text) => "Drag over the text you want to copy",
+        (Shape::Area, Take::Photo) => "Drag an area or click a window",
+        (Shape::Area, Take::Video) => "Drag an area or click a window to record",
+        (Shape::Area, Take::Text) => "Drag over text or click a window",
     }
 }
 
 pub(super) struct Bar {
     icons: Font,
-    bold_icons: Font,
+    pub(super) bold_icons: Font,
     arrow: Font,
-    font: Font,
-    small: Font,
+    pub(super) font: Font,
+    pub(super) small: Font,
     scale: f32,
     groups: [&'static [Button]; 4],
     /// How wide the words of the buttons are, as in `groups`.
@@ -238,7 +239,7 @@ impl Bar {
         Self { icons: Font::icons(px(ICON)), bold_icons: Font::bold_icons(px(ICON - 1.0)), arrow: Font::bold_icons(px(11.0)), font, small: Font::new(px(12.5)), scale, groups, words }
     }
 
-    fn px(&self, points: f32) -> i32 {
+    pub(super) fn px(&self, points: f32) -> i32 {
         (points * self.scale).round() as i32
     }
 
@@ -361,12 +362,18 @@ impl Bar {
         on.write(words, &self.small, place, DT_CENTER | HOW, TEXT);
     }
 
+    /// What lies behind a button. Gives the ink for what is written on it.
+    pub(super) fn back(&self, on: &mut Canvas, place: RECT, chosen: bool, lit: bool) -> Rgb {
+        if !chosen && !lit {
+            return MUTED;
+        }
+        on.fill(place, 7.0 * self.scale, if chosen { CHOSEN } else { LIT }, 1.0);
+        TEXT
+    }
+
     fn button(&self, on: &mut Canvas, button: Button, place: RECT, look: Look, lit: bool) {
         let chosen = button.is_chosen(look);
-        if chosen || lit {
-            on.fill(place, 7.0 * self.scale, if chosen { CHOSEN } else { LIT }, 1.0);
-        }
-        let ink = if chosen || lit { TEXT } else { MUTED };
+        let ink = self.back(on, place, chosen, lit);
         if button.name().is_empty() {
             let (icon, font) = self.icon(button);
             on.write(icon, font, place, DT_CENTER | HOW, ink);
@@ -385,7 +392,7 @@ impl Bar {
     }
 
     /// Its icon and its word.
-    fn label(&self, on: &mut Canvas, button: Button, place: RECT, ink: Rgb, chosen: bool) {
+    pub(super) fn label(&self, on: &mut Canvas, button: Button, place: RECT, ink: Rgb, chosen: bool) {
         let (icon, font) = self.icon(button);
         let left = place.left + self.px(INSET);
         let there = RECT { left, right: left + self.px(ICON), ..place };

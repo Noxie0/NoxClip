@@ -90,7 +90,7 @@ const NEWS: [News; 30] = [
         version: "2.6.0",
         icon: icons::SCREENSHOTS,
         title: "Rewarp Snipping Tool",
-        text: "Take a screenshot from the Start menu, without the recorder.",
+        text: "In the Start menu, with a New button and a delay. It also works without the recorder.",
         at: None,
     },
     News {

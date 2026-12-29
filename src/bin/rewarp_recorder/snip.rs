@@ -1,6 +1,7 @@
 //! The screenshot key outside a game: the screen stands still and an area, a
 //! window or everything is chosen. It is copied and saved, and a card in the
-//! corner says so. The quick key takes everything at once.
+//! corner says so. The quick key takes everything at once. From the Start menu
+//! a small window opens first, see [`tool`].
 
 mod bar;
 mod card;
@@ -10,6 +11,7 @@ mod last;
 mod overlay;
 mod popup;
 mod sheet;
+mod tool;
 mod waiting;
 
 use std::mem::size_of;
@@ -22,6 +24,7 @@ use std::time::{Duration, Instant};
 use rewarp::audio::{play, Chime};
 use rewarp::config::{ScreenshotCard, SnipBar};
 use rewarp::library::StorageWarning;
+use rewarp::screenshot::app::Wish;
 use rewarp::screenshot::{
     capture_screens, local_time_now, save_png, screenshot_file_name, unique_screenshot_path, RawFrame,
 };
@@ -48,19 +51,27 @@ use super::lifecycle::{catching, Claim};
 use super::saving::tell_not_saved;
 use super::screenshot::{shoot, take_screenshot};
 
+pub(super) use tool::open as open_tool;
+
 const SOUND_ENDS: Duration = Duration::from_millis(800);
+
+/// The screen stands still, or a countdown runs. One at a time.
+static SNIPPING: AtomicBool = AtomicBool::new(false);
 
 /// What the screenshot key does. Returns at once.
 pub(super) fn screenshot_key(core: &Core) {
     if has_screen_to_itself() {
         return quick_screenshot(core);
     }
-    static OPEN: AtomicBool = AtomicBool::new(false);
+    // The window goes out of the picture and comes back.
+    if tool::press_new() {
+        return;
+    }
     // The key again: the countdown has been long enough.
-    let Some(claim) = Claim::take(&OPEN) else { return waiting::end() };
+    let Some(claim) = Claim::take(&SNIPPING) else { return waiting::end() };
     let shared = core.clone();
     let spawned = thread::Builder::new().name("snip".into()).spawn(move || {
-        let made = catching(|| snip(&shared));
+        let made = catching(|| snip(&shared, last::chosen(), 0));
         // The next one can start while the card or the timer is shown.
         drop(claim);
         let made = made.and_then(|made| match made {
@@ -69,7 +80,7 @@ pub(super) fn screenshot_key(core: &Core) {
                 Ok(())
             }
             Some(Made::Film(film)) => film.run(&shared),
-            None => Ok(()),
+            Some(Made::Done) | None => Ok(()),
         });
         if let Err(e) = made {
             tell_failure(&shared, &e);
@@ -85,40 +96,66 @@ fn tell_failure(core: &Core, error: &str) {
     hold(core).push_event(format!("Screenshot failed: {error}"));
 }
 
-/// The screenshot tool without the recorder: nothing is recorded, and the
+/// The snipping tool without the recorder: nothing is recorded, and the
 /// program is over with it. Gives a part of the screen that is to be recorded,
 /// which only the whole recorder can do.
-pub(super) fn alone() -> Option<Film> {
+pub(super) fn alone(wish: Wish) -> Option<Film> {
+    let film = match wish {
+        Wish::Tool => tool_alone(),
+        Wish::Snip => snip_alone(),
+    };
+    if film.is_none() {
+        // The sound ends with the program.
+        thread::sleep(SOUND_ENDS);
+    }
+    film
+}
+
+fn core_alone() -> Option<Core> {
+    let core = DaemonCore::for_screenshots().map(|core| Arc::new(Mutex::new(core)));
+    core.inspect_err(|e| rewarp::log::warn("screenshot", &format!("the snipping tool does not start: {e}"))).ok()
+}
+
+fn tool_alone() -> Option<Film> {
+    // Setup looks for this name before it replaces the program.
+    let Some(_only_one) = crate::OnlyOne::try_claim(w!("Local\\RewarpSnippingTool")) else {
+        tool::bring_to_front();
+        return None;
+    };
+    let core = core_alone()?;
+    catching(|| tool::run(&core, String::new(), true)).unwrap_or_else(|e| {
+        tell_failure(&core, &e);
+        None
+    })
+}
+
+fn snip_alone() -> Option<Film> {
+    let full_screen = has_screen_to_itself();
+    if !full_screen && tool::press_new() {
+        return None;
+    }
     // Also for the next one, which may come while the card is shown.
     let Some(only_one) = crate::OnlyOne::try_claim(w!("Local\\RewarpScreenshotTool")) else {
         waiting::end_elsewhere();
         return None;
     };
     card::close_elsewhere();
-    let core = match DaemonCore::for_screenshots() {
-        Ok(core) => Arc::new(Mutex::new(core)),
-        Err(e) => {
-            rewarp::log::warn("screenshot", &format!("the screenshot tool does not start: {e}"));
-            return None;
-        }
-    };
-    let made = if has_screen_to_itself() {
+    let core = core_alone()?;
+    let made = if full_screen {
         catching(|| shoot(&core)).map(|(picture, path)| {
             show_after(&core, picture, path);
             None
         })
     } else {
-        catching(|| snip(&core))
+        catching(|| snip(&core, last::chosen(), 0))
     };
     drop(only_one);
     match made {
         Ok(Some(Made::Film(film))) => return Some(film),
         Ok(Some(Made::Shot(card, room))) => card::show(card, room),
-        Ok(None) => {}
+        Ok(Some(Made::Done) | None) => {}
         Err(e) => tell_failure(&core, &e),
     }
-    // Its sound ends with the program.
-    thread::sleep(SOUND_ENDS);
     None
 }
 
@@ -126,8 +163,12 @@ pub(super) fn alone() -> Option<Film> {
 pub(super) fn film_now(core: &Core, film: Film) {
     let shared = core.clone();
     let spawned = thread::Builder::new().name("snip".into()).spawn(move || {
+        let from_tool = film.from_tool;
         if let Err(e) = film.run(&shared) {
             tell_failure(&shared, &e);
+        }
+        if from_tool {
+            open_tool(&shared);
         }
     });
     if let Err(e) = spawned {
@@ -172,6 +213,8 @@ fn has_screen_to_itself() -> bool {
 enum Made {
     Shot(card::Card, RECT),
     Film(Film),
+    /// There is nothing more to show.
+    Done,
 }
 
 /// A part of a screen to record.
@@ -181,12 +224,14 @@ pub(super) struct Film {
     room: RECT,
     whole: bool,
     scale: f32,
+    /// The window of the snipping tool was open.
+    from_tool: bool,
 }
 
 impl Film {
     /// Until the user stops it.
     fn run(self, core: &Core) -> Result<(), String> {
-        let Self { area, frame, room, whole, scale } = self;
+        let Self { area, frame, room, whole, scale, .. } = self;
         catching(|| filming::run(core, area, frame, room, whole, scale)).map_err(|e| format!("Recording: {e}"))
     }
 }
@@ -206,25 +251,25 @@ fn in_game(core: &Core) -> bool {
     game == Some(front)
 }
 
-fn snip(core: &Core) -> Result<Option<Made>, String> {
-    let mut chosen = last::chosen();
+/// Opens the bar with these buttons `chosen`, after so many seconds.
+fn snip(core: &Core, mut chosen: (bar::Take, choice::Shape), mut secs: u32) -> Result<Option<Made>, String> {
     loop {
-        let secs = match ask(core, chosen)? {
+        if secs > 0 {
+            let mut at = POINT::default();
+            // SAFETY: the out parameter outlives the call.
+            let _ = unsafe { GetCursorPos(&mut at) };
+            let (scale, room) = scale_at(at);
+            waiting::count_down(room, scale, secs)?;
+        }
+        match ask(core, chosen)? {
             Asked::Made(made) => return Ok(made),
-            Asked::Later(secs, same) => {
-                chosen = same;
-                secs
-            }
-        };
-        let mut at = POINT::default();
-        // SAFETY: the out parameter outlives the call.
-        let _ = unsafe { GetCursorPos(&mut at) };
-        let (scale, room) = scale_at(at);
-        waiting::count_down(room, scale, secs)?;
+            Asked::Later(later, same) => (secs, chosen) = (later, same),
+        }
     }
 }
 
 enum Asked {
+    /// `None` if the user does not want one.
     Made(Option<Made>),
     /// Not now, but after so many seconds, with these buttons chosen.
     Later(u32, (bar::Take, choice::Shape)),
@@ -274,19 +319,18 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
     let picture = cut(&frozen, area);
     drop(frozen);
     let (scale, room) = scale_at(POINT { x: area.right - 1 + all.left, y: area.bottom - 1 + all.top });
+    let shown = |card: Option<card::Card>| Asked::Made(Some(card.map_or(Made::Done, |card| Made::Shot(card, room))));
     if taken.take == bar::Take::Text {
         let words = std::env::current_exe().ok().and_then(|me| rewarp::read_text::by_app::ask(&me.with_file_name("rewarp.exe"), &picture));
         let copied = words.as_ref().is_some_and(|words| copy_text_to_clipboard(words));
         if copied {
             play(Chime::Screenshot);
         }
-        let card = card::Card::for_words(picture, words, copied, scale)?;
-        return Ok(Asked::Made(card.map(|card| Made::Shot(card, room))));
+        return card::Card::for_words(picture, words, copied, scale).map(shown);
     }
-    let shown = |card| Asked::Made(Some(Made::Shot(card, room)));
     let path = match write_shot(&dir, &screenshot_file_name(DESKTOP, local_time_now()), &picture) {
         Ok(path) => path,
-        Err(e) => return not_saved(core, &dir, picture, &e, scale).map(shown),
+        Err(e) => return not_saved(core, &dir, picture, &e, scale).map(|card| shown(Some(card))),
     };
     let copied = look.copy && copy(&picture, &std::fs::read(&path).unwrap_or_default());
     if look.save {
@@ -301,18 +345,17 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
         return match if look.save { Ok(path) } else { move_to(&path, &folder) } {
             Ok(kept) => {
                 card::edit(&kept);
-                Ok(Asked::Made(None))
+                Ok(shown(None))
             }
-            Err(e) => not_saved(core, &folder, picture, &e, scale).map(shown),
+            Err(e) => not_saved(core, &folder, picture, &e, scale).map(|card| shown(Some(card))),
         };
     }
     if look.card == ScreenshotCard::Off && !look.save {
         drop_or_keep(core, &path, copied);
-        return Ok(Asked::Made(None));
+        return Ok(shown(None));
     }
     let card = card::Card::new(look.card, picture, path, copied, scale)?.map(|card| card.stays(look.card_secs));
-    let card = card.map(|card| if look.save { card } else { card.unsaved(kept_in(core)) });
-    Ok(card.map_or(Asked::Made(None), shown))
+    Ok(shown(card.map(|card| if look.save { card } else { card.unsaved(kept_in(core)) })))
 }
 
 /// The clipboard has the only copy then, also when nothing is to be copied.
@@ -342,7 +385,7 @@ fn film(area: RECT, all: RECT) -> Result<Made, String> {
     let (scale, room) = scale_at(middle);
     // An odd last row or column is left out.
     let whole = frame.left == place.left && frame.top == place.top && place.right - frame.right < 2 && place.bottom - frame.bottom < 2;
-    Ok(Made::Film(Film { area: ScreenArea { screen: known.name, rect: rect.map(|n| n as u32) }, frame, room, whole, scale }))
+    Ok(Made::Film(Film { area: ScreenArea { screen: known.name, rect: rect.map(|n| n as u32) }, frame, room, whole, scale, from_tool: false }))
 }
 
 /// The part of `area` on `screen`, with even sides. `None` for next to nothing.

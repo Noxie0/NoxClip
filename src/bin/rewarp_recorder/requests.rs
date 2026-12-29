@@ -92,6 +92,10 @@ fn answer(request: Request, core: &Core) -> Answer {
             snip::screenshot_key(core);
             plain(&mut hold(core))
         }
+        Request::SnippingTool => {
+            snip::open_tool(core);
+            plain(&mut hold(core))
+        }
         Request::Settings(config) => settings::update(core, config),
         Request::Window(window) => {
             let mut c = hold(core);

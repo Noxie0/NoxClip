@@ -169,13 +169,20 @@ impl Overlay {
     fn touched(&self) -> Option<RECT> {
         let around = self.px(48.0);
         let wide = self.px(140.0);
-        self.choice.marked().map(|m| RECT {
+        let marked = self.choice.marked().map(|m| RECT {
             // At the right edge the size moves to the left.
             left: m.left.min(self.ready.whole().right - wide) - 4,
             top: m.top - around,
             right: m.right.max(m.left + wide) + 4,
             bottom: m.bottom + around,
-        })
+        });
+        marked.or_else(|| self.offered())
+    }
+
+    /// The window a click would take while an area can be drawn.
+    fn offered(&self) -> Option<RECT> {
+        let free = self.choice.shape() == Shape::Area && !self.choice.is_drawing() && self.open.is_none() && !self.on_bar();
+        if free { self.choice.under() } else { None }
     }
 
     /// Puts the picture together within `area`.
@@ -201,6 +208,8 @@ impl Overlay {
                 let edge = self.px(2.0);
                 self.outline(marked, edge, LIME);
             }
+        } else if let Some(offered) = self.offered() {
+            self.frame(offered);
         }
         if !self.choice.is_drawing() {
             self.bar();
@@ -549,6 +558,24 @@ mod tests {
         assert_eq!(shade(&mut o, 50, 50), [120; 3]);
     }
 
+    #[test]
+    fn a_window_that_can_be_clicked_has_a_thin_frame() {
+        let window = RECT { left: 100, top: 150, right: 300, bottom: 290 };
+        let whole = RECT { left: 0, top: 0, right: SIZE.0, bottom: SIZE.1 };
+        let mut o = overlay();
+        o.choice = Choice::new(whole, &[window], vec![whole], POINT { x: 200, y: 200 });
+        o.compose(whole);
+        assert_eq!((shade(&mut o, 100, 200), shade(&mut o, 200, 200)), ([219, 214, 214], [120; 3]));
+        assert_eq!(o.touched(), Some(window));
+        // Not with the pointer on the bar, or while a menu is open.
+        let photo = place_of(&o, Button::Photo);
+        o.choice.point(POINT { x: photo.left + 3, y: photo.top + 3 });
+        assert_eq!(o.touched(), None);
+        o.choice.point(POINT { x: 200, y: 200 });
+        o.toggle(Menu::Delay);
+        assert_eq!(o.touched(), None);
+    }
+
     fn place_of(o: &Overlay, which: Button) -> RECT {
         o.bar.buttons(o.choice.screen(), Some(Menu::Delay)).into_iter().find(|(b, _)| *b == which).unwrap().1
     }
@@ -634,6 +661,8 @@ mod tests {
         assert_eq!(after(&drawn), Answer::Taken(Taken { area, take: Take::Photo }));
         let whole = RECT { left: 0, top: 0, right: SIZE.0, bottom: SIZE.1 };
         let photo = |area| Answer::Taken(Taken { area, take: Take::Photo });
+        // There is no window here, so a click takes the screen.
+        assert_eq!(after(&[(WM_LBUTTONDOWN, 60, 200), (WM_LBUTTONUP, 60, 200)]), photo(whole));
         assert_eq!(after(&[(WM_KEYDOWN, i32::from(VK_RETURN.0), 0)]), photo(whole));
         assert_eq!(after(&[(WM_KEYDOWN, i32::from(VK_ESCAPE.0), 0)]), Answer::Nothing);
         assert_eq!(after(&[(WM_RBUTTONUP, 9, 9)]), Answer::Nothing);
