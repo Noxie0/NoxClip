@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 
 use rewarp::ui_kit::theme::color;
+use rewarp::win_ffi::hotkey_hint;
 use windows::Win32::Foundation::{COLORREF, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush, DeleteDC, DeleteObject,
@@ -84,14 +85,13 @@ impl Status {
         } else {
             ("No game detected".to_owned(), color::TEXT_DIM)
         };
-        let key = |k: &str| if k.is_empty() { String::new() } else { rewarp::win_ffi::hotkey_display_label(k) };
         Self {
             text,
             light,
             recording,
             replay: cfg.replay.on,
-            save_key: key(&cfg.keys.save_clip),
-            record_key: key(&cfg.keys.record),
+            save_key: hotkey_hint(&cfg.keys.save_clip),
+            record_key: hotkey_hint(&cfg.keys.record),
         }
     }
 

@@ -54,6 +54,9 @@ pub(super) use tool::{open as open_tool, restyle};
 
 const SOUND_ENDS: Duration = Duration::from_millis(800);
 
+/// In the second number of `WM_KEYDOWN`: the key was down already.
+const HELD: isize = 1 << 30;
+
 /// The screen stands still, or a countdown runs. One at a time.
 static SNIPPING: AtomicBool = AtomicBool::new(false);
 

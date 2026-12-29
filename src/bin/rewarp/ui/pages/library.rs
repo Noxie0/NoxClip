@@ -127,9 +127,10 @@ fn empty_state(ui: &mut Ui, state: &RewarpUiState, view: &LibraryView) {
         ui.label(RichText::new(tr_ui(title)).font(text::title()).color(color::TEXT));
         ui.add_space(space::XS);
         ui.label(RichText::new(tr_ui(body)).font(text::body()).color(color::TEXT_MUTED));
-        if matches!(view, LibraryView::All) && state.browsing.search.trim().is_empty() && state.pages.game_filter.is_none() {
+        let key = rewarp::win_ffi::hotkey_hint(&state.snapshot.config.keys.save_clip);
+        let nothing_at_all = matches!(view, LibraryView::All) && state.browsing.search.trim().is_empty() && state.pages.game_filter.is_none();
+        if nothing_at_all && !key.is_empty() {
             ui.add_space(space::MD);
-            let key = rewarp::win_ffi::hotkey_display_label(&state.snapshot.config.keys.save_clip);
             let w = widgets::keycap_width(ui, &key);
             let (r, _) = ui.allocate_exact_size(Vec2::new(w, 24.0), Sense::hover());
             widgets::keycap(ui, Pos2::new(r.left(), r.center().y), &key);

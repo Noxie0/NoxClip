@@ -245,15 +245,6 @@ fn serve_pipe(core: &Core, stop: &Arc<AtomicBool>) {
     rewarp::ipc::run_pipe_server(name, stop, |request| handle_ipc_request(request, core));
 }
 
-/// One missing thread is no reason to end the recorder.
-fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Option<thread::JoinHandle<()>> {
-    thread::Builder::new()
-        .name(name.to_owned())
-        .spawn(work)
-        .inspect_err(|e| rewarp::log::error("daemon", &format!("no thread for '{name}': {e}")))
-        .ok()
-}
-
 /// Ends everything without losing a recording or a clip.
 fn shut_down(core: &Core, stop: &AtomicBool, threads: Threads) {
     crash::ENDING.store(true, Ordering::Release);

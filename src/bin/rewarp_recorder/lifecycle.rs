@@ -98,6 +98,16 @@ impl Drop for Claim {
     }
 }
 
+/// One missing thread is no reason to end the recorder, as a panic in the
+/// procedure of a window would.
+pub(super) fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Option<JoinHandle<()>> {
+    thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(work)
+        .inspect_err(|e| log::error("daemon", &format!("no thread for '{name}': {e}")))
+        .ok()
+}
+
 /// Counts the work that must not be cut off when the recorder ends.
 #[derive(Default)]
 pub(super) struct Background {
@@ -228,10 +238,40 @@ pub(super) fn join_all(threads: Vec<JoinHandle<()>>, at_most: Duration) -> bool 
     all
 }
 
+/// Windows shuts down or signs the user out. It ends this program once its
+/// window has answered, so what is being saved is finished before. A recording
+/// is on the drive already and becomes a clip at the next start. False if
+/// something took too long.
+pub(super) fn finish_saves(core: &Core, at_most: Duration) -> bool {
+    let background = {
+        let mut c = hold(core);
+        c.shutting_down = true;
+        c.background.clone()
+    };
+    // A clip that waits for the seconds after the key makes do with what is there.
+    drop(hold(&END.0));
+    END.1.notify_all();
+    background.wait_idle(at_most)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testing::TestCore;
     use super::*;
+
+    #[test]
+    fn signing_out_waits_for_a_clip_but_not_for_more_of_it() {
+        let core = TestCore::new();
+        let began = Instant::now();
+        in_background(&core.arc(), "test", str::to_owned, |core| {
+            wait_for_more(core, Duration::from_secs(60));
+            thread::sleep(Duration::from_millis(50));
+            hold(core).clip_flash_counter += 1;
+            Ok(())
+        });
+        assert!(finish_saves(&core.arc(), Duration::from_secs(20)));
+        assert!(core.hold().clip_flash_counter == 1 && began.elapsed() < Duration::from_secs(10));
+    }
 
     #[test]
     fn waits_double_up_to_a_limit() {

@@ -5,13 +5,13 @@
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
-use super::lifecycle::Claim;
+use super::lifecycle::{spawn, Claim};
 
 /// A click opens the existing window or starts one off the tray thread.
 pub(super) fn open() {
     static OPENING: AtomicBool = AtomicBool::new(false);
     let Some(opening) = Claim::take(&OPENING) else { return };
-    std::thread::spawn(move || {
+    let _ = spawn("open window", move || {
         let _opening = opening;
         if !rewarp::win_ffi::show_existing_window() {
             let started = std::env::current_exe()

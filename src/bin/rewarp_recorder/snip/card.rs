@@ -23,6 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::popup::{Choice, Popup};
+use super::super::lifecycle::spawn;
 use super::super::sheet::{self, Motion, Sheet};
 
 const STAYS: Duration = Duration::from_secs(5);
@@ -314,8 +315,10 @@ impl Card {
             }
             Choice::Folder => {
                 let file = self.file.to_string_lossy().into_owned();
-                std::thread::spawn(move || reveal_in_explorer(&file));
-                true
+                spawn("show in folder", move || {
+                    reveal_in_explorer(&file);
+                })
+                .is_some()
             }
             // It is thrown away with the card.
             Choice::Delete if self.keep_in.is_some() => true,

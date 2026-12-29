@@ -12,6 +12,7 @@ use std::time::Duration;
 use rewarp::canvas::Canvas;
 use rewarp::config::{Hotkey, SnipBar};
 use rewarp::screenshot::app::{self, Wish};
+use rewarp::win_ffi::hotkey_hint;
 use windows::core::{w, GUID, PCWSTR, PROPVARIANT};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
@@ -28,7 +29,7 @@ use super::super::core::{hold, Core};
 use super::super::lifecycle::{catching, Claim};
 use super::bar::{Bar, Button, Look, Menu, Take};
 use super::choice::{moved, Shape};
-use super::{card, last, scale_at, snip, tell_failure, Film, Made, SNIPPING};
+use super::{card, last, scale_at, snip, tell_failure, Film, Made, HELD, SNIPPING};
 
 /// Setup looks for it too. Tests must not find the one of the user.
 const CLASS: PCWSTR = if cfg!(test) { w!("RewarpSnippingToolTest") } else { w!("RewarpSnippingTool") };
@@ -313,7 +314,7 @@ pub(in super::super) fn open(core: &Core) {
     let shared = core.clone();
     let spawned = thread::Builder::new().name("snipping tool".into()).spawn(move || {
         let _claim = claim;
-        let key = hold(&shared).config.keys[Hotkey::Screenshot].clone();
+        let key = hotkey_hint(&hold(&shared).config.keys[Hotkey::Screenshot]);
         if let Err(e) = catching(|| run(&shared, key, false)) {
             tell_failure(&shared, &e);
         }
@@ -636,11 +637,17 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, l
             change(hwnd, |_| {});
             if new {
                 ask_for_new(hwnd);
+            } else if with_tool(|tool| tool.asks == Some(Asks::Close)) == Some(true) {
+                // At once, also while the card is still there.
+                close(hwnd);
             }
         }
         WM_CAPTURECHANGED => _ = with_tool(|tool| tool.held = None),
         // Somebody clicked elsewhere.
         WM_ACTIVATE if wparam.0 as u32 & 0xffff == WA_INACTIVE && with_tool(|tool| tool.open.is_some()) == Some(true) => change(hwnd, |tool| tool.open = None),
+        // Not again and again while they are held down: the key may still close what was
+        // over the screen.
+        WM_KEYDOWN if lparam.0 & HELD != 0 => {}
         WM_KEYDOWN if wparam.0 == usize::from(VK_ESCAPE.0) => {
             if with_tool(|tool| tool.open.is_some()) == Some(true) {
                 change(hwnd, |tool| tool.open = None);
@@ -648,12 +655,13 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, l
                 close(hwnd);
             }
         }
-        // Not again and again while it is held down.
-        WM_KEYDOWN if lparam.0 & 1 << 30 == 0 && [VK_RETURN.0, VK_SPACE.0, u16::from(b'N')].map(usize::from).contains(&wparam.0) => ask_for_new(hwnd),
+        WM_KEYDOWN if [VK_RETURN.0, VK_SPACE.0, u16::from(b'N')].map(usize::from).contains(&wparam.0) => ask_for_new(hwnd),
         NEW => ask_for_new(hwnd),
         TO_FRONT => come_to_front(hwnd),
         STYLED => change_style(hwnd, wparam.0 == 1),
         WM_SIZE if wparam.0 != SIZE_MINIMIZED as usize && with_tool(|tool| std::mem::take(&mut tool.later)) == Some(true) => change(hwnd, |_| {}),
+        // Pulled onto a screen with another scale it follows by itself, and is not let go.
+        WM_DPICHANGED if with_tool(|tool| tool.held.as_ref().is_some_and(|held| held.moves)) == Some(true) => {}
         WM_DISPLAYCHANGE | WM_DPICHANGED => follow_screens(hwnd),
         WM_CLOSE => close(hwnd),
         // SAFETY: passes on what we got.

@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, ReleaseCapture, SetCapture, UnregisterHotKey, HOT_KEY_MODIFIERS, VK_ESCAPE, VK_RETURN,
+    RegisterHotKey, ReleaseCapture, SetCapture, UnregisterHotKey, MOD_NOREPEAT, VK_ESCAPE, VK_RETURN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ClipCursor, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
@@ -27,6 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::bar::{Bar, Button, Look, Menu, Take};
 use super::choice::{both, moved, overlap, Choice, Shape};
+use super::HELD;
 
 /// Only a little: one has to see what one takes.
 const DIMMED: f32 = 0.6;
@@ -404,7 +405,7 @@ fn ask_for_keys(hwnd: HWND) {
         for key in [VK_ESCAPE, VK_RETURN] {
             // SAFETY: the window belongs to this thread. A key that somebody
             // else has stays theirs.
-            let _ = unsafe { RegisterHotKey(hwnd, i32::from(key.0), HOT_KEY_MODIFIERS(0), u32::from(key.0)) };
+            let _ = unsafe { RegisterHotKey(hwnd, i32::from(key.0), MOD_NOREPEAT, u32::from(key.0)) };
         }
     }
 }
@@ -654,6 +655,8 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, l
                 interrupted("another window came to the front");
             }
         }
+        // Enter on the bar of the snipping tool may still be down.
+        WM_KEYDOWN if lparam.0 & HELD != 0 => {}
         WM_KEYDOWN | WM_HOTKEY if wparam.0 == usize::from(VK_ESCAPE.0) => done(),
         WM_KEYDOWN | WM_HOTKEY if wparam.0 == usize::from(VK_RETURN.0) => whole_screen(),
         WM_SETCURSOR => {
