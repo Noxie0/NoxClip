@@ -271,6 +271,18 @@ fn a_panic_leaves_no_temporary_file() {
 }
 
 #[test]
+fn a_file_that_came_meanwhile_is_not_replaced() {
+    let dir = TestDir::new("came-meanwhile");
+    let target = dir.join("clip.mp4");
+    let saved = save_new_file(&target, "mp4.tmp", |temp| {
+        fs::write(temp, b"ours").unwrap();
+        fs::write(&target, b"theirs").map_err(|e| e.to_string())
+    });
+    assert!(saved.unwrap_err().starts_with("rename clip: "));
+    assert_eq!((fs::read(&target).unwrap(), files_in(&dir)), (b"theirs".to_vec(), vec!["clip.mp4".to_owned()]));
+}
+
+#[test]
 fn names_of_the_mix() {
     for name in ["Master Mix", "rewind mix", "REWARP MIX", MIX_TRACK_NAME] {
         assert!(is_mix_track_name(name));

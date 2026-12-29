@@ -10,8 +10,8 @@ use std::process::Command;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::Storage::FileSystem::{
-    GetFileAttributesW, SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, FILE_FLAGS_AND_ATTRIBUTES,
-    INVALID_FILE_ATTRIBUTES,
+    GetFileAttributesW, MoveFileExW, SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, FILE_FLAGS_AND_ATTRIBUTES,
+    INVALID_FILE_ATTRIBUTES, MOVE_FILE_FLAGS,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::DataExchange::{
@@ -385,6 +385,16 @@ fn is_missing(path: &Path) -> bool {
     }
 }
 
+/// Renames a file. Other than `std::fs::rename` this never replaces one that has
+/// the name already, however late that came.
+pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    let [from, to] = [from, to].map(|path| os_to_wide_null(verbatim_path(path).as_os_str()));
+    // SAFETY: both texts end with a zero and live until the call returns.
+    let renamed = unsafe { MoveFileExW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr()), MOVE_FILE_FLAGS(0)) };
+    // The lower half is the number that Windows itself gives, as in all errors of files.
+    renamed.map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
+}
+
 /// Moves a file or folder to the Recycle Bin without asking anything.
 ///
 /// A path that is gone already is fine. On a drive without a Recycle Bin,
@@ -505,6 +515,30 @@ mod tests {
         assert_eq!(bytes[20..], [b'C', 0, b':', 0, 0, 0, 0, 0]);
         let bytes = file_drop_bytes(&[Path::new("a"), Path::new("b")]);
         assert_eq!(bytes[20..], [b'a', 0, 0, 0, b'b', 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_new_name_never_replaces_a_file() {
+        use std::fs;
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = TempFolder::new("rename");
+        let file = |name: &str| folder.0.join(name);
+        fs::write(file("a"), "a").expect("file");
+        fs::write(file("b"), "b").expect("file");
+        assert_eq!(rename_new(&file("a"), &file("b")).unwrap_err().kind(), ErrorKind::AlreadyExists);
+        assert_eq!((fs::read(file("a")).unwrap(), fs::read(file("b")).unwrap()), (b"a".to_vec(), b"b".to_vec()));
+        assert_eq!(rename_new(&file("none"), &file("c")).unwrap_err().kind(), ErrorKind::NotFound);
+        // The same words as from the standard library, which others wait for.
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(file("a")).expect("open");
+        assert_eq!(rename_new(&file("a"), &file("c")).unwrap_err().raw_os_error(), Some(32));
+        drop(held);
+        // Only other letters, and a long path.
+        rename_new(&file("a"), &file("A")).unwrap();
+        assert!(fs::read_dir(&folder.0).unwrap().flatten().any(|e| e.file_name() == "A"));
+        let deep = file(&"d".repeat(120)).join("e".repeat(120));
+        fs::create_dir_all(verbatim_path(&deep)).expect("deep folder");
+        rename_new(&file("A"), &deep.join("a")).unwrap();
+        assert_eq!(fs::read(verbatim_path(&deep.join("a"))).unwrap(), b"a");
     }
 
     #[test]

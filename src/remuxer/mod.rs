@@ -126,8 +126,6 @@ fn save_new_file(
     refuse_existing(target)?;
     let temp = TempFile::beside(target, ending);
     write(&temp.path)?;
-    // Writing can take a while, and a rename on Windows replaces without asking.
-    refuse_existing(target)?;
     temp.rename_to(target).map_err(|e| format!("rename clip: {e}"))
 }
 
@@ -154,9 +152,10 @@ impl TempFile {
         TempFile { path: target.with_extension(ending), renamed: false }
     }
 
+    /// Never replaces a file: one of that name can have come while this one was held.
     fn rename_to(mut self, target: &Path) -> io::Result<()> {
         // A virus scanner can hold a new file for a moment.
-        crate::library::rights::when_free(|| fs::rename(&self.path, target))?;
+        crate::library::rights::when_free(|| crate::win_ffi::rename_new(&self.path, target))?;
         self.renamed = true;
         Ok(())
     }

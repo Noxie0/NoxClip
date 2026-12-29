@@ -132,10 +132,7 @@ fn copy_into(file: &Path, folder: &Path) -> std::io::Result<()> {
     let half = free(&format!("{ending}.part"));
     let copied = std::fs::copy(file, &half).and_then(|_| {
         let to = free(&ending);
-        if to.exists() {
-            return Err(std::io::ErrorKind::AlreadyExists.into());
-        }
-        rewarp::library::rights::when_free(|| std::fs::rename(&half, &to))
+        rewarp::library::rights::when_free(|| rewarp::win_ffi::rename_new(&half, &to))
     });
     copied.inspect_err(|_| drop(std::fs::remove_file(&half)))
 }

@@ -89,15 +89,13 @@ pub(crate) fn write_part(
 
 fn make_file(job: &ClipJob, part: &FootagePart, created_unix: i64) -> Result<(PathBuf, Mp4Metadata), String> {
     check_space(free_space_near(&job.root), part.video_bytes())?;
-    let path = claim_path(&job.layout.dir(&job.root, None, &job.game), &job.game, job.kind, created_unix, job.container.ext());
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| format!("create folder: {e}"))?;
-    }
+    let dir = job.layout.dir(&job.root, None, &job.game);
+    fs::create_dir_all(&dir).map_err(|e| format!("create folder: {e}"))?;
     let format = part.format;
-    save_packets(&path, &part.packets, format, job.container, job.separate_audio.as_ref()).inspect_err(|_| {
-        // The name was free, so a file there now is our own broken one.
-        let _ = fs::remove_file(&path);
-    })?;
+    let path = save_under_free_name(
+        || claim_path(&dir, &job.game, job.kind, created_unix, job.container.ext()),
+        |path| save_packets(path, &part.packets, format, job.container, job.separate_audio.as_ref()),
+    )?;
 
     let read = probe_mp4_metadata(&path).inspect_err(|e| log::warn("save", &format!("the new file cannot be read: {e}"))).ok();
     let secs = read.as_ref().map(|m| m.duration_secs).filter(|s| s.is_finite() && *s > 0.0);
@@ -110,6 +108,22 @@ fn make_file(job: &ClipJob, part: &FootagePart, created_unix: i64) -> Result<(Pa
         track_count: read.map_or_else(|| packets_by_track(part).len(), |m| m.track_count),
     };
     Ok((path, meta))
+}
+
+/// The name was free, so when saving fails and there is a file with it now, that
+/// came meanwhile from somebody else: it stays, and ours gets another name.
+fn save_under_free_name(
+    free: impl Fn() -> PathBuf,
+    save: impl Fn(&Path) -> Result<(), String>,
+) -> Result<PathBuf, String> {
+    let path = free();
+    match save(&path) {
+        Err(_) if path.exists() => {
+            let other = free();
+            save(&other).map(|()| other)
+        }
+        saved => saved.map(|()| path),
+    }
 }
 
 /// Puts the file into the library. If that fails the file stays, and the user
@@ -278,6 +292,34 @@ mod tests {
             check_space(Some(599 * MIB), 100 * MIB).unwrap_err(),
             "Low disk space: 599 MB free, need 600 MB (incl. 500 MB reserve)"
         );
+    }
+
+    #[test]
+    fn a_file_of_somebody_else_stays_and_the_clip_gets_another_name() {
+        let core = TestCore::new();
+        let folder = core.clips_folder();
+        fs::create_dir_all(&folder).unwrap();
+        let free = || claim_path(&folder, "Quake", Kind::Clip, 1_700_000_000, "mp4");
+        let tries = std::cell::Cell::new(0);
+        let saved = save_under_free_name(free, |path| {
+            tries.set(tries.get() + 1);
+            if tries.get() == 1 {
+                // It comes while the clip is written.
+                fs::write(path, "theirs").unwrap();
+                return Err("Output file already exists".into());
+            }
+            fs::write(path, "ours").map_err(|e| e.to_string())
+        });
+        let saved = saved.unwrap();
+        let theirs = fs::read_dir(&folder).unwrap().flatten().map(|e| e.path()).find(|p| *p != saved).unwrap();
+        assert_eq!((fs::read_to_string(&saved).unwrap(), fs::read_to_string(theirs).unwrap()), ("ours".into(), "theirs".into()));
+        // Any other trouble is told at once.
+        tries.set(0);
+        let failed = save_under_free_name(free, |_| {
+            tries.set(tries.get() + 1);
+            Err("the disk is full".into())
+        });
+        assert_eq!((failed.unwrap_err().as_str(), tries.get()), ("the disk is full", 1));
     }
 
     #[test]
