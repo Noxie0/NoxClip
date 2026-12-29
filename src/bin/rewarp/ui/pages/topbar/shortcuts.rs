@@ -144,9 +144,11 @@ pub(super) fn clips_popout(ctx: &egui::Context, state: &mut RewarpUiState, ancho
 /// the bottom.
 pub(super) fn record_popout(ctx: &egui::Context, state: &mut RewarpUiState, anchor: Rect, now_secs: f64) {
     let id = Id::new("page_record_popout");
-    let mut go_settings = false;
+    let mut go_to = None;
     let close = widgets::popout(ctx, id, anchor, 360.0, |ui| {
-        go_settings |= heading_with_hotkeys(ui, "Recording");
+        if heading_with_hotkeys(ui, "Recording") {
+            go_to = Some(SettingsCategory::Hotkeys);
+        }
         ui.label(
             RichText::new(tr_ui("Ends when you want, or 15 seconds after your game closes."))
                 .font(text::caption())
@@ -169,13 +171,13 @@ pub(super) fn record_popout(ctx: &egui::Context, state: &mut RewarpUiState, anch
         }
         let quality = state.snapshot.config.top_bar_quality_label();
         if popout_row(ui, icons::QUALITY, "Quality", &quality, Some(icons::GO)).clicked() {
-            go_settings = true;
+            go_to = Some(SettingsCategory::Capture);
         }
         ui.add_space(space::XS);
         record_button(ui, state, active, now_secs);
     });
-    if go_settings {
-        state.open_settings(SettingsCategory::Hotkeys, 0);
+    if let Some(page) = go_to {
+        state.open_settings(page, 0);
         state.pages.record_open = false;
         ctx.data_mut(|d| d.remove::<f64>(id.with("t0")));
     } else if close && state.settings.rebind != Some(Hotkey::Record) {
