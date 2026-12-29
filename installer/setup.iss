@@ -140,6 +140,8 @@ function SetEvent(Event: THandle): Boolean;
   external 'SetEvent@kernel32.dll stdcall';
 function CloseHandle(Handle: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
+function CredDelete(Name: String; Kind, Flags: Cardinal): Boolean;
+  external 'CredDeleteW@advapi32.dll stdcall uninstallonly';
 
 { ---- Which Rewarp it is about ---- }
 
@@ -564,6 +566,8 @@ var
   Names: TArrayOfString;
   I: Integer;
 begin
+  { The secret key of the cloud storage, which only Windows has. }
+  CredDelete('Rewarp cloud storage', 1, 0);
   Data := ExpandConstant('{userappdata}\Rewarp\');
   if HoldsClips(Data) then
     exit;
@@ -572,7 +576,7 @@ begin
     DelTree(Data + Names[I], True, True, True);
   { Of the videos in there only the compressed copies: Ace_7_10mb.mp4,
     Ace_7_10mb_720p.mp4, and Ace_7_10mb.1-1.tmp.mp4 if one was not finished. }
-  Names := StringSplit('exports\*_*_*mb.mp4|exports\*_*_*mb_*.mp4|exports\*_*_*mb.*.mp4|settings.*|config.*|clips.db*|screenshots.json|snip.json|seen_version|report_id|show_screenshots|recording-folders.txt|.fullscreen_active', ['|'], stExcludeEmpty);
+  Names := StringSplit('exports\*_*_*mb.mp4|exports\*_*_*mb_*.mp4|exports\*_*_*mb.*.mp4|settings.*|config.*|clips.db*|screenshots.json|snip.json|uploads.json*|seen_version|report_id|show_screenshots|recording-folders.txt|.fullscreen_active', ['|'], stExcludeEmpty);
   for I := 0 to GetArrayLength(Names) - 1 do
     DelTree(Data + Names[I], False, True, False);
   RemoveDir(Data + 'exports');
