@@ -71,7 +71,7 @@ const PAGES: [Page; 2] = [
 const NOT_IN_THE_STORE: &str = "Rewarp Snipping Tool";
 
 /// Newest first. Only what somebody notices.
-const NEWS: [News; 32] = [
+const NEWS: [News; 33] = [
     News {
         version: "2.6.0",
         icon: icons::CLOUD,
@@ -113,6 +113,13 @@ const NEWS: [News; 32] = [
         title: "Recordings stay in one video",
         text: "Also when a game changes its resolution.",
         at: None,
+    },
+    News {
+        version: "2.6.0",
+        icon: icons::AREA,
+        title: "Screenshots",
+        text: "Drag an area, click a window, or double-click for the full screen.",
+        at: Some(Place::Settings(SettingsCategory::Screenshots)),
     },
     News {
         version: "2.6.0",

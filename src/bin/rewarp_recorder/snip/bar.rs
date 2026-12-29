@@ -160,7 +160,7 @@ impl Button {
             Self::Photo => "Takes a screenshot",
             Self::Video => "Records the selected area",
             Self::Text => "Copies text from your screen",
-            Self::Area => "Drag an area or click a window",
+            Self::Area => ANY_WAY,
             Self::Kind => "Photo, video or copy text",
             Self::Where => "Area, window or screen",
             Self::Window => "Captures a window",
@@ -200,14 +200,15 @@ impl Button {
     }
 }
 
+const ANY_WAY: &str = "Drag an area, click a window or double-click for the full screen";
+
 /// What to do next.
 fn next_step(look: Look) -> &'static str {
     match (look.shape, look.take) {
         (Shape::Window, _) => "Click a window",
         (Shape::Screen, _) => "Click the screen you want",
-        (Shape::Area, Take::Photo) => "Drag an area or click a window",
-        (Shape::Area, Take::Video) => "Drag an area or click a window to record",
-        (Shape::Area, Take::Text) => "Drag over text or click a window",
+        (Shape::Area, Take::Photo | Take::Video) => ANY_WAY,
+        (Shape::Area, Take::Text) => "Drag over text, click a window or double-click for the full screen",
     }
 }
 

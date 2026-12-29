@@ -1,5 +1,6 @@
 //! What is being marked: an area drawn with the mouse, or the window under it.
-//! Where an area can be drawn, a click takes the window as well.
+//! Where an area can be drawn, a click takes the window as well, and a double-click
+//! the screen (see `overlay`).
 
 use windows::Win32::Foundation::{POINT, RECT};
 

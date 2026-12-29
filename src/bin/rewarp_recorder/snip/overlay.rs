@@ -36,6 +36,12 @@ const LIME: [u8; 3] = [182, 240, 60];
 const PILL: [u8; 3] = [30, 30, 33];
 const TEXT: [u8; 3] = [236, 236, 239];
 
+/// Where an area can be drawn, a window that was clicked waits so long for a second click,
+/// which takes the whole screen. Windows allows half a second, which is long for a picture.
+const SECOND_CLICK: Duration = Duration::from_millis(250);
+/// Nobody sees that the bar is still there meanwhile, but the mouse does not go through.
+const UNSEEN: u8 = 1;
+
 /// What was chosen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Taken {
@@ -62,6 +68,14 @@ struct Held {
     moves: bool,
 }
 
+/// A window was clicked, but its whole screen may be meant.
+struct Clicked {
+    window: RECT,
+    when: Instant,
+    /// The button is down again.
+    twice: bool,
+}
+
 /// Everything that is painted.
 pub(super) struct Overlay {
     bright: Canvas,
@@ -81,6 +95,7 @@ pub(super) struct Overlay {
     /// That of every screen.
     scales: Vec<(RECT, f32)>,
     choice: Choice,
+    clicked: Option<Clicked>,
     result: Option<RECT>,
     since: Instant,
 }
@@ -108,6 +123,7 @@ impl Overlay {
             scale,
             scales: Vec::new(),
             choice,
+            clicked: None,
             result: None,
             since: Instant::now(),
         })
@@ -179,6 +195,24 @@ impl Overlay {
 
     fn is_moved(&self) -> bool {
         self.held.as_ref().is_some_and(|held| held.moves)
+    }
+
+    /// The mouse button goes up beside the bar. Gives what was marked, unless a second click
+    /// can follow.
+    fn take(&mut self, at: POINT) -> Option<RECT> {
+        self.choice.point(at);
+        let drawn = self.choice.is_drawing();
+        let taken = self.choice.release(at)?;
+        if drawn || self.choice.shape() != Shape::Area || taken == self.choice.screen() {
+            return Some(taken);
+        }
+        self.clicked = Some(Clicked { window: taken, when: Instant::now(), twice: false });
+        None
+    }
+
+    /// The window that was clicked, once it is clear that no second click comes.
+    fn clicked_once(&self) -> Option<RECT> {
+        self.clicked.as_ref().filter(|c| !c.twice && c.when.elapsed() >= SECOND_CLICK).map(|c| c.window)
     }
 
     /// Something was clicked, on the bar or in a menu.
@@ -303,6 +337,9 @@ impl Overlay {
 
     /// What the pointer looks like.
     fn cursor(&self) -> PCWSTR {
+        if self.clicked.is_some() {
+            return IDC_ARROW;
+        }
         let free = || matches!(self.button(), None | Some(Button::Grip)) && self.choice.is_over(&self.bar.place(self.choice.screen()));
         match self.on_bar() {
             true if self.is_moved() || free() => IDC_SIZEALL,
@@ -448,6 +485,8 @@ fn show(origin: POINT, size: RECT) -> windows::core::Result<()> {
 fn interrupted(why: &str) {
     if !OVER.get() {
         rewarp::log::info("screenshot", &format!("bar closes: {why}"));
+        // What was clicked already counts.
+        choose(OPEN.with_borrow(|open| open.as_ref()?.clicked.as_ref().map(|c| c.window)));
         done();
     }
 }
@@ -509,14 +548,26 @@ fn whole_screen() {
 
 /// Fades in. False when that is over.
 fn fading(hwnd: HWND) -> bool {
-    let Some(shown) = OPEN.with_borrow(|open| open.as_ref().map(|o| o.since.elapsed())) else { return false };
+    let shown = OPEN.with_borrow(|open| open.as_ref().filter(|o| o.clicked.is_none()).map(|o| o.since.elapsed()));
+    let Some(shown) = shown else { return false };
     let part = shown.as_secs_f32() / FADE_IN.as_secs_f32();
     // SAFETY: the window belongs to this thread.
     let _ = unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), (part.min(1.0) * 255.0) as u8, LWA_ALPHA) };
     part < 1.0
 }
 
+/// Whether a window was clicked and it waits for a second click.
+fn is_clicked() -> bool {
+    OPEN.with_borrow(|open| open.as_ref().is_some_and(|o| o.clicked.is_some()))
+}
+
 fn press(hwnd: HWND, at: POINT) {
+    let again = OPEN.with_borrow_mut(|open| open.as_mut()?.clicked.as_mut().map(|c| c.twice = true));
+    if again.is_some() {
+        // SAFETY: the window belongs to this thread, and has to know when the button goes up.
+        unsafe { SetCapture(hwnd) };
+        return;
+    }
     change(hwnd, |o| o.point(at));
     let (on_bar, menu) = OPEN.with_borrow(|open| open.as_ref().map_or((false, false), |o| (o.on_bar(), o.open.is_some())));
     if menu && !on_bar {
@@ -529,17 +580,26 @@ fn press(hwnd: HWND, at: POINT) {
 }
 
 fn release(hwnd: HWND, at: POINT) {
+    if is_clicked() {
+        return whole_screen();
+    }
     let (mut clicked, mut chosen) = (None, None);
     change(hwnd, |o| {
         o.point(at);
         if o.held.is_some() {
             clicked = o.let_go();
         } else {
-            chosen = o.choice.release(at);
+            chosen = o.take(at);
         }
     });
     // SAFETY: gives up what was taken above.
     let _ = unsafe { ReleaseCapture() };
+    if is_clicked() {
+        // For whoever clicked once it is over now.
+        // SAFETY: the window belongs to this thread.
+        let _ = unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), UNSEEN, LWA_ALPHA) };
+        return show_cursor();
+    }
     if let Some(button) = clicked {
         change(hwnd, |o| o.pick(button));
         if matches!(button, Button::Close | Button::Wait(_)) {
@@ -574,6 +634,7 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, l
     match message {
         WM_PAINT => paint(hwnd),
         WM_ERASEBKGND => return LRESULT(1),
+        WM_MOUSEMOVE if is_clicked() => {}
         WM_MOUSEMOVE => {
             change(hwnd, |o| o.point(pointer(lparam)));
             // Windows does not ask for it while the button is down.
@@ -599,6 +660,7 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, l
             show_cursor();
             return LRESULT(1);
         }
+        WM_TIMER if is_clicked() => choose(OPEN.with_borrow(|open| open.as_ref()?.clicked_once())),
         WM_TIMER if fading(hwnd) => {}
         // SAFETY: only asks.
         WM_TIMER if !cfg!(test) && unsafe { GetForegroundWindow() } != hwnd => ask_for_keys(hwnd),

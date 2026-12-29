@@ -4,7 +4,7 @@ Cloud storage, custom frame rates and a snipping tool.
 - Cloud storage: upload clips to your own storage and share a link
 - Custom frame rate from 15 to 240 fps
 - Rewarp Snipping Tool in the Start menu, with a New button and a delay
-- Screenshots: click a window to capture it, or drag an area
+- Screenshots: drag an area, click a window, or double-click for the full screen (thanks @sudosign)
 - Support for vertical monitors
 - CQ level down to 10 for better quality
 - Reminder when a game starts while capture is disabled

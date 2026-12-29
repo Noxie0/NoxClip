@@ -44,6 +44,41 @@ fn a_window_that_can_be_clicked_has_a_thin_frame() {
     assert_eq!(o.touched(), None);
 }
 
+const WINDOW: RECT = RECT { left: 100, top: 150, right: 300, bottom: 290 };
+
+/// With a window to click on.
+fn over_a_window() -> Overlay {
+    let whole = RECT { left: 0, top: 0, right: SIZE.0, bottom: SIZE.1 };
+    Overlay { choice: Choice::new(whole, &[WINDOW], vec![whole], POINT { x: 200, y: 200 }), ..overlay() }
+}
+
+#[test]
+fn a_clicked_window_waits_for_a_second_click() {
+    let there = POINT { x: 200, y: 200 };
+    let click = |o: &mut Overlay, at: POINT| {
+        o.choice.press(at);
+        o.take(at)
+    };
+    let mut o = over_a_window();
+    assert_eq!((click(&mut o, there), o.clicked_once()), (None, None));
+    o.clicked.as_mut().unwrap().when = Instant::now().checked_sub(SECOND_CLICK).unwrap();
+    assert_eq!(o.clicked_once(), Some(WINDOW));
+    // Not while the button is down for the second time.
+    o.clicked.as_mut().unwrap().twice = true;
+    assert_eq!(o.clicked_once(), None);
+    // Nothing to wait for: the screen itself, a drawn area, and where windows or screens are chosen.
+    let mut o = over_a_window();
+    let whole = o.ready.whole();
+    assert_eq!(click(&mut o, POINT { x: 20, y: 300 }), Some(whole));
+    o.choice.press(there);
+    assert_eq!(o.take(POINT { x: 249, y: 239 }), Some(RECT { left: 200, top: 200, right: 250, bottom: 240 }));
+    for (shape, taken) in [(Shape::Window, WINDOW), (Shape::Screen, whole)] {
+        o.choice.set_shape(shape);
+        assert_eq!(click(&mut o, there), Some(taken));
+    }
+    assert!(o.clicked.is_none());
+}
+
 fn place_of(o: &Overlay, which: Button) -> RECT {
     o.bar.buttons(o.choice.screen(), Some(Menu::Delay)).into_iter().find(|(b, _)| *b == which).unwrap().1
 }
@@ -121,6 +156,10 @@ fn the_bar_has_the_size_of_the_screen_it_is_on() {
 
 /// Opens the real window, far away from every screen, and clicks in it.
 fn after(messages: &[(u32, i32, i32)]) -> Answer {
+    after_on(overlay, messages)
+}
+
+fn after_on(overlay: fn() -> Overlay, messages: &[(u32, i32, i32)]) -> Answer {
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _turn = ONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -169,6 +208,12 @@ fn the_window_gives_what_was_marked() {
     assert_eq!(video, Answer::Taken(Taken { area: whole, take: Take::Video }));
     let window = after(&[on(Button::Window), click(60, 200)].concat());
     assert_eq!(window, photo(whole));
+    // On a window: one click takes it, two take the screen, and Esc takes it back.
+    let [down, up] = click(200, 200);
+    let clicks = |messages: &[(u32, i32, i32)]| after_on(over_a_window, messages);
+    assert_eq!((clicks(&[down, up]), clicks(&[down, up, down, up])), (photo(WINDOW), photo(whole)));
+    assert_eq!(clicks(&[down, up, (WM_KEYDOWN, i32::from(VK_ESCAPE.0), 0)]), Answer::Nothing);
+    assert_eq!(clicks(&[down, up, (WM_DISPLAYCHANGE, 0, 0)]), photo(WINDOW));
     // Moved away by its way out, the bar stays open, and what is below it can be marked.
     let [close, _] = on(Button::Close);
     let away = [close, (WM_MOUSEMOVE, close.1, close.2 + 150), (WM_LBUTTONUP, close.1, close.2 + 150)];
