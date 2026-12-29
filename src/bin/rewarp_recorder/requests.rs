@@ -54,7 +54,9 @@ pub(super) fn finish_recording(core: &Core, spooler: Option<RecordingSpooler>) {
 }
 
 pub(super) fn handle_ipc_request(request: Request, core: &Core) -> Reply {
-    answer(request, core).unwrap_or_else(Reply::err)
+    // The window writes down only the first words of what it shows.
+    let answer = answer(request, core).inspect_err(|why| rewarp::log::warn("request", &format!("not done: {why}")));
+    answer.unwrap_or_else(Reply::err)
 }
 
 fn answer(request: Request, core: &Core) -> Answer {

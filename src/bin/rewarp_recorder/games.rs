@@ -123,6 +123,8 @@ impl GameWatch {
         let chosen = choose_capture_game(known.pinned.as_deref(), front, &self.running);
         // Without a game in front the tracked one stays: its window is alive.
         if let Some(game) = chosen.filter(|game| known.hwnd != Some(game.hwnd)) {
+            // A report leaves out the name of one we do not know, so the program is in it too.
+            log::info("game", &format!("found {}: {}", game.display_name, describe_window(game.hwnd)));
             let window_open = is_rewarp_ui_open();
             let launched = self.game_found(&mut hold(core), &game, pin_changed, window_open);
             if launched {
@@ -236,7 +238,6 @@ impl GameWatch {
         window_open: bool,
     ) -> bool {
         let same_game = core.active_game.as_deref() == Some(&game.display_name);
-        log::info("game", &format!("found {} ({})", game.display_name, game.exe_name));
         // The desktop comes first when there is a switch, so that the game is
         // remembered as what is recorded.
         if !same_game && core.config.replay.follow_games && core.leave_desktop() {
