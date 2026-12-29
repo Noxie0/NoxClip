@@ -13,10 +13,16 @@ use crate::ui::tr_ui;
 
 /// How often the folder is looked at while the page is open.
 const LOOK: f64 = 4.0;
+const RESTORED: &str = "Screenshot restored";
 
 impl Screenshots {
     pub(in crate::ui::pages) fn deleted(&self) -> &[Shot] {
         self.deleted.as_deref().unwrap_or_default()
+    }
+
+    /// Whether the folder was looked at.
+    pub(in crate::ui::pages) fn deleted_are_known(&self) -> bool {
+        self.deleted.is_some()
     }
 
     pub(in crate::ui::pages) fn delete_forever(&mut self, paths: Vec<PathBuf>) {
@@ -26,11 +32,12 @@ impl Screenshots {
         self.ask(Job::Forever(paths));
     }
 
-    pub(in crate::ui::pages) fn restore(&mut self, paths: Vec<PathBuf>) {
+    /// `says` when it worked.
+    pub(in crate::ui::pages) fn restore(&mut self, paths: Vec<PathBuf>, says: &'static str) {
         if let Some(list) = &mut self.deleted {
             list.retain(|s| !paths.contains(&s.path));
         }
-        self.ask(Job::Restore(paths));
+        self.ask(Job::Restore(paths, says));
     }
 }
 
@@ -84,7 +91,7 @@ fn tile(ui: &mut Ui, state: &mut RewarpUiState, shot: &Shot, r: Rect, pic_h: f32
         tile::edge(ui, id, r, over);
     }
     match restore_or_delete(ui, Pos2::new(place.right() - 8.0, place.top() + 22.0), id.with("do"), over, true) {
-        Some(true) => state.pages.screenshots.restore(vec![shot.path.clone()]),
+        Some(true) => state.pages.screenshots.restore(vec![shot.path.clone()], RESTORED),
         Some(false) => state.pages.forever = Some(Forever::Screenshot(shot.path.clone())),
         None if resp.clicked() || resp.secondary_clicked() => {
             if let Some(at) = resp.interact_pointer_pos() {
@@ -115,7 +122,7 @@ fn menu(ctx: &egui::Context, state: &mut RewarpUiState) {
     forget_menu(ctx, Id::new(MENU));
     page.menu = None;
     match act {
-        Some(true) => page.restore(vec![path]),
+        Some(true) => page.restore(vec![path], RESTORED),
         Some(false) => state.pages.forever = Some(Forever::Screenshot(path)),
         None => {}
     }

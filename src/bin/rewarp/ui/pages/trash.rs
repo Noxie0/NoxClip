@@ -28,7 +28,10 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now_secs: f64) {
     let total = state.snapshot.library.trash.len();
     let pictures = state.pages.screenshots.deleted().len();
     let keeps = state.snapshot.config.trash_retention_secs();
-    let projects = state.pages.projects.deleted(ui.ctx(), keeps).cloned().unwrap_or_default();
+    let projects = state.pages.projects.deleted(ui.ctx(), keeps).cloned();
+    // Before that, "everything" would leave some of it behind.
+    let all_known = projects.is_some() && state.pages.screenshots.deleted_are_known();
+    let projects = projects.unwrap_or_default();
     let now_unix = rewarp::win_ffi::unix_now_secs();
     let trashed_folders: Vec<rewarp::config::TrashedFolder> = state
         .snapshot
@@ -43,8 +46,8 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now_secs: f64) {
         let mut right = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(Layout::right_to_left(Align::Center)));
         right.spacing_mut().item_spacing.x = space::SM;
         if total + pictures + projects.len() > 0 || !trashed_folders.is_empty() {
-            state.pages.confirm_empty_trash |= right.add(Button::danger(tr_ui("Empty trash"))).clicked();
-            state.pages.confirm_restore_all |= right.add(Button::secondary(tr_ui("Restore all"))).clicked();
+            state.pages.confirm_empty_trash |= right.add(Button::danger(tr_ui("Empty trash")).enabled(all_known)).clicked();
+            state.pages.confirm_restore_all |= right.add(Button::secondary(tr_ui("Restore all")).enabled(all_known)).clicked();
         }
         trash_days_control(&mut right, state, now_secs);
         if !state.snapshot.library.trash.is_empty() {
@@ -86,7 +89,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now_secs: f64) {
             }
             if some_clips {
                 library::clip_grid(ui, state, &list, library::Source::Trash, None, now_secs);
-            } else if !some_pictures && !some_folders && !some_projects {
+            } else if all_known && !some_pictures && !some_folders && !some_projects {
                 ui.add_space(80.0);
                 ui.vertical_centered(|ui| {
                     icons::paint(ui.painter(), ui.cursor().center_top() + Vec2::new(0.0, 20.0), icons::TRASH, 36.0, color::TEXT_DIM);
@@ -337,6 +340,8 @@ pub(super) fn confirm(ctx: &egui::Context, state: &mut RewarpUiState, now_secs: 
     }
 }
 
+const RESTORED: &str = "Everything restored";
+
 /// Folders come first: they take their clips with them.
 fn restore_all(state: &mut RewarpUiState, folders: &[rewarp::config::TrashedFolder], now_secs: f64) {
     for folder in folders {
@@ -346,9 +351,9 @@ fn restore_all(state: &mut RewarpUiState, folders: &[rewarp::config::TrashedFold
     state.change_clips(clips, ClipChange::OutOfTrash, now_secs);
     let pictures: Vec<_> = state.pages.screenshots.deleted().iter().map(screenshots::Shot::place).collect();
     if !pictures.is_empty() {
-        state.pages.screenshots.restore(pictures);
+        state.pages.screenshots.restore(pictures, RESTORED);
     }
-    state.banner = Some((tr_ui("Everything restored").to_owned(), now_secs));
+    state.banner = Some((tr_ui(RESTORED).to_owned(), now_secs));
 }
 
 /// Puts the clips that were deleted along with a folder back in the library.

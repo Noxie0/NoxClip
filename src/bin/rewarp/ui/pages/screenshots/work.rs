@@ -20,7 +20,8 @@ pub(super) enum Job {
     Delete(Vec<PathBuf>),
     /// Those in the Trash of this folder.
     Deleted(PathBuf),
-    Restore(Vec<PathBuf>),
+    /// And what to say when it worked.
+    Restore(Vec<PathBuf>, &'static str),
     Forever(Vec<PathBuf>),
     Name(PathBuf, String, String),
     Favorite(PathBuf, bool),
@@ -104,9 +105,8 @@ fn run(job: Job) -> Done {
             list.sort_by_cached_key(|s| std::cmp::Reverse(when.remove(&s.path)));
             Done::Deleted(list)
         }
-        Job::Restore(paths) => match (paths.iter().filter_map(|p| trash::restore(p).err()).last(), paths.len()) {
-            (None, 1) => Done::Say("Screenshot restored"),
-            (None, _) => Done::Say("Screenshots restored"),
+        Job::Restore(paths, says) => match (paths.iter().filter_map(|p| trash::restore(p).err()).last(), paths.len()) {
+            (None, _) => Done::Say(says),
             (Some(e), 1) => problem("Couldn't restore the screenshot", e),
             (Some(e), _) => problem("Couldn't restore some screenshots", e),
         },
