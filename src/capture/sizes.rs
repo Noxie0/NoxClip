@@ -67,10 +67,21 @@ pub(super) fn size_of_area([left, top, right, bottom]: [u32; 4]) -> (u32, u32) {
     (right.saturating_sub(left), bottom.saturating_sub(top))
 }
 
+fn is_upright((width, height): (u32, u32)) -> bool {
+    height > width
+}
+
+/// The chosen resolution, turned if the source is higher than wide: 1080p of a
+/// screen on its side is 1080x1920.
+fn turned_like(source: (u32, u32), preset: (u32, u32)) -> (u32, u32) {
+    if is_upright(source) == is_upright(preset) { preset } else { (preset.1, preset.0) }
+}
+
 /// A part of the screen keeps its shape: no larger than the chosen
 /// resolution, and large enough for every encoder.
 pub(super) fn area_video_size(native: bool, preset: (u32, u32), area: (u32, u32)) -> (u32, u32) {
     const SMALLEST: f64 = 256.0;
+    let preset = turned_like(area, preset);
     let (w, h) = (f64::from(area.0.max(1)), f64::from(area.1.max(1)));
     let down = if native { 1.0 } else { (f64::from(preset.0) / w).min(f64::from(preset.1) / h).min(1.0) };
     let up = (SMALLEST / (w * down).min(h * down)).max(1.0);
@@ -80,13 +91,14 @@ pub(super) fn area_video_size(native: bool, preset: (u32, u32), area: (u32, u32)
     (size(w), size(h))
 }
 
-/// Wide sources (3:2, 16:10, 21:9) keep their shape. Narrower ones such as 4:3
-/// get that of the preset: many play them stretched over a 16:9 screen.
+/// Wide sources (3:2, 16:10, 21:9) keep their shape, and so do upright ones.
+/// What is between them, such as 4:3, gets that of the preset: many play it
+/// stretched over a 16:9 screen.
 pub(super) fn keeps_shape(source: (u32, u32)) -> bool {
     const NARROWEST: f64 = 1.49;
     let shape = f64::from(source.0) / f64::from(source.1.max(1));
     // 1366x768 and the like count as 16:9.
-    shape >= NARROWEST && !same_shape(source, (16, 9), 0.01)
+    is_upright(source) || shape >= NARROWEST && !same_shape(source, (16, 9), 0.01)
 }
 
 pub(super) fn same_shape(a: (u32, u32), b: (u32, u32), tolerance: f64) -> bool {
@@ -127,6 +139,7 @@ fn pixels((width, height): (u32, u32)) -> u64 {
 
 /// The largest size within `preset` that does not enlarge the source.
 pub(super) fn fit(preset: (u32, u32), source: (u32, u32)) -> (u32, u32) {
+    let preset = turned_like(source, preset);
     if source.1 > 0 && keeps_shape(source) {
         let (w, h) = (f64::from(source.0), f64::from(source.1));
         let most = (f64::from(preset.0) / w).min(f64::from(preset.1) / h);

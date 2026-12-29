@@ -533,6 +533,22 @@ mod tests {
     }
 
     #[test]
+    fn an_upright_screen_gives_an_upright_video() {
+        let full_hd = (1920, 1080);
+        assert_eq!(fit(full_hd, (1080, 1920)), (1080, 1920));
+        assert_eq!(fit(full_hd, (1440, 2560)), (1080, 1920));
+        assert_eq!(fit((1280, 720), (1080, 1920)), (720, 1280));
+        assert_eq!(fit((3840, 2160), (1440, 2560)), (1440, 2560), "never enlarged");
+        assert_eq!(fit(full_hd, (1200, 1920)), (1080, 1728), "16:10");
+        assert_eq!(fit(full_hd, (900, 1000)), (900, 1000), "a window");
+        assert_eq!(area_video_size(false, full_hd, (1080, 1920)), (1080, 1920));
+        assert_eq!(area_video_size(false, full_hd, (600, 800)), (600, 800));
+        // The screen is turned while it is recorded.
+        assert!(needs_new_video(false, full_hd, (1080, 1920)) && needs_new_video(true, full_hd, (1080, 1920)));
+        assert_eq!(shown_in(full_hd, (1080, 1920)), (606, 1080));
+    }
+
+    #[test]
     fn a_new_shape_needs_a_new_video() {
         let full_hd = (1920, 1080);
         assert!(needs_new_video(false, (1280, 720), (1920, 804)));
