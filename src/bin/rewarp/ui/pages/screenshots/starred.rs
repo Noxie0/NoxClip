@@ -22,6 +22,7 @@ pub(in crate::ui::pages) fn before(ui: &Ui, state: &mut RewarpUiState, now: f64)
     let page = &mut state.pages.screenshots;
     page.starred = (state.pages.game_filter.clone(), state.browsing.sort == SortOrder::Oldest);
     page.look_for(page.only.clone(), query);
+    page.keep_shown();
 }
 
 /// The pictures, `below` the clips or alone. True when one was clicked.

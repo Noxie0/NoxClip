@@ -23,7 +23,7 @@ pub(in crate::ui) fn render(ctx: &egui::Context, state: &mut RewarpUiState, now_
         let tool = |icon, label, tip| Tool { icon, label, tip, danger: false };
         Chosen {
             count: state.marked.ids.len(),
-            all: state.marked.ids.len() >= library::visible_clips(state).len(),
+            all: library::all_marked(state),
             words: ["clip selected", "clips selected"],
             tools: vec![
                 tool(icons::FOLDER, "Move to folder", "Choose a folder in your library"),

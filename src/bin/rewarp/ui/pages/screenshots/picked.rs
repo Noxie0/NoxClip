@@ -2,6 +2,7 @@
 //! bar with what can be done to all of them.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use egui::{Key, Ui};
 use rewarp::ui_kit::icons;
@@ -65,13 +66,10 @@ impl Picked {
         self.paths = list.iter().map(|s| s.path.clone()).collect();
     }
 
-    /// Lets go of those that are not in the list any more.
-    pub(super) fn only_from(&mut self, list: &[Shot]) {
-        if self.paths.is_empty() {
-            return;
-        }
+    fn only_from(&mut self, list: &[Shot]) {
         let there: std::collections::HashSet<&Path> = list.iter().map(|s| s.path.as_path()).collect();
         self.paths.retain(|p| there.contains(p.as_path()));
+        self.anchor = self.anchor.take().filter(|p| there.contains(p.as_path()));
     }
 
     pub(super) fn moved(&mut self, from: &Path, to: &Path) {
@@ -104,6 +102,16 @@ impl Screenshots {
     /// One as a picture, more of them as files.
     pub(super) fn copy_picked(&mut self) {
         self.ask(Job::Copy(self.picked.paths.clone()));
+    }
+
+    /// Lets go of those that are not on the page any more: what is chosen but
+    /// cannot be seen would be deleted unseen.
+    pub(super) fn keep_shown(&mut self) {
+        let shown = self.shown();
+        if !self.picked.is_empty() && !self.compared.as_ref().is_some_and(|before| Rc::ptr_eq(before, &shown)) {
+            self.picked.only_from(&shown);
+            self.compared = Some(shown);
+        }
     }
 
     /// Everything the page shows.
@@ -141,6 +149,8 @@ pub(super) fn keys(ui: &Ui, page: &mut Screenshots) {
 /// The bar, while some are picked.
 pub(super) fn bar(ctx: &egui::Context, state: &mut RewarpUiState) {
     let page = &mut state.pages.screenshots;
+    // The keys may have changed something just now.
+    page.keep_shown();
     let shown = !page.picked.is_empty() && page.large.is_none() && state.photo.is_none();
     let chosen = shown.then(|| {
         let star = if page.picked_are_favorites() { "Unfavorite" } else { "Favorite" };
@@ -168,11 +178,38 @@ pub(super) fn bar(ctx: &egui::Context, state: &mut RewarpUiState) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime};
 
+    use super::super::Place;
     use super::*;
     use crate::state::NavTab;
     use crate::ui::tests::{click, context, frame, key, texts, with_ctrl};
+
+    #[test]
+    fn what_leaves_the_page_is_not_chosen_any_more() {
+        let shot = |name: &str| Shot {
+            path: name.into(),
+            made: SystemTime::UNIX_EPOCH,
+            bytes: 1,
+            size: (16, 9),
+            name: None,
+            game: "Quake".into(),
+            favorite: true,
+        };
+        let list = Some(["a", "b", "c"].map(shot).to_vec());
+        let mut page = Screenshots { place: Place::Favorites, list, ..Default::default() };
+        page.pick_all();
+        page.keep_shown();
+        assert_eq!(page.picked.len(), 3);
+        // No favorite any more, but still a screenshot.
+        page.star(Path::new("b"));
+        page.keep_shown();
+        assert_eq!(page.picked.paths(), [PathBuf::from("a"), PathBuf::from("c")]);
+        // The game chosen at the top.
+        page.starred.0 = Some("Doom".into());
+        page.keep_shown();
+        assert!(page.picked.is_empty());
+    }
 
     /// Beside favorite clips the keys and the bar are for one kind at a time.
     #[test]

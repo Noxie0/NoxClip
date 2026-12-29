@@ -54,8 +54,8 @@ impl Default for Browsing {
 #[derive(Default)]
 pub struct Marked {
     pub ids: Vec<i64>,
-    /// Where a range with Shift starts: a place in the list.
-    pub anchor: Option<usize>,
+    /// The clip where a range with Shift starts.
+    pub anchor: Option<i64>,
 }
 
 impl Marked {
@@ -69,13 +69,24 @@ impl Marked {
     }
 
     /// Marks a clip or takes the mark away.
-    pub fn flip(&mut self, id: i64, place: usize) {
+    pub fn flip(&mut self, id: i64) {
         let before = self.ids.len();
         self.ids.retain(|&other| other != id);
         if self.ids.len() == before {
             self.ids.push(id);
         }
-        self.anchor = Some(place);
+        self.anchor = Some(id);
+    }
+
+    /// Lets go of all but those the page shows: what is marked but cannot be
+    /// seen would be deleted unseen.
+    pub fn keep_only(&mut self, shown: impl Iterator<Item = i64>) {
+        if self.ids.is_empty() && self.anchor.is_none() {
+            return;
+        }
+        let shown: std::collections::HashSet<i64> = shown.collect();
+        self.ids.retain(|id| shown.contains(id));
+        self.anchor = self.anchor.filter(|id| shown.contains(id));
     }
 }
 

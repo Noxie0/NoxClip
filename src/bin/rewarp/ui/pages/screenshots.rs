@@ -68,6 +68,8 @@ pub struct Screenshots {
     /// Typed at the top of the window, in small letters.
     query: String,
     picked: picked::Picked,
+    /// The list the picked ones were last compared with.
+    compared: Option<Rc<[Shot]>>,
     /// These were asked to be deleted in this frame.
     to_delete: Vec<PathBuf>,
     /// Those in the Trash, for its page, and when they were looked up.
@@ -310,9 +312,9 @@ impl Screenshots {
         }
         if let Some(list) = &mut self.list {
             list.retain(|s| !paths.contains(&s.path));
-            self.picked.only_from(list);
         }
         self.list_rev += 1;
+        self.keep_shown();
         paths.iter().for_each(|path| self.small.forget(path));
         self.ask(Job::Delete(paths.to_vec()));
     }
@@ -329,7 +331,6 @@ impl Screenshots {
                     for path in changed_files(self.list.as_deref().unwrap_or_default(), &list) {
                         self.small.forget(&path);
                     }
-                    self.picked.only_from(&list);
                     self.list = Some(list);
                     self.list_rev += 1;
                 }
@@ -406,6 +407,7 @@ pub(super) fn render(ui: &mut Ui, state: &mut RewarpUiState, now_secs: f64) {
     let query = state.browsing.search.trim().to_lowercase();
     let gone = matches!(&page.only, Only::Game(g) if page.list.as_ref().is_some_and(|l| l.iter().all(|s| s.game != *g)));
     page.look_for(if gone { Only::All } else { page.only.clone() }, query);
+    page.keep_shown();
     top::header(ui, state, &folder);
     ui.add_space(space::XL);
     let shots = state.pages.screenshots.list.is_some().then(|| state.pages.screenshots.shown());

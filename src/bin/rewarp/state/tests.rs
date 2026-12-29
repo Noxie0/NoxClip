@@ -227,11 +227,11 @@ fn closing_waits_for_the_last_changes() {
 #[test]
 fn selection_and_anchor() {
     let (mut state, _recorder) = test_state();
-    state.marked.flip(7, 0);
-    state.marked.flip(8, 1);
-    state.marked.flip(7, 0);
+    state.marked.flip(7);
+    state.marked.flip(8);
+    state.marked.flip(7);
     assert_eq!(state.marked.ids, [8]);
-    assert_eq!(state.marked.anchor, Some(0));
+    assert_eq!(state.marked.anchor, Some(7));
     assert!(state.marked.has(8) && !state.marked.has(7));
     assert!(state.should_show_bulk_action_bar(false));
     assert!(!state.should_show_bulk_action_bar(true));

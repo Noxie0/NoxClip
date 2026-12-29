@@ -24,7 +24,7 @@ fn place_of(ctx: &egui::Context, state: &mut RewarpUiState, words: &str) -> Opti
 #[test]
 fn select_all_takes_what_the_page_shows() {
     let (ctx, mut state) = library();
-    state.marked.flip(3, 0);
+    state.marked.flip(3);
     click(&ctx, &mut state, "Select all");
     assert_eq!(state.marked.ids.len(), 40);
     // There is nothing more to be chosen, so it does nothing.
@@ -41,13 +41,53 @@ fn select_all_takes_what_the_page_shows() {
     assert_eq!(state.marked.ids.len(), 40);
 }
 
+/// Home shows only the newest. "Select all" is for the pages of the library, and
+/// must not take the list of the one that was open before.
+#[test]
+fn home_has_nothing_to_select_but_what_it_shows() {
+    let (ctx, mut state) = library();
+    state.pages.view = LibraryView::Trash;
+    frame(&ctx, &mut state, vec![]);
+    state.navigate(NavTab::Home);
+    frame(&ctx, &mut state, vec![]);
+    state.marked.flip(5);
+    click(&ctx, &mut state, "Select all");
+    assert_eq!(state.marked.ids, [5]);
+    let add = |state: &mut RewarpUiState, id| {
+        state.snapshot.library.clips.push(clip(id));
+        state.clips_rev += 1;
+    };
+    add(&mut state, 0);
+    frame(&ctx, &mut state, vec![]);
+    assert_eq!(state.marked.ids, [5], "the last one in the row");
+    add(&mut state, -1);
+    frame(&ctx, &mut state, vec![]);
+    assert!(state.marked.ids.is_empty());
+}
+
+#[test]
+fn what_leaves_the_page_is_not_chosen_any_more() {
+    let (ctx, mut state) = library();
+    state.snapshot.library.clips.iter_mut().for_each(|c| c.favorite = c.id <= 3);
+    state.clips_rev += 1;
+    state.navigate(NavTab::Favorites);
+    frame(&ctx, &mut state, with_ctrl(Key::A));
+    assert_eq!(state.marked.ids.len(), 3);
+    // Now they are no favorites any more, and Delete is not about them.
+    frame(&ctx, &mut state, key(Key::F));
+    frame(&ctx, &mut state, key(Key::Delete));
+    assert!(state.marked.ids.is_empty() && state.pages.deleting.is_none());
+    let sent = state.sent();
+    assert!(!sent.iter().any(|r| matches!(r, Request::Clips { change: ClipChange::ToTrash, .. })), "{sent:?}");
+}
+
 #[test]
 fn a_message_makes_way_for_the_bar() {
     let (ctx, mut state) = library();
     let say = |state: &mut RewarpUiState| state.banner = Some(("Clip saved".into(), 1e9));
     say(&mut state);
     let alone = place_of(&ctx, &mut state, "Clip saved").unwrap();
-    state.marked.flip(3, 0);
+    state.marked.flip(3);
     let above = place_of(&ctx, &mut state, "Clip saved").unwrap();
     let bar = place_of(&ctx, &mut state, "clip selected").unwrap();
     assert_eq!(above.x, alone.x, "it only goes up");
@@ -59,7 +99,7 @@ fn a_message_makes_way_for_the_bar() {
     // A new one does not come from where the last one was.
     state.banner = None;
     assert_eq!(place_of(&ctx, &mut state, "Clip saved"), None);
-    state.marked.flip(3, 0);
+    state.marked.flip(3);
     say(&mut state);
     let first = text_places(&frame(&ctx, &mut state, vec![]));
     let first = first.iter().rfind(|(t, _)| t == "Clip saved").unwrap().1;
@@ -70,7 +110,7 @@ fn a_message_makes_way_for_the_bar() {
 #[test]
 fn the_menu_is_about_all_that_are_chosen() {
     let (ctx, mut state) = library();
-    (state.marked.ids, state.marked.anchor) = (vec![1, 2, 3], Some(0));
+    (state.marked.ids, state.marked.anchor) = (vec![1, 2, 3], Some(1));
     pages::open_clip_menu(&ctx, &mut state, 2, Pos2::new(500.0, 300.0));
     click(&ctx, &mut state, "Delete clips");
     assert!(state.pages.clip_menu.is_none() && state.marked.ids.is_empty());
@@ -91,7 +131,7 @@ fn a_click_beside_the_clips_lets_go_of_them() {
         frame(ctx, state, vec![button(true)]);
         frame(ctx, state, vec![button(false)]);
     };
-    state.marked.flip(3, 0);
+    state.marked.flip(3);
     state.banner = Some(("Clip saved".into(), 1e9));
     let words = place_of(&ctx, &mut state, "clip selected").unwrap();
     press(&ctx, &mut state, words);
@@ -107,7 +147,7 @@ fn a_click_beside_the_clips_lets_go_of_them() {
 #[test]
 fn another_page_has_none_of_them() {
     let (ctx, mut state) = library();
-    state.marked.flip(3, 0);
+    state.marked.flip(3);
     state.navigate(NavTab::Settings);
     assert_eq!(place_of(&ctx, &mut state, "clip selected"), None);
     state.navigate(NavTab::AllClips);

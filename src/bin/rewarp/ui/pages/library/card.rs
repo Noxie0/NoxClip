@@ -341,7 +341,8 @@ pub(in crate::ui) fn clip_card(
 pub(in crate::ui) fn select_click(state: &mut RewarpUiState, list: &[usize], pos: usize, toggle: bool, shift: bool) {
     let id_at = |state: &RewarpUiState, i: usize| list.get(i).and_then(|&ci| state.snapshot.library.clips.get(ci)).map(|c| c.id);
     if shift {
-        let anchor = state.marked.anchor.unwrap_or(pos).min(list.len().saturating_sub(1));
+        let from = state.marked.anchor.and_then(|from| (0..list.len()).find(|&i| id_at(state, i) == Some(from)));
+        let anchor = from.unwrap_or(pos);
         let (a, b) = if anchor <= pos { (anchor, pos) } else { (pos, anchor) };
         for i in a..=b {
             if let Some(id) = id_at(state, i) {
@@ -352,7 +353,7 @@ pub(in crate::ui) fn select_click(state: &mut RewarpUiState, list: &[usize], pos
         }
     } else if toggle {
         if let Some(id) = id_at(state, pos) {
-            state.marked.flip(id, pos);
+            state.marked.flip(id);
         }
     }
 }

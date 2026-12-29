@@ -56,6 +56,9 @@ fn content(ui: &mut Ui, state: &mut RewarpUiState, page: Rect, (left, right): (f
 
     let recent = library::recent_clips(state);
     let clips: Vec<ClipRecord> = recent.iter().take(1 + ROW).filter_map(|&i| state.snapshot.library.clips.get(i)).cloned().collect();
+    // A new clip or a smaller window takes some out of the row.
+    let (cols, h) = row_size(right - left, clips.len().saturating_sub(1));
+    state.marked.keep_only(clips.iter().skip(1).take(cols).map(|c| c.id));
     let Some((first, rest)) = clips.split_first() else {
         empty_hero(ui, state, Rect::from_min_max(Pos2::new(left, page.top()), Pos2::new(right, cards.top())));
         return;
@@ -63,7 +66,6 @@ fn content(ui: &mut Ui, state: &mut RewarpUiState, page: Rect, (left, right): (f
     let mut hero = page.with_max_y(cards.top() - gap);
     let mut text_bottom = hero.bottom() - space::LG;
     if !rest.is_empty() {
-        let (cols, h) = row_size(right - left, rest.len());
         let line = row(cards.top() - gap - h, h);
         let head = row(line.top() - space::MD - HEAD_H, HEAD_H);
         text_bottom = head.top() - gap;
