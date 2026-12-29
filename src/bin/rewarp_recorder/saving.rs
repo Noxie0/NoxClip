@@ -19,7 +19,7 @@ use rewarp::win_ffi::{qpc_now_100ns, unix_now_secs};
 
 use super::audio_loop::wait_for_sound;
 use super::core::{hold, with_library, Core, DaemonCore, PacketSink, TICKS_PER_SEC};
-use super::lifecycle::{in_background, wait_for_more};
+use super::lifecycle::{go_on_in_background, in_background, wait_for_more};
 
 pub(super) use names::next_number;
 pub(super) use write::{free_space_near, write_part, ClipJob, Kind, Written};
@@ -71,8 +71,11 @@ impl Wanted {
 /// The save key: answers at once, the rest happens in the background.
 pub(super) fn trigger_save_clip(core: &Core) -> Result<String, String> {
     let claim = SaveInFlightGuard::claim().ok_or("Save already in progress")?;
-    let (extra_secs, mut wanted, sink) = {
+    let (extra_secs, mut wanted, sink, work) = {
         let mut c = hold(core);
+        if c.shutting_down {
+            return Err("The recorder is closing".into());
+        }
         if !c.config.replay.on {
             return Err("Capture is disabled. Turn on instant replay to save clips".into());
         }
@@ -84,12 +87,13 @@ pub(super) fn trigger_save_clip(core: &Core) -> Result<String, String> {
         c.clip_flash_counter += 1;
         let wanted = Wanted::now(&mut c);
         let extra_secs = wanted.live.replay.after_secs.min(MAX_POST_CLIP_SECS);
-        (extra_secs, wanted, c.packet_sink.clone())
+        // From here on Windows is not signed out without it.
+        (extra_secs, wanted, c.packet_sink.clone(), c.background.begin())
     };
     let ends = qpc_now_100ns() + i64::from(extra_secs) * TICKS_PER_SEC;
     wanted.so_far = Some((hold(&sink).ring_buffer.footage(), ends));
     play(Chime::Clip);
-    in_background(core, "collect clip", |e| format!("Save failed: {e}"), move |core| {
+    go_on_in_background(core, work, "collect clip", |e| format!("Save failed: {e}"), move |core| {
         let _claim = claim;
         if extra_secs > 0 {
             hold(core).push_event(format!("Capturing {extra_secs}s post-clip..."));

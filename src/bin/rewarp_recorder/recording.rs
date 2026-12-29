@@ -339,19 +339,9 @@ pub(super) fn end_recording_in_trouble(core: &Core) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{format, game, one_at_a_time, video, TestCore};
+    use super::super::testing::{game, one_at_a_time, record_secs, TestCore};
     use super::*;
     use std::path::Path;
-
-    fn record_secs(core: &TestCore, height: u32, from_secs: i64, secs: i64) {
-        let c = core.hold();
-        let sink = hold(&c.packet_sink);
-        let spooler = sink.recording_spooler.as_ref().unwrap();
-        spooler.begin_stream(format(height));
-        for picture in video(from_secs * 10_000_000, secs) {
-            spooler.push(picture);
-        }
-    }
 
     #[test]
     fn a_recording_starts_and_becomes_a_clip() {

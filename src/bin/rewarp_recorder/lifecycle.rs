@@ -152,6 +152,17 @@ pub(super) fn in_background(
     job: impl FnOnce(&Core) -> Result<(), String> + Send + 'static,
 ) {
     let work = hold(core).background.begin();
+    go_on_in_background(core, work, name, failed, job);
+}
+
+/// The same for work that was counted already when it was promised.
+pub(super) fn go_on_in_background(
+    core: &Core,
+    work: Work,
+    name: &str,
+    failed: fn(&str) -> String,
+    job: impl FnOnce(&Core) -> Result<(), String> + Send + 'static,
+) {
     let shared = core.clone();
     let spawned = thread::Builder::new().name(name.to_owned()).spawn(move || {
         let _work = work;
@@ -240,14 +251,21 @@ pub(super) fn join_all(threads: Vec<JoinHandle<()>>, at_most: Duration) -> bool 
 
 /// Windows shuts down or signs the user out. It ends this program once its
 /// window has answered, so what is being saved is finished before. A recording
-/// is on the drive already and becomes a clip at the next start. False if
-/// something took too long.
+/// becomes a clip at the next start, for which its last seconds have to be on
+/// the drive as well. False if something took too long.
 pub(super) fn finish_saves(core: &Core, at_most: Duration) -> bool {
-    let background = {
+    let (background, recording) = {
         let mut c = hold(core);
         c.shutting_down = true;
-        c.background.clone()
+        let recording = hold(&c.packet_sink).recording_spooler.take();
+        (c.background.clone(), recording)
     };
+    if let Some(recording) = recording {
+        in_background(core, "end recording", str::to_owned, move |_| {
+            recording.finish();
+            Ok(())
+        });
+    }
     // A clip that waits for the seconds after the key makes do with what is there.
     drop(hold(&END.0));
     END.1.notify_all();
@@ -256,8 +274,10 @@ pub(super) fn finish_saves(core: &Core, at_most: Duration) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::TestCore;
+    use super::super::recording::{recover_recordings, toggle_recording};
+    use super::super::testing::{one_at_a_time, record_secs, TestCore};
     use super::*;
+    use rewarp::recorder::leftover_spools;
 
     #[test]
     fn signing_out_waits_for_a_clip_but_not_for_more_of_it() {
@@ -271,6 +291,22 @@ mod tests {
         });
         assert!(finish_saves(&core.arc(), Duration::from_secs(20)));
         assert!(core.hold().clip_flash_counter == 1 && began.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn signing_out_keeps_the_last_seconds_of_a_recording() {
+        let _turn = one_at_a_time();
+        let core = TestCore::new();
+        toggle_recording(&core.arc()).unwrap();
+        record_secs(&core, 1080, 0, 3);
+        assert!(finish_saves(&core.arc(), Duration::from_secs(20)));
+        // On the drive, for the next start: nothing was saved as a clip now.
+        assert!(core.hold().snapshot().library.clips.is_empty());
+        let spools = leftover_spools(&core.clips_folder());
+        assert_eq!(spools.len(), 1);
+        recover_recordings(&core.arc(), spools, &AtomicBool::new(false));
+        let clips = core.hold().snapshot().library.clips;
+        assert_eq!((clips.len(), clips[0].secs), (1, 3.0));
     }
 
     #[test]
