@@ -73,12 +73,10 @@ pub(super) fn trigger_save_clip(core: &Core) -> Result<String, String> {
     let (extra_secs, mut wanted, sink) = {
         let mut c = hold(core);
         if !c.config.replay.on {
-            return Err("Replay is Off — turn Replay On to save clips.".into());
+            return Err("Capture is disabled. Turn on instant replay to save clips".into());
         }
         if !c.has_capture_source() && !c.has_recent_footage() {
-            return Err(
-                "No capture source active — launch a game or select Desktop.".into()
-            );
+            return Err("No game detected. Start a game or choose Desktop".into());
         }
         c.clip_flash_counter += 1;
         let wanted = Wanted::now(&mut c);
@@ -244,10 +242,10 @@ mod tests {
         let _turn = one_at_a_time();
         let core = TestCore::new();
         let refused = trigger_save_clip(&core.arc()).unwrap_err();
-        assert!(refused.starts_with("No capture source active"));
+        assert!(refused.starts_with("No game detected"));
         core.hold().set_replay(false);
         let refused = trigger_save_clip(&core.arc()).unwrap_err();
-        assert!(refused.starts_with("Replay is Off"));
+        assert!(refused.starts_with("Capture is disabled"));
 
         core.hold().set_replay(true);
         SAVE_IN_FLIGHT.store(true, Ordering::Release);

@@ -31,6 +31,7 @@ pub const SCREENSHOTS: &str = glyph::IMAGE;
 pub const TIMER: &str = glyph::TIMER;
 pub const PHOTO: &str = glyph::CAMERA;
 pub const VIDEO: &str = glyph::VIDEO_CAMERA;
+pub const VIDEO_OFF: &str = glyph::VIDEO_CAMERA_SLASH;
 pub const WINDOW: &str = glyph::APP_WINDOW;
 /// From the bold set, like `CLOSE` and `MORE`.
 pub const AREA: &str = bold::SELECTION;

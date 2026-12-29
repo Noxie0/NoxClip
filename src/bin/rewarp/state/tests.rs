@@ -563,6 +563,23 @@ fn a_finished_scan_closes_the_preview() {
     assert_eq!(state.import.preview, None);
 }
 
+/// A busy PC holds up an answer now and then, which is no news.
+#[test]
+fn the_recorder_is_gone_only_after_a_while() {
+    let (mut state, _recorder) = test_state();
+    state.link.answered = true;
+    for _ in 0..2 {
+        state.link.up = false;
+        for (now, works) in [(10.0, true), (13.9, true), (14.0, false), (30.0, false)] {
+            state.notice_silence(now);
+            assert_eq!(state.link.works(), works, "{now}");
+        }
+        state.link.up = true;
+        state.notice_silence(30.2);
+        assert!(state.link.works() && state.link.silent_since.is_none());
+    }
+}
+
 #[test]
 fn the_pace_follows_the_table() {
     let (mut state, _recorder) = test_state();

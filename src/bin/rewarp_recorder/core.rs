@@ -510,7 +510,7 @@ impl DaemonCore {
             self.forget_footage_names();
         }
         self.save_settings();
-        self.push_event(if on { "Instant Replay enabled" } else { "Instant Replay paused" });
+        self.push_event(if on { "Instant replay turned on" } else { "Instant replay turned off" });
     }
 
     pub(super) fn set_microphone(&mut self, on: bool) {
@@ -700,7 +700,7 @@ mod tests {
         c.set_replay(false);
         assert!(!c.has_recent_footage() && !c.capture_active && !c.config.replay.on);
         assert_eq!(c.ring_buffer_bytes.load(Ordering::Relaxed), 0);
-        assert_eq!(c.events[0].message, "Instant Replay paused");
+        assert_eq!(c.events[0].message, "Instant replay turned off");
     }
 
     #[cfg(feature = "auto-clips")]

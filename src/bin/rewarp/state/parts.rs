@@ -16,13 +16,25 @@ use super::{NavTab, SettingsCategory, SortOrder, UpdateStatus};
 /// How things stand between the window and the recorder.
 #[derive(Default)]
 pub struct Link {
+    /// It answered the last time.
     pub up: bool,
     /// It has answered at least once.
     pub answered: bool,
+    /// Since when it does not answer any more.
+    pub silent_since: Option<f64>,
+    /// It is silent for longer than a busy PC explains.
+    pub lost: bool,
     pub waiting_since: Option<f64>,
     /// Settings that are sent when the user stops changing them.
     pub unsent: Option<AppConfig>,
     pub send_at: f64,
+}
+
+impl Link {
+    /// The recorder is there. One late answer does not change that.
+    pub fn works(&self) -> bool {
+        self.answered && !self.lost
+    }
 }
 
 /// The page that is open, and what is searched for there.
