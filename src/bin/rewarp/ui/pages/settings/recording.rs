@@ -241,8 +241,9 @@ pub(super) fn fps_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     } else {
         tr_ui("Higher is smoother, with bigger files.")
     };
+    let shown = if fps.is_custom() { "Custom" } else { fps.label() };
     row(ui, "Frame rate", fps_desc, |ui| {
-        kit::dropdown(ui, "fps", tr_ui(fps.label()), DD_W, 230.0, |ui| {
+        kit::dropdown(ui, "fps", tr_ui(shown), DD_W, 230.0, |ui| {
             let mut picked = false;
             for f in FrameRate::ALL {
                 if kit::option(ui, f.label(), fps == f) {
@@ -343,8 +344,9 @@ fn clip_length_rows(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     let ram = ram_label(ui, state, now);
     let len = state.snapshot.config.replay.length;
     let desc = format!("{} {ram} {}", tr_ui("Length of saved clips. Uses about"), tr_ui("of RAM."));
+    let shown = if len.is_custom() { "Custom" } else { len.settings_label() };
     row(ui, "Clip length", &desc, |ui| {
-        kit::dropdown(ui, "clip_length", tr_ui(len.settings_label()), DD_W, DD_W, |ui| {
+        kit::dropdown(ui, "clip_length", tr_ui(shown), DD_W, DD_W, |ui| {
             let mut picked = false;
             for l in ClipLength::ALL {
                 if kit::option(ui, l.settings_label(), len == l) {
