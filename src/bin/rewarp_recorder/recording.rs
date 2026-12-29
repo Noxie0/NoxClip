@@ -312,6 +312,9 @@ pub(super) fn stop_recording_locked(core: &mut DaemonCore) -> Option<RecordingSp
     if std::mem::take(&mut core.desktop_for_recording) && core.records_desktop() {
         core.manual_source = None;
     }
+    if std::mem::take(&mut core.desktop_after_recording) {
+        core.return_to_desktop();
+    }
     core.push_event(format!("Stopping recording ({target})..."));
     Some(spooler)
 }

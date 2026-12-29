@@ -160,6 +160,9 @@ pub(super) struct DaemonCore {
     pub(super) recording_target: Option<String>,
     /// Desktop was chosen only because there was nothing else to record.
     pub(super) desktop_for_recording: bool,
+    /// The recorded game closed while a recording runs. The desktop has to wait for the end of
+    /// that, or it would be on it.
+    pub(super) desktop_after_recording: bool,
     /// Only this part of the desktop is captured.
     pub(super) area: Option<ScreenArea>,
     /// The part the capture was last opened for.
@@ -249,6 +252,7 @@ impl DaemonCore {
             recording_started_at_secs,
             recording_target: None,
             desktop_for_recording: false,
+            desktop_after_recording: false,
             area: None,
             area_captured: None,
             area_recorded: false,
@@ -475,6 +479,9 @@ impl DaemonCore {
     /// A game takes the place of the desktop, after the area if one is
     /// recorded. False if the desktop was not chosen or has to stay.
     pub(super) fn leave_desktop(&mut self) -> bool {
+        if std::mem::take(&mut self.desktop_after_recording) {
+            return true;
+        }
         let source = match &mut self.before_area {
             Some(before) => before,
             None if self.desktop_for_recording => return false,

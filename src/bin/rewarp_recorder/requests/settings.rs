@@ -72,6 +72,7 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
     let desktop_only = is.desktop && was.follow_games && !is.follow_games;
     let games_first = is.follow_games && !was.follow_games && g.active_game.is_some();
     let no_desktop = !is.desktop && was.desktop;
+    g.desktop_after_recording &= !no_desktop;
     if records_desktop && (no_desktop || games_first) {
         g.manual_source = None;
         g.game_since = std::time::Instant::now();

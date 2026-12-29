@@ -190,7 +190,9 @@ impl GameWatch {
         let was_recorded = core.recorded_game().is_some() && core.recording_target.as_deref() != Some(DESKTOP);
         core.forget_game();
         let back = std::mem::take(&mut self.left_desktop) || core.config.replay.desktop;
-        if back {
+        if back && was_recorded && core.is_recording() {
+            core.desktop_after_recording = true;
+        } else if back {
             core.return_to_desktop();
         }
         self.closed_at = Some(Instant::now());
@@ -339,9 +341,38 @@ mod tests {
         core.hold().track_game(&game(1, "Quake"));
         toggle_recording(&core.arc()).unwrap();
         watch.game_closed(&mut core.hold());
-        assert!(core.hold().records_desktop());
+        assert!(!core.hold().has_capture_source(), "it has nothing but the game");
         watch.end_left_recording(&core.arc(), Instant::now() + RECORDING_WAITS);
         assert!(!core.hold().is_recording());
+        assert!(core.hold().records_desktop());
+        core.wait_for_saves();
+
+        // The same when it is stopped by hand meanwhile.
+        watch.game_found(&mut core.hold(), &game(2, "Quake"), false, false);
+        toggle_recording(&core.arc()).unwrap();
+        watch.game_closed(&mut core.hold());
+        assert!(!core.hold().has_capture_source());
+        toggle_recording(&core.arc()).unwrap();
+        assert!(core.hold().records_desktop());
+        core.wait_for_saves();
+    }
+
+    #[test]
+    fn a_game_that_comes_back_to_its_recording_leaves_the_desktop_again() {
+        let _turn = one_at_a_time();
+        let core = TestCore::new();
+        let mut watch = watching();
+        // Chosen by hand, not in the settings.
+        core.hold().manual_source = Some(DESKTOP.into());
+        watch.game_found(&mut core.hold(), &game(1, "Quake"), false, false);
+        toggle_recording(&core.arc()).unwrap();
+        watch.game_closed(&mut core.hold());
+        watch.game_found(&mut core.hold(), &game(2, "Quake"), false, false);
+        assert_eq!(core.hold().source_name(), Some("Quake"));
+        toggle_recording(&core.arc()).unwrap();
+        assert_eq!(core.hold().source_name(), Some("Quake"), "the game goes on");
+        watch.game_closed(&mut core.hold());
+        assert!(core.hold().records_desktop());
         core.wait_for_saves();
     }
 
