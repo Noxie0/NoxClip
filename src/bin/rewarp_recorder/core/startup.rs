@@ -6,7 +6,7 @@ use std::fs;
 use rewarp::audio::{enumerate_input_devices, enumerate_output_devices, full_name, set_sounds};
 use rewarp::capture::detect_hardware;
 use rewarp::config::AppConfig;
-use rewarp::library::ClipLibrary;
+use rewarp::library::{rights::when_free, ClipLibrary};
 use rewarp::{audio::gate, log, report};
 
 use super::{DaemonCore, DESKTOP};
@@ -117,15 +117,15 @@ fn rename_database(from: &Path, to: &Path) -> std::io::Result<()> {
     // the one that is replaced, so it stays until that has happened.
     let had = was_there(fs::rename(&place, &aside))?;
     // Before the database, because without it the newest changes would be lost.
+    let mut free = true;
     let done = was_there(fs::rename(&waits, &place)).and_then(|moved| {
-        fs::rename(from, to).inspect_err(|_| {
-            if moved {
-                let _ = fs::rename(&place, &waits);
-            }
-        })
+        fs::rename(from, to).inspect_err(|_| free = !moved || when_free(|| fs::rename(&place, &waits)).is_ok())
     });
-    if had {
-        let _ = if done.is_ok() { fs::remove_file(&aside) } else { fs::rename(&aside, &place) };
+    if had && done.is_ok() {
+        let _ = when_free(|| fs::remove_file(&aside));
+    } else if had && free {
+        // Not over changes that could not go back.
+        let _ = when_free(|| fs::rename(&aside, &place));
     }
     done
 }
