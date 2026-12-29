@@ -305,6 +305,7 @@ pub(super) fn run_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &Arc<AtomicB
                 if refreshed {
                     capture.fit_buffer(&live.cfg);
                 }
+                rewarp::capture::lap("the settings");
                 capture.tick(live);
             }
         }
@@ -407,7 +408,9 @@ impl Capture {
         self.follow_size(live);
         self.restart_if_stalled();
         self.pace.set_fps(self.pipeline.as_ref().map_or(live.cfg.video.fps.as_u32(), |p| p.fps));
+        rewarp::capture::lap("the recorder");
         self.pace.wait();
+        rewarp::capture::lap("the clock");
     }
 
     /// The screen that is recorded, if it is not a window. Looked up once a

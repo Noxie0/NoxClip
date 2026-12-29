@@ -100,6 +100,7 @@ impl Stage {
     /// Takes a new picture from the source. The outer `None` means it was not
     /// usable at all; the inner one that it could not be put into the pool.
     pub(super) fn take_in(&mut self, tex: &ID3D11Texture2D) -> Option<Option<Picture>> {
+        lap("the next picture");
         let whole = desc_of(tex);
         if !usable((whole.Width, whole.Height)) {
             return None;
@@ -115,7 +116,9 @@ impl Stage {
             self.resized = Some(size);
             self.open_pool();
         }
+        lap("a new size");
         self.start_reading(tex);
+        lap("copying for a screenshot");
         let tex = self.improve(tex, &desc);
         if let Some(spare) = &mut self.spare {
             spare.waiting = false;
@@ -124,6 +127,7 @@ impl Stage {
         if picture.is_none() {
             self.keep_for_later(&tex);
         }
+        lap("scaling");
         Some(picture)
     }
 

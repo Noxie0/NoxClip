@@ -172,7 +172,9 @@ impl Sources {
         let now = qpc_now_100ns();
         let in_front = is_in_front(self.window, GetForegroundWindow().0 as isize);
         let full = self.full_screen.check(now, in_front, d3d_full_screen);
+        lap("asking about full screen");
         self.switch_if_needed(now, seen_any, in_front, full);
+        lap("changing the source");
 
         // Another program in front must never end up in a game's clip, not even
         // as the first picture: a game that closes leaves the desktop.

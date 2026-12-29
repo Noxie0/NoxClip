@@ -6,6 +6,7 @@
 
 mod encoder;
 mod hardware;
+mod laps;
 mod losses;
 mod packets;
 mod probe;
@@ -28,6 +29,7 @@ mod remake_test;
 mod quality_test;
 
 pub use hardware::{detect_hardware, detect_hardware_anew, is_eco_active, Codecs, Gpu, HardwareInfo};
+pub use laps::lap;
 pub use probe::probe_encode_budget;
 pub(crate) use remake::{make_again, Again};
 
@@ -295,11 +297,15 @@ impl GpuCapturePipeline {
         if self.window.is_some_and(|hwnd| !is_window_alive(hwnd)) {
             self.reinit_pending = true;
         }
+        lap("the recorder");
         self.stage.poll_readings();
+        lap("reading a screenshot");
         if let Some(picture) = self.next_picture() {
             self.encode(picture);
         }
-        self.encoding.finished()
+        let packets = self.encoding.finished();
+        lap("the encoder");
+        packets
     }
 
     fn has_seen_picture(&self) -> bool {
@@ -312,6 +318,7 @@ impl GpuCapturePipeline {
         let seen_before = stage.seen_any;
         // SAFETY: `sources` and `stage` were made for the same device.
         let new = unsafe { self.sources.latest(seen_before, |tex| stage.take_in(tex)) };
+        lap("giving the picture back");
         // Before the first picture the size may have been a guess.
         let first = (!seen_before && stage.seen_any && stage.area.is_none()).then_some(stage.scaling.from);
         if let Some(size) = stage.resized.take().or(first) {
@@ -321,7 +328,9 @@ impl GpuCapturePipeline {
             self.other_card = Some(card);
             self.reinit_pending = true;
         }
-        new.flatten().or_else(|| self.stage.repeat())
+        let picture = new.flatten().or_else(|| self.stage.repeat());
+        lap("repeating the picture");
+        picture
     }
 
     /// The video follows the source where it has to, which needs a new pipeline.
@@ -337,7 +346,7 @@ impl GpuCapturePipeline {
         let before = self.grid.slot;
         let (start, rel_pts) = self.grid.place(now);
         let refused = self.encoding.refused() + std::mem::take(&mut self.stage.found_no_place);
-        if let Some(what) = self.losses.count(now, self.grid.slot - before, self.grid.duration(), refused) {
+        if let Some(what) = self.losses.count(now, self.grid.slot - before, self.grid.duration(), refused, laps::longest()) {
             crate::log::warn("capture", &what);
         }
         let job = EncodeJob {
