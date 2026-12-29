@@ -43,6 +43,8 @@ pub(super) struct Sources {
     full_screen: FullScreen,
     asked: Asked,
     health: Health,
+    /// The window never gave a picture so far, so the screen had to be copied.
+    window_is_dead: bool,
     black: BlackCheck,
     next_black_check: i64,
     no_copy_before: i64,
@@ -68,7 +70,7 @@ enum Active {
 enum Why {
     /// Until the game leaves full screen.
     FullScreen,
-    /// For good.
+    /// Nothing else gives pictures.
     OnlyWay,
 }
 
@@ -119,6 +121,7 @@ impl Sources {
                 copy: ScreenCopy::closed(device, monitor, hdr),
                 why: Why::OnlyWay,
             });
+        let window_is_dead = window.is_some() && matches!(active, Active::Copy { .. });
         Self {
             active,
             device: device.clone(),
@@ -129,6 +132,7 @@ impl Sources {
             full_screen: FullScreen::default(),
             asked: Asked::new(d3d_full_screen),
             health: Health::new(now),
+            window_is_dead,
             black: BlackCheck::default(),
             next_black_check: now,
             no_copy_before: now,
@@ -204,6 +208,7 @@ impl Sources {
                 });
                 if frame.is_some() {
                     self.health.picture(now);
+                    self.window_is_dead = false;
                 }
                 frame.flatten()
             }
@@ -225,9 +230,16 @@ impl Sources {
                 self.health.tick(now, full);
                 self.health.wait_for_window(now, in_front);
                 if now >= self.no_copy_before {
-                    if let Some(why) = self.health.needs_copy(now, seen_any) {
+                    if let Some(why) = self.health.needs_copy(now, seen_any && !self.window_is_dead) {
                         self.go_to_copy(now, why);
                     }
+                }
+            }
+            // So that was why. When the game leaves it, its window has pictures
+            // again, and the screen shows more than the game.
+            Active::Copy { why: Why::OnlyWay, .. } if full && self.window.is_some() => {
+                if let Active::Copy { why, .. } = &mut self.active {
+                    *why = Why::FullScreen;
                 }
             }
             Active::Copy { copy, why: Why::OnlyWay } => {
@@ -266,6 +278,7 @@ impl Sources {
             }
             Why::OnlyWay => {
                 crate::log::warn("capture", "window capture gave nothing for 1 s: copying the screen");
+                self.window_is_dead = true;
             }
         }
         self.active = Active::Copy { copy, why };
@@ -406,13 +419,13 @@ impl Health {
     }
 
     fn needs_copy(&self, now: i64, seen_any: bool) -> Option<Why> {
-        if self.full && now - self.last_good >= BAD_WINDOW_AFTER {
-            Some(Why::FullScreen)
-        } else if !seen_any && !self.any_picture && self.asked.is_some_and(|at| now - at >= DEAD_WINDOW_AFTER) {
-            Some(Why::OnlyWay)
-        } else {
-            None
+        if self.full {
+            // Also when Windows says so only after a while: it is no reason to
+            // copy the screen for longer than that.
+            return (now - self.last_good >= BAD_WINDOW_AFTER).then_some(Why::FullScreen);
         }
+        let dead = !seen_any && !self.any_picture && self.asked.is_some_and(|at| now - at >= DEAD_WINDOW_AFTER);
+        dead.then_some(Why::OnlyWay)
     }
 }
 
@@ -733,6 +746,22 @@ mod tests {
         assert_eq!(health.needs_copy(1000 * MS, true), None);
         health.picture(10 * MS);
         assert_eq!(health.needs_copy(1000 * MS, false), None);
+    }
+
+    #[test]
+    fn full_screen_that_is_told_late_is_still_the_reason() {
+        let mut health = Health::new(0);
+        health.tick(0, false);
+        assert_eq!(health.needs_copy(700 * MS, false), None);
+        // Windows takes a while to answer.
+        health.tick(800 * MS, true);
+        for at in [800, 1000, 1199] {
+            assert_eq!(health.needs_copy(at * MS, false), None, "{at}");
+        }
+        assert_eq!(health.needs_copy(1200 * MS, false), Some(Why::FullScreen));
+        // It was over before that: then the window has to show something.
+        health.tick(1100 * MS, false);
+        assert_eq!(health.needs_copy(1100 * MS, false), Some(Why::OnlyWay));
     }
 
     #[test]
