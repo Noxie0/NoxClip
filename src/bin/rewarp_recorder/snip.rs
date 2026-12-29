@@ -1,7 +1,7 @@
 //! The screenshot key outside a game: the screen stands still and an area, a
 //! window or everything is chosen. It is copied and saved, and a card in the
 //! corner says so. The quick key takes everything at once. From the Start menu
-//! a small window opens first, see [`tool`].
+//! the same bar opens first with "New" on it, see [`tool`].
 
 mod bar;
 mod card;
@@ -10,7 +10,6 @@ mod filming;
 mod last;
 mod overlay;
 mod popup;
-mod tip;
 mod tool;
 mod waiting;
 

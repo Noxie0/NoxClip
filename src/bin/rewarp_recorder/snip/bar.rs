@@ -1,6 +1,7 @@
 //! The bar while the screen stands still: what to make, what to take, a delay,
 //! and a way out. All in one line, or in the small style as menus, and below it
 //! in words what to do next. It is at the top until it is moved.
+//! The snipping tool from the Start menu is the same bar with "New" on it, see [`super::tool`].
 
 use rewarp::canvas::{Canvas, Font, Rgb};
 use rewarp::ui_kit::icons;
@@ -9,22 +10,24 @@ use windows::Win32::Graphics::Gdi::{DRAW_TEXT_FORMAT, DT_CENTER, DT_LEFT, DT_NOC
 
 use super::choice::{both, Shape};
 
-pub(super) const BACK: Rgb = [30, 30, 33];
+const BACK: Rgb = [30, 30, 33];
 /// Behind the buttons of which one is chosen.
-pub(super) const GROOVE: Rgb = [18, 18, 20];
+const GROOVE: Rgb = [18, 18, 20];
 /// A fine line around everything, so it stands out on dark pictures too.
 const RIM_INK: Rgb = [58, 58, 64];
 const LIT: Rgb = [48, 48, 53];
 const CHOSEN: Rgb = [62, 62, 69];
-pub(super) const TEXT: Rgb = [236, 236, 239];
+const TEXT: Rgb = [236, 236, 239];
 const MUTED: Rgb = [168, 168, 176];
-pub(super) const LIME: Rgb = [182, 240, 60];
+const LIME: Rgb = [182, 240, 60];
+const LIME_LIT: Rgb = [199, 250, 94];
+const ON_LIME: Rgb = [12, 12, 13];
 
 /// In points.
 const HIGH: f32 = 36.0;
 const EDGE: f32 = 7.0;
 /// Around the buttons in a groove.
-pub(super) const RIM: f32 = 3.0;
+const RIM: f32 = 3.0;
 const APART: f32 = 9.0;
 const TOP: f32 = 18.0;
 /// How wide the part is that only moves the bar.
@@ -35,8 +38,6 @@ const NEAR: f32 = 8.0;
 const INSET: f32 = 11.0;
 const ICON: f32 = 18.0;
 const BESIDE: f32 = 7.0;
-/// The first and the last of them in the window, which is as small as it can be.
-const TIGHT: (f32, f32) = (9.0, 6.0);
 /// Room for the arrow of the one with a menu.
 const ARROW: f32 = 16.0;
 /// The line below the bar: how far, and how high.
@@ -48,14 +49,16 @@ const MENU_W: f32 = 148.0;
 const SHADE: (f32, f32) = (10.0, 3.0);
 
 /// What one can wait, in seconds.
-pub(super) const WAITS: [u32; 4] = [3, 5, 10, 15];
+const WAITS: [u32; 4] = [3, 5, 10, 15];
 
-pub(super) const HOW: DRAW_TEXT_FORMAT = DRAW_TEXT_FORMAT(DT_VCENTER.0 | DT_SINGLELINE.0 | DT_NOPREFIX.0 | DT_NOCLIP.0);
+const HOW: DRAW_TEXT_FORMAT = DRAW_TEXT_FORMAT(DT_VCENTER.0 | DT_SINGLELINE.0 | DT_NOPREFIX.0 | DT_NOCLIP.0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Button {
     /// Only there to take hold of the bar.
     Grip,
+    /// Only in the snipping tool, where nothing begins without it.
+    New,
     /// In the small style: the menu of what to make, and that of what to take.
     Kind,
     Where,
@@ -102,11 +105,12 @@ impl Menu {
         }
     }
 
-    fn rows(self) -> Vec<Button> {
+    /// In the snipping tool a delay can be taken back.
+    fn rows(self, tool: bool) -> Vec<Button> {
         match self {
             Self::Kind => KINDS.to_vec(),
             Self::Where => PLACES.to_vec(),
-            Self::Delay => WAITS.map(Button::Wait).to_vec(),
+            Self::Delay => tool.then_some(0).into_iter().chain(WAITS).map(Button::Wait).collect(),
         }
     }
 }
@@ -117,12 +121,16 @@ pub(super) struct Look {
     pub(super) take: Take,
     pub(super) shape: Shape,
     pub(super) open: Option<Menu>,
+    /// The delay that is set. On the bar itself one begins at once.
+    pub(super) wait: u32,
 }
 
-pub(super) const KINDS: [Button; 3] = [Button::Photo, Button::Video, Button::Text];
-pub(super) const PLACES: [Button; 3] = [Button::Area, Button::Window, Button::Screen];
-const FULL: [&[Button]; 5] = [&[Button::Grip], &KINDS, &PLACES, &[Button::Delay], &[Button::Close]];
-const SMALL: [&[Button]; 5] = [&[Button::Grip], &[Button::Kind], &[Button::Where], &[Button::Delay], &[Button::Close]];
+const KINDS: [Button; 3] = [Button::Photo, Button::Video, Button::Text];
+const PLACES: [Button; 3] = [Button::Area, Button::Window, Button::Screen];
+const FULL: &[&[Button]] = & [&[Button::Grip], &KINDS, &PLACES, &[Button::Delay], &[Button::Close]];
+const SMALL: &[&[Button]] = &[&[Button::Grip], &[Button::Kind], &[Button::Where], &[Button::Delay], &[Button::Close]];
+const TOOL_FULL: &[&[Button]] = &[&[Button::Grip], &[Button::New], &KINDS, &PLACES, &[Button::Delay], &[Button::Close]];
+const TOOL_SMALL: &[&[Button]] = &[&[Button::Grip], &[Button::New], &[Button::Kind], &[Button::Where], &[Button::Delay], &[Button::Close]];
 
 impl Button {
     /// The icon, and whether it is from the bold set.
@@ -137,12 +145,14 @@ impl Button {
             Self::Screen => (icons::DESKTOP, false),
             Self::Close => (icons::CLOSE, true),
             Self::Grip => (icons::GRIP, true),
+            Self::New => (icons::ADD, true),
         }
     }
 
     /// English; empty for an icon alone.
-    pub(super) fn name(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
+            Self::New => "New",
             Self::Photo | Self::Kind => "Photo",
             Self::Video => "Video",
             Self::Text => "Copy text",
@@ -168,10 +178,11 @@ impl Button {
             Self::Delay | Self::Wait(_) => "Delay before capture",
             Self::Close => "Close (Esc)",
             Self::Grip => "Drag to move",
+            Self::New => "New screenshot",
         }
     }
 
-    pub(super) fn is_chosen(self, look: Look) -> bool {
+    fn is_chosen(self, look: Look) -> bool {
         match self {
             Self::Photo => look.take == Take::Photo,
             Self::Video => look.take == Take::Video,
@@ -181,7 +192,8 @@ impl Button {
             Self::Screen => look.shape == Shape::Screen,
             Self::Kind | Self::Where => true,
             Self::Delay => look.open == Some(Menu::Delay),
-            Self::Wait(_) | Self::Close | Self::Grip => false,
+            Self::Wait(secs) => secs == look.wait,
+            Self::Close | Self::Grip | Self::New => false,
         }
     }
 
@@ -200,6 +212,10 @@ impl Button {
     }
 }
 
+fn seconds(secs: u32) -> String {
+    if secs == 0 { "No delay".to_owned() } else { format!("{secs} seconds") }
+}
+
 const ANY_WAY: &str = "Drag an area, click a window or double-click for the full screen";
 
 /// What to do next.
@@ -214,14 +230,14 @@ fn next_step(look: Look) -> &'static str {
 
 pub(super) struct Bar {
     icons: Font,
-    pub(super) bold_icons: Font,
+    bold_icons: Font,
     arrow: Font,
-    pub(super) font: Font,
+    font: Font,
     small: Font,
     scale: f32,
-    /// `INSET` and `BESIDE`.
-    room: (f32, f32),
-    groups: [&'static [Button]; 5],
+    /// It has "New" on it.
+    tool: bool,
+    groups: &'static [&'static [Button]],
     /// How wide the words of the buttons are, as in `groups`.
     words: Vec<i32>,
     /// The screen on which it was moved, and where its corner went. Elsewhere it is at the top.
@@ -241,9 +257,23 @@ impl Bar {
     pub(super) const NEEDS: f32 = 900.0;
 
     pub(super) fn new(scale: f32, small: bool) -> Self {
+        Self::with(scale, small, false)
+    }
+
+    /// The one of the snipping tool.
+    pub(super) fn of_tool(scale: f32, small: bool) -> Self {
+        Self::with(scale, small, true)
+    }
+
+    fn with(scale: f32, small: bool, tool: bool) -> Self {
         let px = |points: f32| (points * scale).round() as i32;
         let font = Font::new(px(13.0));
-        let groups = if small { SMALL } else { FULL };
+        let groups = match (tool, small) {
+            (false, false) => FULL,
+            (false, true) => SMALL,
+            (true, false) => TOOL_FULL,
+            (true, true) => TOOL_SMALL,
+        };
         let words = Canvas::new(1, 1).map_or_else(|_| Vec::new(), |canvas| {
             let wide = |b: &Button| if b.name().is_empty() { 0 } else { canvas.measure(b.name(), &font).0 };
             // A menu keeps its width whatever is chosen in it.
@@ -251,30 +281,26 @@ impl Bar {
             let of = |b: &Button| match b {
                 Button::Kind => widest(&KINDS),
                 Button::Where => widest(&PLACES),
+                Button::Delay if tool => WAITS.iter().map(|secs| canvas.measure(&seconds(*secs), &font).0).max().unwrap_or(0),
                 _ => wide(b),
             };
             groups.iter().copied().flatten().map(of).collect()
         });
-        Self { icons: Font::icons(px(ICON)), bold_icons: Font::bold_icons(px(ICON - 1.0)), arrow: Font::bold_icons(px(11.0)), font, small: Font::new(px(12.5)), scale, room: (INSET, BESIDE), groups, words, at: None }
+        Self { icons: Font::icons(px(ICON)), bold_icons: Font::bold_icons(px(ICON - 1.0)), arrow: Font::bold_icons(px(11.0)), font, small: Font::new(px(12.5)), scale, tool, groups, words, at: None }
     }
 
-    /// What the buttons in the window are drawn with.
-    pub(super) fn tight(scale: f32) -> Self {
-        Self { room: TIGHT, ..Self::new(scale, false) }
-    }
-
-    pub(super) fn px(&self, points: f32) -> i32 {
+    fn px(&self, points: f32) -> i32 {
         (points * self.scale).round() as i32
     }
 
     /// How wide a button is with an icon and a word of this width.
-    pub(super) fn wide(&self, word: i32) -> i32 {
-        self.px(self.room.0 * 2.0 + ICON + self.room.1) + word
+    fn wide(&self, word: i32) -> i32 {
+        self.px(INSET * 2.0 + ICON + BESIDE) + word
     }
 
     /// The same one in another size.
     pub(super) fn resized(&self, scale: f32, small: bool) -> Self {
-        Self { at: self.at, ..Self::new(scale, small) }
+        Self { at: self.at, ..Self::with(scale, small, self.tool) }
     }
 
     /// Its upper left corner goes there, as far as this screen allows.
@@ -291,7 +317,7 @@ impl Bar {
         for group in self.groups {
             let (from, inner) = (x, if group.len() > 1 { rim } else { 0 });
             x += inner;
-            for button in group {
+            for button in *group {
                 let word = words.next().unwrap_or(0);
                 let wide = match button {
                     Button::Grip => self.px(GRIP),
@@ -336,7 +362,7 @@ impl Bar {
     /// A menu, and its rows.
     fn menu(&self, parts: &Parts, menu: Menu) -> (RECT, Vec<(Button, RECT)>) {
         let opener = parts.buttons.iter().find(|(b, _)| *b == menu.opener()).map_or(parts.whole, |b| b.1);
-        let rows = menu.rows();
+        let rows = menu.rows(self.tool);
         let (edge, row, wide) = (self.px(5.0), self.px(ROW), self.px(MENU_W));
         let place = self.beside(parts, opener, (wide, edge * 2 + row * rows.len() as i32));
         let line = |n: usize| {
@@ -386,8 +412,35 @@ impl Bar {
         on.fill(grown(r, -line, 0), round * self.scale - line as f32, BACK, 1.0);
     }
 
-    /// Draws it on what is there already. `over` is under the pointer.
-    pub(super) fn paint(&self, on: &mut Canvas, screen: RECT, look: Look, over: Option<Button>) {
+    /// What it says below while no menu is open.
+    pub(super) fn hint(look: Look, over: Option<Button>) -> &'static str {
+        over.map_or_else(|| next_step(look), Button::about)
+    }
+
+    /// The bar with nothing behind it, and the corner of that picture on the screen.
+    pub(super) fn alone(&mut self, screen: RECT, look: Look, over: Option<Button>, hint: &str) -> Result<(Canvas, POINT), String> {
+        let (all, bar) = (self.reach(screen), self.place(screen));
+        let size = (all.right - all.left, all.bottom - all.top);
+        let (mut dark, mut light) = (Canvas::new(size.0, size.1)?, Canvas::new(size.0, size.1)?);
+        light.pixels().fill(255);
+        // As if the screen began at the corner of the picture.
+        let from_there = RECT { left: screen.left - all.left, top: screen.top - all.top, right: screen.right - all.left, bottom: screen.bottom - all.top };
+        let before = self.at.replace((from_there, POINT { x: bar.left - all.left, y: bar.top - all.top }));
+        for on in [&mut dark, &mut light] {
+            self.paint(on, from_there, look, over, hint);
+        }
+        self.at = before;
+        // Where black and white shine through alike, that much is clear.
+        for (dark, light) in dark.pixels().chunks_exact_mut(4).zip(light.pixels().chunks_exact(4)) {
+            let clear = (0..3).map(|c| light[c].saturating_sub(dark[c])).max().unwrap_or(0);
+            dark[3] = 255 - clear;
+            (0..3).for_each(|c| dark[c] = dark[c].min(255 - clear));
+        }
+        Ok((dark, POINT { x: all.left, y: all.top }))
+    }
+
+    /// Draws it on what is there already. `over` is under the pointer, `hint` is written below.
+    pub(super) fn paint(&self, on: &mut Canvas, screen: RECT, look: Look, over: Option<Button>, hint: &str) {
         let parts = self.parts(screen);
         self.card(on, parts.whole, 13.0);
         for groove in &parts.grooves {
@@ -406,7 +459,7 @@ impl Bar {
                 }
                 let ink = if lit || button.is_chosen(look) { TEXT } else { MUTED };
                 if let Button::Wait(secs) = button {
-                    let words = format!("{secs} seconds");
+                    let words = seconds(secs);
                     on.write(&words, &self.font, RECT { left: place.left + self.px(12.0), ..place }, DT_LEFT | HOW, ink);
                 } else {
                     self.label(on, button, button.name(), place, ink, button.is_chosen(look));
@@ -414,14 +467,16 @@ impl Bar {
             }
             return;
         }
-        let words = over.map_or_else(|| next_step(look), Button::about);
-        let place = self.beside(&parts, parts.whole, (on.measure(words, &self.small).0 + self.px(24.0), self.px(HINT.1)));
+        if hint.is_empty() {
+            return;
+        }
+        let place = self.beside(&parts, parts.whole, (on.measure(hint, &self.small).0 + self.px(24.0), self.px(HINT.1)));
         self.card(on, place, 9.0);
-        on.write(words, &self.small, place, DT_CENTER | HOW, TEXT);
+        on.write(hint, &self.small, place, DT_CENTER | HOW, TEXT);
     }
 
     /// What lies behind a button. Gives the ink for what is written on it.
-    pub(super) fn back(&self, on: &mut Canvas, place: RECT, chosen: bool, lit: bool) -> Rgb {
+    fn back(&self, on: &mut Canvas, place: RECT, chosen: bool, lit: bool) -> Rgb {
         if !chosen && !lit {
             return MUTED;
         }
@@ -433,6 +488,10 @@ impl Bar {
         if button == Button::Grip {
             return on.write(icons::GRIP, &self.bold_icons, place, DT_CENTER | HOW, if lit { TEXT } else { MUTED });
         }
+        if button == Button::New {
+            on.fill(place, 9.0 * self.scale, if lit { LIME_LIT } else { LIME }, 1.0);
+            return self.label(on, button, button.name(), place, ON_LIME, false);
+        }
         let chosen = button.is_chosen(look);
         let ink = self.back(on, place, chosen, lit);
         if button.name().is_empty() {
@@ -441,25 +500,29 @@ impl Bar {
             return;
         }
         let shown = button.shown(look);
-        self.label(on, shown, shown.name(), place, ink, chosen);
+        if button == Button::Delay && look.wait > 0 {
+            self.label(on, button, &seconds(look.wait), place, TEXT, true);
+        } else {
+            self.label(on, shown, shown.name(), place, ink, chosen);
+        }
         if button.has_menu() {
             let right = place.right - self.px(INSET - 2.0);
             on.write(icons::CHEVRON_DOWN, &self.arrow, RECT { left: right - self.px(12.0), right, ..place }, DT_CENTER | HOW, ink);
         }
     }
 
-    pub(super) fn icon(&self, button: Button) -> (&'static str, &Font) {
+    fn icon(&self, button: Button) -> (&'static str, &Font) {
         let (icon, bold) = button.icon();
         (icon, if bold { &self.bold_icons } else { &self.icons })
     }
 
     /// Its icon and the word beside it.
-    pub(super) fn label(&self, on: &mut Canvas, button: Button, word: &str, place: RECT, ink: Rgb, chosen: bool) {
+    fn label(&self, on: &mut Canvas, button: Button, word: &str, place: RECT, ink: Rgb, chosen: bool) {
         let (icon, font) = self.icon(button);
-        let left = place.left + self.px(self.room.0);
+        let left = place.left + self.px(INSET);
         let there = RECT { left, right: left + self.px(ICON), ..place };
         on.write(icon, font, there, DT_CENTER | HOW, if chosen { LIME } else { ink });
-        let beside = RECT { left: there.right + self.px(self.room.1), ..place };
+        let beside = RECT { left: there.right + self.px(BESIDE), ..place };
         on.write(word, &self.font, beside, DT_LEFT | HOW, ink);
     }
 }
@@ -472,21 +535,39 @@ mod tests {
     fn everything_has_its_place() {
         let screen = RECT { left: 100, top: 50, right: 2020, bottom: 1130 };
         let within = |a: &RECT, b: &RECT| a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom;
-        for (scale, small) in [1.0, 1.25, 2.0].into_iter().flat_map(|s| [(s, false), (s, true)]) {
-            let bar = Bar::new(scale, small);
+        for (scale, small, tool) in [1.0, 1.25, 2.0].into_iter().flat_map(|s| [(s, false, false), (s, true, false), (s, false, true), (s, true, true)]) {
+            let bar = Bar::with(scale, small, tool);
             let parts = bar.parts(screen);
-            assert_eq!((parts.buttons.len(), parts.grooves.len()), if small { (5, 0) } else { (9, 2) });
+            let (buttons, grooves) = if small { (5, 0) } else { (9, 2) };
+            assert_eq!((parts.buttons.len(), parts.grooves.len()), (buttons + usize::from(tool), grooves));
             assert!(parts.buttons.windows(2).all(|b| b[0].1.right <= b[1].1.left));
             assert!(parts.buttons.iter().all(|(_, b)| within(b, &parts.whole)));
             let wide = parts.whole.right - parts.whole.left;
             assert!(wide as f32 <= (Bar::NEEDS - 20.0) * scale, "{wide} at {scale}");
             // The line below is never wider than the bar, so it is painted anew with it.
             let canvas = Canvas::new(1, 1).unwrap();
-            let looks = [Take::Photo, Take::Video, Take::Text].into_iter().flat_map(|take| [Shape::Area, Shape::Window, Shape::Screen].map(|shape| Look { take, shape, open: None }));
-            for words in FULL.iter().chain(&SMALL).copied().flatten().map(|b| b.about()).chain(looks.map(next_step)) {
+            let looks = [Take::Photo, Take::Video, Take::Text].into_iter().flat_map(|take| [Shape::Area, Shape::Window, Shape::Screen].map(|shape| Look { take, shape, open: None, wait: 0 }));
+            for words in FULL.iter().chain(SMALL).copied().flatten().map(|b| b.about()).chain(looks.map(next_step)) {
                 assert!(canvas.measure(words, &bar.small).0 + bar.px(24.0) <= wide, "{words} at {scale}");
             }
         }
+    }
+
+    #[test]
+    fn alone_it_looks_the_same() {
+        let screen = RECT { left: -1920, top: 100, right: 0, bottom: 1180 };
+        let look = Look { take: Take::Photo, shape: Shape::Area, open: Some(Menu::Kind), wait: 5 };
+        let mut bar = Bar::of_tool(1.0, true);
+        bar.move_to(screen, POINT { x: -900, y: 400 });
+        let (place, menu) = (bar.place(screen), bar.menu(&bar.parts(screen), Menu::Kind).0);
+        let (mut picture, corner) = bar.alone(screen, look, None, "").unwrap();
+        assert_eq!(bar.place(screen), place, "it is still there");
+        let wide = picture.whole().right;
+        let mut at = |x: i32, y: i32| <[u8; 4]>::try_from(&picture.pixels()[(((y - corner.y) * wide + x - corner.x) * 4) as usize..][..4]).unwrap();
+        let back = [BACK[2], BACK[1], BACK[0], 255];
+        assert_eq!((at(place.left + 40, place.top + 3), at(menu.left + 40, menu.top + 3)), (back, back));
+        assert_eq!(at(place.right - 5, place.bottom + 60), [0; 4], "the mouse goes through");
+        assert!((1..200).contains(&at((place.left + place.right) / 2, place.bottom + 4)[3]), "its shadow");
     }
 
     #[test]

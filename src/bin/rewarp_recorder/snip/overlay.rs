@@ -163,7 +163,7 @@ impl Overlay {
 
     /// What the bar shows.
     fn look(&self) -> Look {
-        Look { take: self.take, shape: self.choice.shape(), open: self.open }
+        Look { take: self.take, shape: self.choice.shape(), open: self.open, wait: 0 }
     }
 
     /// The pointer is here now.
@@ -229,7 +229,7 @@ impl Overlay {
             Button::Window => self.choice.set_shape(Shape::Window),
             Button::Screen => self.choice.set_shape(Shape::Screen),
             Button::Wait(secs) => self.later = Some(secs),
-            Button::Grip | Button::Kind | Button::Where | Button::Delay | Button::Close => {}
+            Button::Grip | Button::New | Button::Kind | Button::Where | Button::Delay | Button::Close => {}
         }
     }
 
@@ -351,7 +351,7 @@ impl Overlay {
     fn bar(&mut self) {
         let over = self.button();
         let look = self.look();
-        self.bar.paint(&mut self.ready, self.choice.screen(), look, over);
+        self.bar.paint(&mut self.ready, self.choice.screen(), look, over, Bar::hint(look, over));
     }
 
     fn pill_size(&self, words: &str) -> (i32, i32) {

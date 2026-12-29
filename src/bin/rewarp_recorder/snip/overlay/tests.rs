@@ -111,7 +111,7 @@ fn the_small_bar_has_the_same_choices_in_menus() {
     o.pick(Button::Screen);
     o.toggle(Menu::Kind);
     o.pick(Button::Video);
-    assert_eq!(o.look(), Look { take: Take::Video, shape: Shape::Screen, open: None });
+    assert_eq!(o.look(), Look { take: Take::Video, shape: Shape::Screen, open: None, wait: 0 });
     o.toggle(Menu::Delay);
     o.toggle(Menu::Delay);
     assert_eq!(o.open, None);
