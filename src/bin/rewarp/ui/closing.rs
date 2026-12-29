@@ -1,7 +1,7 @@
 //! When the window may close.
 
-use super::editor;
-use crate::state::RewarpUiState;
+use super::{editor, viewer};
+use crate::state::{Leaving, RewarpUiState};
 use eframe::egui::{self, ViewportCommand};
 use std::sync::atomic::Ordering;
 
@@ -19,6 +19,8 @@ struct Facts {
     close_clicked: bool,
     saving_edit: bool,
     allowed: bool,
+    /// The open clip has changes that were not saved.
+    changed_clip: bool,
     /// Clips the user wants in the cloud storage are on their way.
     uploading: bool,
     /// Something goes on without the window that the user should know about.
@@ -30,6 +32,7 @@ enum Step {
     Nothing,
     CloseNow,
     AskAboutEdit,
+    AskAboutClip,
     AskAboutUpload,
     ShowNotice,
 }
@@ -39,6 +42,8 @@ fn next_step(f: &Facts) -> Step {
         Step::CloseNow
     } else if f.close_clicked && f.saving_edit {
         Step::AskAboutEdit
+    } else if f.close_clicked && !f.allowed && f.changed_clip {
+        Step::AskAboutClip
     } else if f.close_clicked && !f.allowed && f.uploading {
         Step::AskAboutUpload
     } else if f.close_clicked && !f.allowed && f.worth_a_notice {
@@ -80,6 +85,11 @@ pub fn handle(ctx: &egui::Context, state: &mut RewarpUiState) -> Frame {
             editor::hold_close(ctx, state);
             come_to_front(ctx, &mut state.frame);
         }
+        Step::AskAboutClip => {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            state.viewer.ask_discard = Some(Leaving::Window);
+            come_to_front(ctx, &mut state.frame);
+        }
         step @ (Step::ShowNotice | Step::AskAboutUpload) => {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             state.frame.close_notice = true;
@@ -108,11 +118,13 @@ fn come_to_front(ctx: &egui::Context, frame: &mut crate::state::Frame) {
 
 fn facts(ctx: &egui::Context, state: &RewarpUiState) -> Facts {
     let snapshot = &state.snapshot;
+    let close_clicked = ctx.input(|i| i.viewport().close_requested());
     Facts {
         told_to_close: state.frame.quit.load(Ordering::Relaxed) || state.frame.close_now,
-        close_clicked: ctx.input(|i| i.viewport().close_requested()),
+        close_clicked,
         saving_edit: state.editor_save.is_some(),
         allowed: state.frame.may_close,
+        changed_clip: close_clicked && viewer::has_unsaved_edits(state),
         uploading: state.uploads.asked_for() > 0,
         worth_a_notice: state.link.works()
             && (snapshot.capture.wanted || snapshot.recording.on)
@@ -134,6 +146,7 @@ mod tests {
         close_clicked: false,
         saving_edit: false,
         allowed: false,
+        changed_clip: false,
         uploading: false,
         worth_a_notice: true,
     };
@@ -170,6 +183,10 @@ mod tests {
         assert_eq!(next_step(&Facts { worth_a_notice: false, ..uploading }), Step::AskAboutUpload);
         assert_eq!(next_step(&Facts { allowed: true, ..uploading }), Step::Nothing);
         assert_eq!(next_step(&Facts { told_to_close: true, ..uploading }), Step::CloseNow, "a game starts: it goes on later");
+        let changed = Facts { changed_clip: true, ..uploading };
+        assert_eq!(next_step(&changed), Step::AskAboutClip, "one question after the other");
+        assert_eq!(next_step(&Facts { allowed: true, ..changed }), Step::Nothing);
+        assert_eq!(next_step(&Facts { told_to_close: true, ..changed }), Step::CloseNow);
         // An edit being saved comes first, even when closing was allowed.
         let saving = Facts { saving_edit: true, allowed: true, told_to_close: true, ..uploading };
         assert_eq!(next_step(&saving), Step::AskAboutEdit);

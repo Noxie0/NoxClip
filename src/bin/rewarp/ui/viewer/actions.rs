@@ -37,8 +37,7 @@ impl Action {
 /// Closes the viewer, or asks first when edits would be lost. True = closed.
 pub(super) fn request_close(state: &mut RewarpUiState, f: &ViewerFrame) -> bool {
     if f.has_unsaved_edits {
-        state.viewer.ask_discard = true;
-        state.viewer.open_next = None;
+        state.viewer.ask_discard = Some(Leaving::Clip);
         return false;
     }
     state.close_clip_modal();
@@ -52,8 +51,7 @@ pub(super) fn request_open(state: &mut RewarpUiState, f: &ViewerFrame, id: i64) 
         return false;
     }
     if f.has_unsaved_edits {
-        state.viewer.ask_discard = true;
-        state.viewer.open_next = Some(id);
+        state.viewer.ask_discard = Some(Leaving::ForClip(id));
         return false;
     }
     open_other_clip(f.ctx, state, id, f.now_secs)

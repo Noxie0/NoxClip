@@ -38,7 +38,7 @@ pub(crate) use viewer::swap::ClipSwap;
 // The viewer, `toast` and `window_edges` start with `use super::*` and take
 // these names from here.
 use crate::art::{paint_empty_thumb_surface, paint_rounded_image};
-use crate::state::RewarpUiState;
+use crate::state::{Leaving, RewarpUiState};
 use eframe::egui::{
     self, Align, Color32, CursorIcon, FontId, Id, Key, Layout, Margin, Order, Pos2, Rect, Response,
     RichText, Rounding, Sense, Shadow, Stroke, TextureOptions, Ui, Vec2, ViewportCommand,

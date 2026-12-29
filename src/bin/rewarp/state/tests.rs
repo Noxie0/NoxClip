@@ -620,14 +620,14 @@ fn opening_a_clip_starts_fresh() {
     assert_eq!(state.viewer.trim.to, 0.5);
     assert_eq!(state.open_clip_marks(), [Mark::plain(1500)]);
     state.viewer.muted_tracks = vec![0, 3];
-    state.viewer.ask_discard = true;
+    state.viewer.ask_discard = Some(Leaving::Clip);
     state.reset_viewer_for(&second, 6.0);
     assert_eq!((state.viewer.opened_at, state.viewer.clip_since), (5.0, 6.0));
     assert_eq!(
         (state.viewer.trim.to, state.viewer.title.text.as_str()),
         (8.0, "Clip 2")
     );
-    assert!(state.viewer.muted_tracks.is_empty() && !state.viewer.ask_discard);
+    assert!(state.viewer.muted_tracks.is_empty() && state.viewer.ask_discard.is_none());
     state.viewer.clip = None;
     assert!(state.open_clip_marks().is_empty());
 }

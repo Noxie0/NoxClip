@@ -23,6 +23,17 @@ impl Viewer {
         self.frame(vec![button(at, true)]);
         self.asks(vec![button(at, false)], wanted)
     }
+
+    /// True if the window closes, false if it stays and asks something.
+    fn closes_with_the_window(&mut self) -> bool {
+        self.now += 0.1;
+        let mut raw = RawInput { screen_rect: Some(SCREEN), time: Some(self.now), ..Default::default() };
+        raw.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+        let state = &mut self.state;
+        let out = self.ctx.run(raw, |ctx| render_app(ctx, state));
+        (0..4).for_each(|_| self.frame(vec![]));
+        !out.viewport_output.values().any(|v| v.commands.contains(&ViewportCommand::CancelClose))
+    }
 }
 
 #[test]
@@ -62,10 +73,27 @@ fn back_closes_or_asks_first() {
     v.trim();
     v.click(back);
     assert_eq!(v.open_id(), Some(2));
-    assert!(v.state.viewer.ask_discard);
+    assert_eq!(v.state.viewer.ask_discard, Some(Leaving::Clip));
     let mut v = Viewer::new();
     v.click(back);
     assert_eq!(v.open_id(), None);
+}
+
+#[test]
+fn the_window_asks_before_it_closes_with_an_unsaved_trim() {
+    let mut v = Viewer::new();
+    assert!(v.closes_with_the_window(), "nothing was changed");
+    v.trim();
+    assert!(!v.closes_with_the_window());
+    v.click(v.find("Keep editing").expect("the question"));
+    v.frame(vec![]);
+    assert_eq!((v.open_id(), v.state.viewer.trim.from), (Some(2), 3.0));
+    assert!(v.find("Keep editing").is_none());
+    assert!(!v.closes_with_the_window(), "asks again");
+    let discard = v.find("Discard").expect("the button");
+    assert!(v.click_asks(discard, &ViewportCommand::Close));
+    assert_eq!(v.open_id(), None);
+    assert!(v.closes_with_the_window());
 }
 
 #[test]

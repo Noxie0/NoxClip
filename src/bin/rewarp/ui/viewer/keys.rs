@@ -105,7 +105,7 @@ fn escape(state: &mut RewarpUiState, f: &ViewerFrame, typing: bool) -> Next {
     }
     consume(f.ctx, Key::Escape);
     if f.modal_blocked {
-        state.viewer.ask_discard = false;
+        state.viewer.ask_discard = None;
         state.viewer.trim.ask_replace = None;
         state.pages.forever = None;
     } else if state.viewer.fullscreen {

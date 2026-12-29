@@ -123,10 +123,17 @@ pub struct Viewer {
     pub scrub: crate::ui::ScrubView,
     pub swap: Option<crate::ui::ClipSwap>,
     pub compress_open: bool,
-    /// Asks whether unsaved changes may go.
-    pub ask_discard: bool,
-    /// The clip to open once they are gone.
-    pub open_next: Option<i64>,
+    /// Asks whether unsaved changes may go, because of this.
+    pub ask_discard: Option<Leaving>,
+}
+
+/// What was wanted while the open clip has unsaved changes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Leaving {
+    Clip,
+    /// For this clip.
+    ForClip(i64),
+    Window,
 }
 
 /// The part of the clip to keep, in seconds.
