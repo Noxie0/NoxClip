@@ -66,6 +66,13 @@ fn a_clicked_window_waits_for_a_second_click() {
     // Not while the button is down for the second time.
     o.clicked.as_mut().unwrap().twice = true;
     assert_eq!(o.clicked_once(), None);
+    // A click somewhere else is not the second one: the window it is.
+    for (at, twice) in [(there, true), (POINT { x: 190, y: 212 }, true), (POINT { x: 200, y: 260 }, false), (POINT { x: 20, y: 200 }, false)] {
+        let mut o = over_a_window();
+        click(&mut o, there);
+        assert_eq!(o.press_again(at), (!twice).then_some(WINDOW));
+        assert_eq!(o.clicked.unwrap().twice, twice);
+    }
     // Nothing to wait for: the screen itself, a drawn area, and where windows or screens are chosen.
     let mut o = over_a_window();
     let whole = o.ready.whole();

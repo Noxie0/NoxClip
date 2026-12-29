@@ -40,6 +40,8 @@ const TEXT: [u8; 3] = [236, 236, 239];
 /// Where an area can be drawn, a window that was clicked waits so long for a second click,
 /// which takes the whole screen. Windows allows half a second, which is long for a picture.
 const SECOND_CLICK: Duration = Duration::from_millis(250);
+/// The second click is not farther away than this, in points.
+const SAME_PLACE: f32 = 16.0;
 /// Nobody sees that the bar is still there meanwhile, but the mouse does not go through.
 const UNSEEN: u8 = 1;
 
@@ -72,6 +74,7 @@ struct Held {
 /// A window was clicked, but its whole screen may be meant.
 struct Clicked {
     window: RECT,
+    at: POINT,
     when: Instant,
     /// The button is down again.
     twice: bool,
@@ -207,8 +210,17 @@ impl Overlay {
         if drawn || self.choice.shape() != Shape::Area || taken == self.choice.screen() {
             return Some(taken);
         }
-        self.clicked = Some(Clicked { window: taken, when: Instant::now(), twice: false });
+        self.clicked = Some(Clicked { window: taken, at, when: Instant::now(), twice: false });
         None
+    }
+
+    /// The button goes down while a clicked window waits. Gives that window if this click is
+    /// somewhere else: then it is not the second one of two.
+    fn press_again(&mut self, at: POINT) -> Option<RECT> {
+        let far = self.px(SAME_PLACE);
+        let clicked = self.clicked.as_mut()?;
+        clicked.twice = (at.x - clicked.at.x).abs() <= far && (at.y - clicked.at.y).abs() <= far;
+        (!clicked.twice).then_some(clicked.window)
     }
 
     /// The window that was clicked, once it is clear that no second click comes.
@@ -563,11 +575,10 @@ fn is_clicked() -> bool {
 }
 
 fn press(hwnd: HWND, at: POINT) {
-    let again = OPEN.with_borrow_mut(|open| open.as_mut()?.clicked.as_mut().map(|c| c.twice = true));
-    if again.is_some() {
+    if is_clicked() {
         // SAFETY: the window belongs to this thread, and has to know when the button goes up.
         unsafe { SetCapture(hwnd) };
-        return;
+        return choose(OPEN.with_borrow_mut(|open| open.as_mut()?.press_again(at)));
     }
     change(hwnd, |o| o.point(at));
     let (on_bar, menu) = OPEN.with_borrow(|open| open.as_ref().map_or((false, false), |o| (o.on_bar(), o.open.is_some())));
