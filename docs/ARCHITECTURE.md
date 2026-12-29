@@ -61,6 +61,7 @@ Shared by all three binaries.
 | `remuxer::edit` | Trims, cuts and mutes of an existing MP4 without encoding it again. When a piece begins between two key frames (`pieces`), only the pictures up to the next one are made again, by the recorder's encoder (`capture::remake`); `decoder_setup` checks that both fit together. Before changing how files are written, run the `fingerprint` test and compare its output afterwards. |
 | `remuxer::mkv_read` | Reads an MKV into the same track table as an MP4, so probes and lossless edits take both. |
 | `remuxer::pcm`, `aac`, `sound` | Lining up captured audio; AAC encoding; mixing and writing the tracks piece by piece. |
+| `remuxer::sound_group` | The mix and the separate tracks are one group of alternatives in the file, with only the mix switched on; without it iPhones play two of them at once. Mends clips from before 2.6, called by `upkeep`. |
 | `player` | Video playback for the clip viewer, editor and previews. Public API re-exported from `player/mod.rs`. |
 | `player::decoder`, `worker` | `VideoDecoder`, the UI's handle, and the playback thread behind it (clock, A/V sync, seeking; its sound in `worker/sound`). |
 | `player::video_reader`, `blitter` | Reads a clip's pictures, on the GPU or (`open_cpu`, for thumbnails) on the CPU; scaling on the GPU and zero-copy frames. |
@@ -95,6 +96,8 @@ Shared by all three binaries.
 | `cloud` + `cloud/` | The user's own S3 storage. `address` finds bucket and host in what was typed, `sign` signs requests and links (AWS Signature V4), `storage` checks a storage and puts its answers into plain words (`Problem`), `upload` sends a clip, a big one in parts, so that a bad line only costs one of them, `secret` keeps the secret key in Windows' Credential Manager. The key and signed links never go into the settings, the log or a report. |
 | `auto_clip` | All builds understand existing marks and montages. With `auto-clips`, highlights (kill, multikill, ace, round won) from League's Live Client Data (`league`, read with WinHTTP in `live_client`) and Valve's Game State Integration (`gsi`; its cfg file in the game, `gsi_files`); `Combiner` makes one clip of a multikill. |
 | `store` | What is different in the version from the Microsoft Store. Packed by `tools/store.ps1`. |
+| `report` + `report/` | "Report a problem": the log with a few facts about the PC in front (`pc`), and without names, paths, devices and addresses (`private`). |
+| `crash` | Writes into the log what a program died of, with the file it happened in: mostly the graphics driver. |
 | `updater`, `discord_rpc`, `log`, `app_icon` | Update checks, Discord status, logging, icons. |
 
 ## The window (`src/bin/rewarp/`)
