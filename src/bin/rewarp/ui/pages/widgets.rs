@@ -488,9 +488,9 @@ pub(crate) fn segmented_in<T: Copy + PartialEq>(ui: &mut Ui, rect: Rect, id_salt
     picked
 }
 
-/// Width of the strip a page's scroll bar sits in, on the far right of the
-/// page (see the scroll style in `shell`).
-pub(super) const SCROLL_GUTTER: f32 = 12.0;
+/// What stays free between the content and the right edge of the page. The
+/// scroll bar sits at the far end of it (see the scroll style in `shell`).
+pub(super) const SCROLL_GUTTER: f32 = 18.0;
 
 /// A page that scrolls. The strip for the scroll bar is always kept free, so
 /// nothing changes width when the page gets long enough to need the bar.

@@ -81,9 +81,9 @@ pub(in crate::ui) fn render_shell(
             ui.painter().rect_filled(frame, Rounding::same(radius::LG), color::BG);
             let content = Rect::from_min_max(
                 Pos2::new(frame.left() + space::XXL + 4.0, frame.top() + space::XL),
-                // The scroll bar sits in the right margin, near the window edge,
+                // The scroll bar sits in the right margin, at the edge of the page,
                 // not over the content (headers use `widgets::above_scroll`).
-                Pos2::new(frame.right() - 6.0, frame.bottom()),
+                Pos2::new(frame.right(), frame.bottom()),
             );
             let mut c = ui.new_child(
                 egui::UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)),
