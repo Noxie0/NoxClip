@@ -148,6 +148,8 @@ fn footer(ui: &mut Ui, state: &mut RewarpUiState, step: usize, now_secs: f64) {
             finish(state, now_secs);
         } else {
             go_to(state, step + 1);
+            // Or a double-click would leave out a step.
+            crate::ui::second_click::next_one(ui.ctx());
         }
     }
     if step > 0 && ui.add(Button::secondary(tr_ui("Back"))).clicked() {

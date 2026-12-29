@@ -28,6 +28,8 @@ Cloud storage, custom frame rates and a snipping tool.
 - Recording split into several videos when a game changes its resolution
 - Desktop recorded for 15 seconds after the game closes
 - Clips lost when Windows shuts down while they are saved
+- Two clips deleted by a double-click on Delete
+- Clips in folders missing from search in Library
 - Instant replay turning itself back on after a restart
 - Hotkeys triggering while you change them in Settings
 - Crash when you crop a screenshot

@@ -34,7 +34,7 @@ pub use parts::*;
 pub use player::Player;
 pub use uploads::{Mark as CloudMark, Uploads, UPLOADING};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NavTab {
     Home,
     AllClips,
@@ -105,7 +105,7 @@ impl SortOrder {
 }
 
 /// The `Debug` names are matched against a developer switch: do not rename.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsCategory {
     Capture,
     Clipping,

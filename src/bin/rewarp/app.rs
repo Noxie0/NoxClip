@@ -339,6 +339,7 @@ impl eframe::App for App {
         } else {
             self.let_go.look(ctx, raw);
         }
+        ui::second_click::leave_out(ctx, raw);
         if self.dev_log {
             let line = format!(
                 "screen {:?}, {} pixels per point, client {:?}",

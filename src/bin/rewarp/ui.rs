@@ -9,6 +9,7 @@ pub mod go_to;
 pub mod let_go;
 pub(crate) mod photo;
 mod scrub_pictures;
+pub mod second_click;
 mod small_pictures;
 mod toast;
 mod viewer;
@@ -73,11 +74,14 @@ pub fn render_app(ctx: &egui::Context, state: &mut RewarpUiState) {
     }
     state.ensure_app_icon(ctx);
 
-    let setup = Layers::of(state).setup;
+    let (setup, before) = (Layers::of(state).setup, layers::shown(state));
     draw_pages(ctx, state, now, setup);
     draw_on_top(ctx, state, now, setup);
     if setup {
         pages::render_setup(ctx, state, now);
+    }
+    if layers::shown(state) != before {
+        second_click::new_page(ctx);
     }
     hotkey_capture::listen(ctx, state.settings.rebind.is_some());
     keys::remember_typing(ctx);

@@ -1,11 +1,13 @@
 //! What is open right now, and what follows from it.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use crate::state::RewarpUiState;
 
 /// The viewer's picture has faded in completely after this time.
 const VIEWER_FADE_SECS: f64 = 0.22;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Hash)]
 pub struct Layers {
     pub viewer: bool,
     pub editor: bool,
@@ -65,6 +67,16 @@ fn setup_wanted(state: &RewarpUiState) -> bool {
     !state.snapshot.config.app.welcomed || state.first_run.again
 }
 
+/// Stands for what fills the window. Another number: another page, or something
+/// else is open over it.
+pub fn shown(state: &RewarpUiState) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    let settings = &state.settings;
+    (state.browsing.page, &state.pages.view, settings.category, settings.tab, &settings.open_profile).hash(&mut hasher);
+    (Layers::of(state), state.viewer.fullscreen).hash(&mut hasher);
+    hasher.finish()
+}
+
 pub fn viewer_is_opaque(state: &RewarpUiState, now: f64) -> bool {
     let faded_in =
         state.viewer.backdrop.is_some() && now - state.viewer.opened_at >= VIEWER_FADE_SECS;
@@ -110,6 +122,29 @@ mod tests {
         state.snapshot.config.app.welcomed = true;
         let open = Layers::of(&state);
         assert!(!open.setup && !open.block_shell(&state));
+    }
+
+    #[test]
+    fn another_page_or_window_is_noticed_but_not_another_clip() {
+        use crate::state::NavTab;
+        use crate::ui::pages::LibraryView;
+        let mut state = RewarpUiState::for_tests();
+        let mut last = shown(&state);
+        assert_eq!(shown(&state), last);
+        let changes: [fn(&mut RewarpUiState); 6] = [
+            |s| s.navigate(NavTab::AllClips),
+            |s| s.pages.view = LibraryView::Folder("Aces".into()),
+            |s| s.pages.view = LibraryView::Folder("Aces/Best".into()),
+            |s| s.navigate(NavTab::Settings),
+            |s| s.settings.open_profile = Some("VALORANT".into()),
+            |s| s.viewer.clip = Some(1),
+        ];
+        for change in changes {
+            change(&mut state);
+            assert_ne!(std::mem::replace(&mut last, shown(&state)), last);
+        }
+        state.viewer.clip = Some(2);
+        assert_eq!(shown(&state), last);
     }
 
     #[test]
