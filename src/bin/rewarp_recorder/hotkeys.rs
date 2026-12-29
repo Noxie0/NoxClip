@@ -233,6 +233,7 @@ fn run(action: Hotkey, core: &'static Arc<Mutex<DaemonCore>>, at: i64) {
             g.save_settings();
         }),
         Hotkey::Benchmark => benchmark::key_pressed(core),
+        Hotkey::MoveOverlay => overlay_mover::key_pressed(core),
         // Held, not pressed; see the gate of the microphone.
         Hotkey::PushToTalk => {}
     }
@@ -319,6 +320,7 @@ mod tests {
             &mut cfg.keys.overlay,
             &mut cfg.keys.overlay_mode,
             &mut cfg.keys.benchmark,
+            &mut cfg.keys.move_overlay,
         ] {
             *other = "None".to_owned();
         }

@@ -35,6 +35,7 @@ keeps running if the daemon restarts.
 | `tray`, `menu`, `window` | The tray icon and its menu, and opening the Rewarp window on click. A second launch brings the existing window forward if Windows allows it. |
 | `hardware`, `discord` | Encoder checks, Discord status. |
 | `stats_overlay` | The panel over a game with frame rate and usage, from `stats`. |
+| `overlay_mover` | The key for moving that panel in the game: an unseen window over the game takes the mouse, the panels are those of `stats_overlay`. |
 | `benchmark` | Collects every frame time of a game between two presses of the key and saves them with `stats::benchmark`, for the FPS page. `sensors` reads the helper for it and the overlay. |
 | `auto_clips` | Automatic clips, only built with Cargo feature `auto-clips`: asks League for its events, takes the game state CS2 and Dota 2 post to `127.0.0.1:3721`, and saves a clip after a kill. |
 | `crash` | Starts the recorder again when all of it crashes; single threads are restarted by `supervised` in `main`. |

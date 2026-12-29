@@ -17,6 +17,7 @@ mod health;
 mod hotkeys;
 mod lifecycle;
 mod menu;
+mod overlay_mover;
 mod recording;
 mod requests;
 mod saving;

@@ -10,7 +10,7 @@ mod filming;
 mod last;
 mod overlay;
 mod popup;
-mod sheet;
+pub(super) mod sheet;
 mod waiting;
 
 use std::mem::size_of;

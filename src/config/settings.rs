@@ -157,6 +157,7 @@ group! {
         overlay: String = NO_HOTKEY.to_owned(),
         overlay_mode: String = NO_HOTKEY.to_owned(),
         benchmark: String = "Ctrl+F10".to_owned(),
+        move_overlay: String = "Ctrl+F11".to_owned(),
     }
 }
 
@@ -176,6 +177,7 @@ impl std::ops::Index<Hotkey> for Hotkeys {
             Hotkey::Overlay => &self.overlay,
             Hotkey::OverlayMode => &self.overlay_mode,
             Hotkey::Benchmark => &self.benchmark,
+            Hotkey::MoveOverlay => &self.move_overlay,
         }
     }
 }
@@ -194,6 +196,7 @@ impl Hotkeys {
             Hotkey::Overlay => &mut self.overlay,
             Hotkey::OverlayMode => &mut self.overlay_mode,
             Hotkey::Benchmark => &mut self.benchmark,
+            Hotkey::MoveOverlay => &mut self.move_overlay,
         };
         *place = keys;
     }
@@ -376,6 +379,14 @@ impl OverlaySpots {
     /// All of the room. Finer than a pixel of a large screen.
     pub const WHOLE: u32 = 10_000;
 
+    /// The spot of a panel that is `at` from the corner of the game. `room`: what
+    /// is left beside it and above it.
+    pub fn spot(at: [f32; 2], room: [f32; 2]) -> [u32; 2] {
+        let whole = Self::WHOLE as f32;
+        let part = |at: f32, room: f32| if room > 0.0 { (at / room * whole).clamp(0.0, whole).round() as u32 } else { 0 };
+        [part(at[0], room[0]), part(at[1], room[1])]
+    }
+
     pub fn of(&self, mode: OverlayMode) -> Option<[u32; 2]> {
         match mode {
             OverlayMode::Simple => self.simple,
@@ -516,6 +527,14 @@ mod tests {
         assert_eq!(press(), (true, OverlayMode::Simple));
         assert_eq!(press(), (true, OverlayMode::Advanced));
         assert_eq!(press(), (true, OverlayMode::Expanded));
+    }
+
+    #[test]
+    fn a_hand_can_put_the_overlay_anywhere() {
+        let room = [400.0, 200.0];
+        assert_eq!(OverlaySpots::spot([100.0, 200.0], room), [2_500, 10_000]);
+        assert_eq!(OverlaySpots::spot([-50.0, 900.0], room), [0, 10_000], "not out of the game");
+        assert_eq!(OverlaySpots::spot([5.0, 5.0], [0.0, -10.0]), [0, 0], "no room at all");
     }
 
     #[test]

@@ -79,6 +79,10 @@ Turn it on in **Settings → Overlay**. It is over your game but not in your cli
 | Expanded | Also average FPS, 1% and 0.1% lows, frame times with a graph, clocks, power, fan, busiest core, memory of the game, network, resolution and time |
 | Custom | What you tick under **Settings → Overlay → Custom**: any of these, in your order, each with its own size and color, with or without its name |
 
+<kbd>Ctrl</kbd> + <kbd>F11</kbd> in a game lets you drag the overlay to its place while you see the game. **Show other
+modes** shows the boxes of the other modes faintly, and the overlay snaps to their edges. The game is not in front
+meanwhile, so some games pause or go silent. <kbd>Esc</kbd>, **Done** or the same key goes back to the game.
+
 In **Settings → Hotkeys** you can set a key that shows or hides it, and one that goes to the next mode.
 Games under **Excluded games** on the overlay page never get the overlay.
 
@@ -107,6 +111,7 @@ each mode.
 | <kbd>F7</kbd> | Open the snipping tool |
 | <kbd>Ctrl</kbd> + <kbd>F7</kbd> | Screenshot of the whole screen |
 | <kbd>Ctrl</kbd> + <kbd>M</kbd> | Microphone on or off |
+| <kbd>Ctrl</kbd> + <kbd>F11</kbd> | Move the overlay in your game |
 
 These are the defaults. Change them in **Settings → Hotkeys**.
 

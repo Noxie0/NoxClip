@@ -198,15 +198,17 @@ impl Shown {
     }
 }
 
-struct Window {
+pub(super) struct Window {
     hwnd: HWND,
+    /// Of all of it, 255 = as the settings say.
+    opacity: u8,
     picture: Option<Picture>,
     look: OverlayLook,
     at: Option<POINT>,
 }
 
 impl Window {
-    fn open() -> windows::core::Result<Self> {
+    pub(super) fn open() -> windows::core::Result<Self> {
         // SAFETY: constant texts, and a window procedure that lives as long as
         // the program. The window belongs to this thread, like `self`.
         unsafe {
@@ -218,12 +220,17 @@ impl Window {
             let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
             let hwnd = CreateWindowExW(style, class, w!("NoxClip"), WS_POPUP, 0, 0, 1, 1, None, None, instance, None)?;
             let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-            Ok(Self { hwnd, picture: None, look: OverlayLook::default(), at: None })
+            Ok(Self { hwnd, opacity: u8::MAX, picture: None, look: OverlayLook::default(), at: None })
         }
     }
 
+    /// From the next [`Window::show`] on, which also puts it above the others.
+    pub(super) fn set_opacity(&mut self, opacity: u8) {
+        (self.opacity, self.at) = (opacity, None);
+    }
+
     /// `changed`: there are new values.
-    fn show(&mut self, game: isize, settings: &OverlaySettings, rows: &[Row], changed: bool) {
+    pub(super) fn show(&mut self, game: isize, settings: &OverlaySettings, rows: &[Row], changed: bool) {
         self.answer_messages();
         let game = HWND(game as *mut _);
         let Some((area, scale)) = area_of(game) else { return };
@@ -246,7 +253,7 @@ impl Window {
         }
         self.at = Some(at);
         let (cx, cy) = picture.size();
-        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: self.opacity, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
         // SAFETY: the picture and all numbers outlive the calls.
         unsafe {
             let (size, from) = (SIZE { cx, cy }, POINT::default());
@@ -259,7 +266,7 @@ impl Window {
         }
     }
 
-    fn hide(&mut self) {
+    pub(super) fn hide(&mut self) {
         self.answer_messages();
         self.at = None;
         // SAFETY: the window belongs to this thread.
@@ -292,7 +299,7 @@ pub(super) fn size_of(game: isize) -> Option<(u32, u32)> {
 
 /// Where the picture of a game is among all screens, and how large its screen
 /// draws things.
-fn area_of(game: HWND) -> Option<(RECT, f32)> {
+pub(super) fn area_of(game: HWND) -> Option<(RECT, f32)> {
     let (mut size, mut corner) = (RECT::default(), POINT::default());
     // SAFETY: the out parameters outlive the calls; a stale handle fails.
     let dpi = unsafe {

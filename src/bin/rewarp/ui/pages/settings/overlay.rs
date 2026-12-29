@@ -100,6 +100,8 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         divider(ui);
         hotkey_row(ui, state, Hotkey::OverlayMode);
         divider(ui);
+        hotkey_row(ui, state, Hotkey::MoveOverlay);
+        divider(ui);
         let mode = state.snapshot.config.overlay.mode;
         let about = match mode {
             OverlayMode::Simple => "Only the frame rate.",

@@ -339,11 +339,17 @@ pub fn room_for(mode: OverlayMode, rows: &[Row]) -> (f32, f32) {
     (width, rows.iter().map(Row::height).sum::<f32>() + PAD * 1.4)
 }
 
+/// How large a [`Picture`] with that room is.
+pub fn size_in_pixels(room: (f32, f32), scale: f32) -> (i32, i32) {
+    let px = |points: f32| (points * scale).round() as i32;
+    (px(room.0), px(room.1))
+}
+
 impl Picture {
     /// `scale`: pixels for each point.
     pub fn new(room: (f32, f32), scale: f32) -> Result<Self, String> {
-        let px = |points: f32| (points * scale).round() as i32;
-        Ok(Self { canvas: Canvas::new(px(room.0), px(room.1))?, fonts: Vec::new(), scale, room })
+        let (width, height) = size_in_pixels(room, scale);
+        Ok(Self { canvas: Canvas::new(width, height)?, fonts: Vec::new(), scale, room })
     }
 
     pub fn fits(&self, room: (f32, f32), scale: f32) -> bool {

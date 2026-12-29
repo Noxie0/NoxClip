@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const SHADOW: f32 = 22.0;
 const DARKEST: f32 = 0.42;
 
-pub(super) struct Sheet {
+pub(crate) struct Sheet {
     /// With the shadow around it, ready for Windows.
     ready: Canvas,
     pub(super) margin: i32,
@@ -29,7 +29,7 @@ pub(super) struct Sheet {
 }
 
 impl Sheet {
-    pub(super) fn new(width: i32, height: i32, round: f32, scale: f32) -> Result<Self, String> {
+    pub(crate) fn new(width: i32, height: i32, round: f32, scale: f32) -> Result<Self, String> {
         let margin = (SHADOW * scale).round() as i32;
         let ready = Canvas::new(width + margin * 2, height + margin * 2)?;
         let (full_w, full_h) = (width + margin * 2, height + margin * 2);
@@ -54,7 +54,7 @@ impl Sheet {
     }
 
     /// Takes over what the window is to show.
-    pub(super) fn take(&mut self, from: &mut Canvas) {
+    pub(crate) fn take(&mut self, from: &mut Canvas) {
         let (inner, all) = (from.whole(), self.ready.whole());
         let (margin, cover) = (self.margin, &self.cover);
         let from = from.pixels();
@@ -71,7 +71,7 @@ impl Sheet {
     }
 
     /// Shows it with the window's own corner at `at`.
-    pub(super) fn show(&self, hwnd: HWND, at: POINT, opacity: f32) {
+    pub(crate) fn show(&self, hwnd: HWND, at: POINT, opacity: f32) {
         let all = self.ready.whole();
         let place = POINT { x: at.x - self.margin, y: at.y - self.margin };
         let size = SIZE { cx: all.right, cy: all.bottom };
@@ -95,7 +95,7 @@ impl Sheet {
 
 /// A window for sheets: on top, without the keyboard, not in recordings. Its
 /// size comes with the first [`Sheet::show`].
-pub(super) fn open(class: PCWSTR, on_message: WNDPROC) -> windows::core::Result<HWND> {
+pub(crate) fn open(class: PCWSTR, on_message: WNDPROC) -> windows::core::Result<HWND> {
     // SAFETY: the class name is constant, and the window procedure lives as
     // long as the program.
     unsafe {
@@ -120,7 +120,7 @@ pub(super) fn open(class: PCWSTR, on_message: WNDPROC) -> windows::core::Result<
 
 /// Windows hides the taskbar for windows that look like a program in full
 /// screen. This tells it that ours is none.
-pub(super) fn leave_taskbar(hwnd: HWND) {
+pub(crate) fn leave_taskbar(hwnd: HWND) {
     // SAFETY: a constant name and a value that is no pointer.
     let _ = unsafe { SetPropW(hwnd, windows::core::w!("NonRudeHWND"), HANDLE(1 as *mut _)) };
 }

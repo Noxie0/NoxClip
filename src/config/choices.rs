@@ -178,5 +178,6 @@ choices! {
         Overlay = "Show or hide the overlay",
         OverlayMode = "Next overlay mode",
         Benchmark = "Start or stop benchmark",
+        MoveOverlay = "Move overlay in the game",
     }
 }

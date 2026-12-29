@@ -241,7 +241,8 @@ pub(super) fn panel(ui: &Ui, name: &str, stage: Rect, overlay: &mut OverlaySetti
         }
         if resp.dragged() {
             let held = ui.data(|d| d.get_temp::<Vec2>(held_id)).unwrap_or_default();
-            let spot = parts_of(pointer - held - stage.min, stage.size() - panel.size());
+            let (at, room) = (pointer - held - stage.min, stage.size() - panel.size());
+            let spot = OverlaySpots::spot(at.into(), room.into());
             overlay.spots.set(overlay.mode, spot);
         }
     }
@@ -250,24 +251,9 @@ pub(super) fn panel(ui: &Ui, name: &str, stage: Rect, overlay: &mut OverlaySetti
     Some((panel, held))
 }
 
-/// Which part of the room that is left that is, see [`OverlaySpots::WHOLE`].
-fn parts_of(at: Vec2, room: Vec2) -> [u32; 2] {
-    let whole = OverlaySpots::WHOLE as f32;
-    let part = |at: f32, room: f32| if room > 0.0 { (at / room * whole).clamp(0.0, whole).round() as u32 } else { 0 };
-    [part(at.x, room.x), part(at.y, room.y)]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_hand_can_put_it_anywhere() {
-        let room = Vec2::new(400.0, 200.0);
-        assert_eq!(parts_of(Vec2::new(100.0, 200.0), room), [2_500, 10_000]);
-        assert_eq!(parts_of(Vec2::new(-50.0, 900.0), room), [0, 10_000], "not out of the game");
-        assert_eq!(parts_of(Vec2::new(5.0, 5.0), Vec2::new(0.0, -10.0)), [0, 0], "no room at all");
-    }
 
     #[test]
     fn the_example_stays_in_sight() {

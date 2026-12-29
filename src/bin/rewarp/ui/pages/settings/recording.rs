@@ -460,7 +460,7 @@ const HOTKEYS: [(&str, &[Hotkey]); 5] = [
     ("Clips", &[Hotkey::SaveClip, Hotkey::Replay]),
     ("Recording", &[Hotkey::Record, Hotkey::Bookmark, Hotkey::Microphone]),
     ("Screenshots", &[Hotkey::Screenshot, Hotkey::QuickScreenshot]),
-    ("Overlay", &[Hotkey::Overlay, Hotkey::OverlayMode]),
+    ("Overlay", &[Hotkey::Overlay, Hotkey::OverlayMode, Hotkey::MoveOverlay]),
     ("FPS", &[Hotkey::Benchmark]),
 ];
 
@@ -490,6 +490,7 @@ pub(super) fn hotkey_row(ui: &mut Ui, state: &mut RewarpUiState, target: Hotkey)
         Hotkey::Overlay => "Frame rate and usage over your game.",
         Hotkey::OverlayMode => "Simple, Advanced, Expanded, Custom, and around again.",
         Hotkey::Benchmark => "Measures the game you are in until you press it again.",
+        Hotkey::MoveOverlay => "Drag it to its place while you see your game.",
         Hotkey::PushToTalk => "Until you pick a key, the microphone stays on.",
     };
     let combo = state.snapshot.config.keys[target].clone();
