@@ -41,7 +41,7 @@ Shared by all three binaries.
 
 | Module | What it does |
 |---|---|
-| `capture` + `capture/` | Screen capture (`sources` picks the way: the window, or a copy of the screen while a game has it to itself in exclusive full screen) and hardware encoding (`encoder`, its own thread in `worker`, textures handed over through `slots`). `hardware` picks the graphics card: the one chosen by name (`video.gpu`), else the main one. The recorder keeps the answer in `core.hardware`, looks again when cards come or go (`watch_hardware`), and the pipeline opens on that card. A game in exclusive full screen on another card's screen is recorded on that card, as only it can copy the screen. |
+| `capture` + `capture/` | Screen capture (`sources` picks the way: the window, or a copy of the screen while a game has it to itself in exclusive full screen) and hardware encoding (`encoder`, its own thread in `worker`, textures handed over through `slots`). `hardware` picks the graphics card: the one chosen by name (`video.gpu`), else the main one. The recorder keeps the answer in `core.hardware`, looks again when cards come or go (`watch_hardware`), and the pipeline opens on that card. A game in exclusive full screen on another card's screen is recorded on that card, as only it can copy the screen. `sizes` decides how large the video gets, `losses` writes into the log when pictures are missing. |
 | `photo` | Marks on a screenshot, cutting, turning, undo. Drawn by the processor into the pixels, so the file looks like the editor (`src/bin/rewarp/ui/photo.rs`). |
 | `screenshot` + `screenshot/` | Still pictures as PNG. `original` keeps what an edited one looked like, `small` its small version, `trash` the deleted ones; `app` offers Rewarp to Windows for Win+Shift+S. |
 | `read_text` + `read_text/` | Reads text in a picture: `built_in` with what Windows has, `models` the optional download for more languages. `by_app`: the recorder has the app do it (`rewarp.exe --read-text`), so the recognition is not part of the recorder. |
@@ -57,7 +57,7 @@ Shared by all three binaries.
 | `video_out` | Encodes D3D11 textures or BGRA pictures plus sound into an MP4: NVENC, then Media Foundation, then the CPU. Used by `transcoder`. |
 | `remuxer::mp4_mux`, `mkv` | Writing captured packets to a new MP4 or MKV; `remuxer/mod.rs` picks between them. |
 | `remuxer::mp4_boxes`, `mp4_parse` | Building MP4 boxes; reading an existing MP4's tracks, metadata and keyframes. |
-| `remuxer::edit` | Lossless trims, cuts and mutes of an existing MP4. Before changing how files are written, run the `fingerprint` test and compare its output afterwards. |
+| `remuxer::edit` | Trims, cuts and mutes of an existing MP4 without encoding it again. When a piece begins between two key frames (`pieces`), only the pictures up to the next one are made again, by the recorder's encoder (`capture::remake`); `decoder_setup` checks that both fit together. Before changing how files are written, run the `fingerprint` test and compare its output afterwards. |
 | `remuxer::mkv_read` | Reads an MKV into the same track table as an MP4, so probes and lossless edits take both. |
 | `remuxer::pcm`, `aac`, `sound` | Lining up captured audio; AAC encoding; mixing and writing the tracks piece by piece. |
 | `player` | Video playback for the clip viewer, editor and previews. Public API re-exported from `player/mod.rs`. |
@@ -75,6 +75,7 @@ Shared by all three binaries.
 | `ipc` + `ipc/` | UI ⇄ daemon message types, the pipe (`pipe`), and starting the recorder (`start`). |
 | `win_ffi` + `win_ffi/` | Win32 helpers, one file per topic: pickers, window state, monitors, keys, registry, timers. Look here before calling Windows directly. |
 | `mf` | Media Foundation helpers for everybody: keeping it running, opening and seeking clips, finding encoders. |
+| `turn` | Videos that are stored lying on their side, as phones do it: pictures and sizes as they are meant to be seen. |
 | `pace` | Keeps a loop at a steady number of frames per second. |
 | `redraw` | Has the window drawn once for a new picture of a video. |
 | `screen` | Whether the screen slows down with our window (G-SYNC for windows), found out by a short trial. The window then draws steadily while it is in front. |

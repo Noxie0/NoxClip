@@ -71,7 +71,7 @@ const PAGES: [Page; 2] = [
 const NOT_IN_THE_STORE: &str = "Rewarp Snipping Tool";
 
 /// Newest first. Only what somebody notices.
-const NEWS: [News; 30] = [
+const NEWS: [News; 31] = [
     News {
         version: "2.6.0",
         icon: icons::CLOUD,
@@ -95,9 +95,9 @@ const NEWS: [News; 30] = [
     },
     News {
         version: "2.6.0",
-        icon: icons::WINDOW,
-        title: "Open clips",
-        text: "Move, minimize and maximize the window while a clip is open.",
+        icon: icons::TRIM,
+        title: "Exact trims",
+        text: "Trims start exactly where you set them.",
         at: Some(Place::Page(NavTab::AllClips)),
     },
     News {
@@ -106,6 +106,13 @@ const NEWS: [News; 30] = [
         title: "Recordings stay in one video",
         text: "Also when a game changes its resolution.",
         at: None,
+    },
+    News {
+        version: "2.6.0",
+        icon: icons::WINDOW,
+        title: "Open clips",
+        text: "Move, minimize and maximize the window while a clip is open.",
+        at: Some(Place::Page(NavTab::AllClips)),
     },
     News {
         version: "2.5.6",

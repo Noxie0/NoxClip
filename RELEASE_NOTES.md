@@ -5,10 +5,13 @@ Cloud storage, custom frame rates and a snipping tool.
 - Custom frame rate from 15 to 240 fps
 - Rewarp Snipping Tool in the Start menu, with a New button and a delay
 - Screenshots: click a window to capture it, or drag an area
+- Support for vertical monitors
 - CQ level down to 10 for better quality
 - Reminder when a game starts while capture is disabled
 
 ### Improved
+- Trims start exactly where you set them
+- Smoother recordings while your GPU is busy
 - Move, minimize and maximize the window while a clip is open
 - Move the toolbar when you take a screenshot
 - Maximize button in Setup and in the first-run setup
@@ -21,6 +24,9 @@ Cloud storage, custom frame rates and a snipping tool.
 - Recording split into several videos when a game changes its resolution
 - Blurry clips from games that start in a small window
 - Instant replay turning itself back on after a restart
+- Clips without sound on some PCs
+- Phone videos shown sideways
+- FiveM servers detected as separate games
 - Wrong storage size after saving a clip
 - Steam windows detected as games
 - Missing icons of games with anti-cheat
