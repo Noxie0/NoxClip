@@ -243,7 +243,8 @@ pub(super) fn quality_popout(ctx: &egui::Context, state: &mut RewarpUiState, anc
             }
         });
         if fps_now.is_custom() {
-            if let Some(fps) = widgets::fps_stepper(ui, Id::new("page_q_fps"), fps_now.as_u32(), field) {
+            let smooth = super::super::screens::smooth_rates(ui.ctx(), &state.snapshot.config, now_secs);
+            if let Some(fps) = widgets::fps_stepper(ui, Id::new("page_q_fps"), fps_now.as_u32(), &smooth, field) {
                 state.snapshot.config.video.choose_size(res_now, FrameRate::Custom(fps));
                 super::super::settings::commit_soon(ui, state, now_secs);
             }

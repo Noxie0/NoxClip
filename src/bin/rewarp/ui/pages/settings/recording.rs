@@ -269,18 +269,25 @@ pub(super) fn fps_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
 
 fn custom_fps_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     let (res, fps) = (state.snapshot.config.video.resolution, state.snapshot.config.video.fps);
-    // More than the screen shows would only be the same pictures again.
-    let desc = match recorded_hz(ui.ctx(), &state.snapshot.config, now) {
-        Some(hz) => format!("{} {hz} Hz.", tr_ui("Your screen runs at")),
-        None => tr_ui("15 to 240 fps.").to_owned(),
-    };
-    row(ui, "Custom frame rate", &desc, |ui| {
+    let hz = recorded_hz(ui.ctx(), &state.snapshot.config, now).unwrap_or(0);
+    let smooth = FrameRate::smooth_rates(hz);
+    row(ui, "Custom frame rate", &what_suits(hz, &smooth), |ui| {
         let size = Vec2::new(DD_W, 36.0);
-        if let Some(fps) = crate::ui::pages::widgets::fps_stepper(ui, egui::Id::new("page_set_fps"), fps.as_u32(), size) {
+        if let Some(fps) = crate::ui::pages::widgets::fps_stepper(ui, egui::Id::new("page_set_fps"), fps.as_u32(), &smooth, size) {
             state.snapshot.config.video.choose_size(res, FrameRate::Custom(fps));
             commit_soon(ui, state, now);
         }
     });
+}
+
+/// The frame rates that look best on a screen of `hz`, in words.
+fn what_suits(hz: u32, smooth: &[u32]) -> String {
+    let Some((most, less)) = smooth.split_last() else {
+        return tr_ui("15 to 240 fps.").to_owned();
+    };
+    let less: Vec<String> = less.iter().map(u32::to_string).collect();
+    let rates = if less.is_empty() { most.to_string() } else { format!("{} {} {most}", less.join(", "), tr_ui("or")) };
+    format!("{} {hz} {}: {rates} fps.", tr_ui("Smoothest on your"), tr_ui("Hz screen"))
 }
 
 /// Preset tiles (resolution + frame rate).
@@ -553,6 +560,18 @@ mod tests {
             let mut replay = ReplaySettings::default();
             one.set(&mut replay);
             assert_eq!(Records::of(&replay), one);
+        }
+    }
+
+    #[test]
+    fn the_rates_that_suit_a_screen_are_named() {
+        for (hz, says) in [
+            (240, "Smoothest on your 240 Hz screen: 60, 120 or 240 fps."),
+            (144, "Smoothest on your 144 Hz screen: 72 or 144 fps."),
+            (75, "Smoothest on your 75 Hz screen: 75 fps."),
+            (0, "15 to 240 fps."),
+        ] {
+            assert_eq!(what_suits(hz, &FrameRate::smooth_rates(hz)), says);
         }
     }
 

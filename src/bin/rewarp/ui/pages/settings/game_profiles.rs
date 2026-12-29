@@ -10,7 +10,7 @@ use super::{commit, commit_soon};
 use super::recording::DD_W;
 use super::kit::{self, card, row};
 use crate::state::RewarpUiState;
-use crate::ui::pages::{library, widgets};
+use crate::ui::pages::{library, screens, widgets};
 use crate::ui::{paint_game_badge, tr_ui};
 
 pub(super) fn profiles(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
@@ -121,6 +121,8 @@ fn game(ui: &mut Ui, state: &mut RewarpUiState, i: usize, now: f64) -> bool {
 
     let h264 = state.snapshot.config.video.codec == VideoCodec::H264;
     let own_fps = p.fps.unwrap_or(state.snapshot.config.video.fps).as_u32();
+    let has_own_fps = p.fps.is_some_and(FrameRate::is_custom);
+    let smooth = if has_own_fps { screens::smooth_rates(ui.ctx(), &state.snapshot.config, now) } else { Vec::new() };
     let len: Vec<(Option<ClipLength>, &str)> = std::iter::once((None, "Normal"))
         .chain(ClipLength::ALL.into_iter().map(|l| (Some(l), l.settings_label())))
         .collect();
@@ -147,8 +149,8 @@ fn game(ui: &mut Ui, state: &mut RewarpUiState, i: usize, now: f64) -> bool {
             // The own rate as it is used, so it is found in the list.
             let current = p.fps.map(|f| if f.is_custom() { FrameRate::Custom(own_fps) } else { f });
             next.fps = kit::choice(ui, &format!("profile_fps_{i}"), current, &fps, w).unwrap_or(p.fps);
-            if p.fps.is_some_and(FrameRate::is_custom) {
-                if let Some(fps) = widgets::fps_stepper(ui, Id::new(("profile_own_fps", i)), own_fps, Vec2::new(w, 36.0)) {
+            if has_own_fps {
+                if let Some(fps) = widgets::fps_stepper(ui, Id::new(("profile_own_fps", i)), own_fps, &smooth, Vec2::new(w, 36.0)) {
                     next.fps = Some(FrameRate::Custom(fps));
                 }
             }

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use egui::{Align2, Context, CursorIcon, Id, Pos2, Rect, Rounding, Sense, Ui, Vec2};
-use rewarp::config::AppConfig;
+use rewarp::config::{AppConfig, FrameRate};
 use rewarp::ipc::Request;
 use rewarp::ui_kit::icons;
 use rewarp::ui_kit::theme::{color, radius, space, text};
@@ -45,7 +45,12 @@ pub(in crate::ui) fn recorded_size(ctx: &Context, config: &AppConfig, now: f64) 
 
 /// How many pictures per second the screen shows that is recorded.
 pub(super) fn recorded_hz(ctx: &Context, config: &AppConfig, now: f64) -> Option<u32> {
-    recorded(ctx, config, now, FRESH).map(|m| m.hz).filter(|hz| *hz > 0)
+    recorded(ctx, config, now, FRESH).map(|m| FrameRate::nominal_hz(m.hz)).filter(|hz| *hz > 0)
+}
+
+/// The frame rates that look best on that screen.
+pub(super) fn smooth_rates(ctx: &Context, config: &AppConfig, now: f64) -> Vec<u32> {
+    recorded_hz(ctx, config, now).map(FrameRate::smooth_rates).unwrap_or_default()
 }
 
 fn recorded(ctx: &Context, config: &AppConfig, now: f64, fresh: f64) -> Option<Monitor> {

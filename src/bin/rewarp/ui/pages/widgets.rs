@@ -451,13 +451,14 @@ pub(super) fn length_stepper(ui: &mut Ui, id: Id, secs: u32, size: Vec2) -> Opti
     }
 }
 
-/// Stepper for an own frame rate, which can be typed too ("144").
-pub(super) fn fps_stepper(ui: &mut Ui, id: Id, fps: u32, size: Vec2) -> Option<u32> {
+/// Stepper for an own frame rate, which can be typed too ("144"). It also stops
+/// at the rates in `smooth`.
+pub(super) fn fps_stepper(ui: &mut Ui, id: Id, fps: u32, smooth: &[u32], size: Vec2) -> Option<u32> {
     use rewarp::config::FrameRate;
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let label = FrameRate::Custom(fps).label();
     match typed_stepper(ui, id, rect, label, "e.g. 144", fps > FrameRate::CUSTOM_MIN, fps < FrameRate::CUSTOM_MAX)? {
-        Typed::Step(up) => Some(FrameRate::custom_step(fps, up)),
+        Typed::Step(up) => Some(FrameRate::custom_step(fps, up, smooth)),
         Typed::Text(s) => FrameRate::parse_custom(&s),
     }
 }
