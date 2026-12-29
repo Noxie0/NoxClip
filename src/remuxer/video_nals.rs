@@ -1,5 +1,6 @@
 //! Turns what video encoders deliver into what MP4 and MKV store.
 
+use super::once::Reader;
 use crate::config::VideoCodec;
 use crate::ring_buffer::EncodedPacket;
 
@@ -140,8 +141,9 @@ impl ParamSets {
         &mut self,
         codec: VideoCodec,
         packet: &EncodedPacket,
+        reader: &mut Reader,
     ) -> Result<(Vec<u8>, bool), String> {
-        let data = packet.data.read()?;
+        let data = reader.bytes(&packet.data)?;
         let (converted, key) = match codec {
             VideoCodec::Av1 => {
                 if self.av1_header.is_empty() {

@@ -30,6 +30,7 @@ Cloud storage, custom frame rates and a snipping tool.
 - Stutter in clips when a game enters or leaves full screen
 - Rewarp opening over a game with "Close window while gaming" on
 - Clips lost when Windows shuts down while they are saved
+- Slow saving of long recordings on hard disks
 - Two clips deleted by a double-click on Delete
 - Clips in folders missing from search in Library
 - Instant replay turning itself back on after a restart

@@ -6,6 +6,7 @@ use std::path::Path;
 
 use super::mp4_boxes::{config_box, SOUND_RATE};
 use super::mp4_mux::VideoSpan;
+use super::once::{or_without, Reader, SoundAside};
 use super::sound::{Sound, SoundFormat, SoundSink};
 use super::video_nals::ParamSets;
 use super::{flush_to_disk, save_new_file, TempFile, WRITE_BUFFER};
@@ -36,8 +37,15 @@ pub(super) fn save_mkv(
         // side. The disk holds it in the meantime: an hour of sound is too much for memory.
         // This name also ends in "mkv.tmp", so the library clears it away after a crash.
         let spool_file = TempFile::beside(path, "sound.mkv.tmp");
-        let mut sound = Sound::new(packets, video.start, video.sound_frames());
-        let mut tracks = spool_sound(&mut sound, separate, &spool_file.path)?;
+        let mut tracks = {
+            let mut reader = Reader::default();
+            let mut aside = SoundAside::begin(packets, path, "rewarp-sound.mkv.tmp");
+            or_without(&mut aside, |aside| aside.finish(&mut reader));
+            let packets = aside.as_ref().map_or(packets, SoundAside::packets);
+            let mut sound = Sound::new(packets, video.start, video.sound_frames());
+            // What was put aside goes here and makes room before the pictures come.
+            spool_sound(&mut sound, separate, &spool_file.path)?
+        };
 
         let mut entries = video_entry(codec, width, height, fps, &header_params(&video, codec)?);
         for track in &tracks {
@@ -114,8 +122,9 @@ fn info(length_100ns: i64) -> Vec<u8> {
 /// They are nearly always in the very first frame.
 fn header_params(video: &VideoSpan<'_>, codec: VideoCodec) -> Result<ParamSets, String> {
     let mut params = ParamSets::default();
+    let mut reader = Reader::default();
     for packet in &video.frames {
-        params.convert_packet(codec, packet)?;
+        params.convert_packet(codec, packet, &mut reader)?;
         if params.complete(codec) {
             break;
         }
@@ -259,9 +268,10 @@ fn write_blocks(
 ) -> Result<(), String> {
     // Starts anew, so the same sets as in the header are left out of the frames.
     let mut params = ParamSets::default();
+    let mut reader = Reader::default();
     let mut any = false;
     for packet in &video.frames {
-        let (data, key) = params.convert_packet(codec, packet)?;
+        let (data, key) = params.convert_packet(codec, packet, &mut reader)?;
         if data.is_empty() {
             continue;
         }

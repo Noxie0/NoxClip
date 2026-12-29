@@ -9,6 +9,7 @@ use super::mp4_boxes::{
     file_type, finish_mdat, write_box, Kind, Track, MDAT_START, SOUND_RATE,
 };
 use super::mp4_parse::Matrix;
+use super::once::{or_without, Reader, SoundAside};
 use super::pcm::frames_in;
 use super::sound::{Sound, SoundFormat, SoundSink};
 use super::video_nals::ParamSets;
@@ -35,7 +36,13 @@ pub fn save_mp4(
         let mut out = ClipFile::new(file)?;
 
         let mut params = ParamSets::default();
-        let samples = write_video(&mut out, &video, codec, &mut params)?;
+        // The file is read once: the sound between the pictures is put aside.
+        let mut reader = Reader::default();
+        let mut aside = SoundAside::begin(packets, path, "rewarp-sound.mp4.tmp");
+        let samples = write_video(&mut out, &video, codec, &mut params, &mut reader, &mut aside)?;
+        or_without(&mut aside, |aside| aside.finish(&mut reader));
+        drop(reader);
+        let packets = aside.as_ref().map_or(packets, SoundAside::packets);
         let mut tracks = vec![ClipTrack {
             sound: None,
             size: (width, height),
@@ -117,11 +124,14 @@ fn write_video(
     video: &VideoSpan<'_>,
     codec: VideoCodec,
     params: &mut ParamSets,
+    reader: &mut Reader,
+    aside: &mut Option<SoundAside>,
 ) -> Result<Vec<MuxedSample>, String> {
     let mut written: Vec<&EncodedPacket> = Vec::with_capacity(video.frames.len());
     let mut samples = Vec::with_capacity(video.frames.len());
     for packet in &video.frames {
-        let (data, key) = params.convert_packet(codec, packet)?;
+        or_without(aside, |aside| aside.until(packet, reader));
+        let (data, key) = params.convert_packet(codec, packet, reader)?;
         if !data.is_empty() {
             samples.push(MuxedSample { is_sync: key, ..out.add(&data, 0)? });
             written.push(packet);

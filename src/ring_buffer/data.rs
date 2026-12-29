@@ -73,13 +73,25 @@ impl PacketData {
     /// For sound: silence is in memory only once. A track of a program that
     /// plays nothing would otherwise take as much as one full of music.
     pub fn sound(pcm: Vec<u8>) -> Self {
+        Self::silence(&pcm).unwrap_or_else(|| pcm.into())
+    }
+
+    /// `None` when something is in it.
+    pub(crate) fn silence(pcm: &[u8]) -> Option<Self> {
         /// 10 ms of 48 kHz stereo with 16 bits, which nearly every packet is.
         const USUAL: usize = 1920;
         static SILENCE: OnceLock<Arc<[u8]>> = OnceLock::new();
-        if pcm.len() == USUAL && pcm.iter().all(|b| *b == 0) {
-            return Self::Memory(SILENCE.get_or_init(|| pcm.into()).clone());
+        if pcm.len() != USUAL || pcm.iter().any(|b| *b != 0) {
+            return None;
         }
-        pcm.into()
+        Some(Self::Memory(SILENCE.get_or_init(|| pcm.into()).clone()))
+    }
+
+    /// Fills `bytes` from where this packet begins in its file, across the
+    /// packets behind it. Says how much there was.
+    pub(crate) fn read_on(&self, bytes: &mut [u8]) -> Result<usize, String> {
+        let Self::File { file, offset, .. } = self else { return Ok(0) };
+        read_at(file, *offset, bytes)
     }
 
     pub fn len(&self) -> usize {
@@ -108,16 +120,22 @@ impl PacketData {
 /// Every read names its own place, so packets of one file can be read from
 /// several threads without disturbing each other.
 fn read_fully_at(file: &File, offset: u64, bytes: &mut [u8]) -> Result<(), String> {
+    let all = read_at(file, offset, bytes)? == bytes.len();
+    all.then_some(()).ok_or_else(|| "recording file is cut off".into())
+}
+
+/// Stops early only at the end of the file.
+fn read_at(file: &File, offset: u64, bytes: &mut [u8]) -> Result<usize, String> {
     let mut done = 0;
     while done < bytes.len() {
         match file.seek_read(&mut bytes[done..], offset.saturating_add(done as u64)) {
-            Ok(0) => return Err("recording file is cut off".into()),
+            Ok(0) => break,
             Ok(count) => done += count,
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
             Err(e) => return Err(format!("read recording: {e}")),
         }
     }
-    Ok(())
+    Ok(done)
 }
 
 impl From<Vec<u8>> for PacketData {

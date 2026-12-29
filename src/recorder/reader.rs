@@ -8,6 +8,8 @@ use std::io::{BufReader, Read};
 use std::path::Path;
 use std::sync::Arc;
 
+/// A hard disk reads everything in the time it takes to look for each header.
+const WALK_BUFFER: usize = 8 << 20;
 /// Longer format records are not ours.
 const FORMAT_LIMIT: u32 = 1024;
 
@@ -27,7 +29,7 @@ fn read_footage(path: &Path, meta: &SpoolMeta) -> Result<Footage, String> {
     let file = open()?;
     let stat = file.metadata();
     let file_len = stat.map_err(|e| format!("stat spool failed: {e}"))?.len();
-    let mut walk = BufReader::new(file);
+    let mut walk = BufReader::with_capacity(WALK_BUFFER, file);
     // A handle of its own: on Windows, reading packet data moves the position
     // of the handle it goes through.
     let packet_file = Arc::new(open()?);

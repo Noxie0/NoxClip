@@ -21,6 +21,7 @@ mod mkv_read;
 mod mp4_boxes;
 mod mp4_mux;
 mod mp4_parse;
+mod once;
 pub(crate) mod mp4_stream;
 mod pcm;
 mod pieces;
