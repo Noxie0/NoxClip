@@ -6,7 +6,7 @@
 
 use super::files::{sound_path, sum_of, write_spool_meta};
 use super::writer::put_record;
-use super::{ReadyClip, SpoolMeta, HEADER_LEN, KIND_ENCODED, KIND_END, KIND_PICTURE, LOG, SHORTEST};
+use super::{ReadyClip, SpoolMeta, HEADER_LEN, KIND_ENCODED, KIND_END, KIND_PICTURE, LOG, SECOND, SHORTEST};
 use crate::log;
 use crate::remuxer::live::{begin_file, has_lengths, Batch, LiveClip};
 use crate::remuxer::to_lengths;
@@ -16,6 +16,8 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 const SOUND_BUFFER: usize = 256 * 1024;
+/// 48 kHz, stereo, 16 bits.
+const SOUND_PER_SEC: u64 = 192_000;
 
 /// What can still go to another thread.
 pub(super) struct NewLive {
@@ -38,13 +40,15 @@ pub(super) struct LiveFile {
     mdat: u64,
     /// `None` once it was given up. Lives only on the writer's thread.
     clip: Option<LiveClip>,
-    sound_written: u64,
+    /// When the recording began and how far it is.
+    span: Option<(i64, i64)>,
+    sounds: Vec<u8>,
 }
 
 impl From<NewLive> for LiveFile {
     fn from(NewLive { path, meta, sound }: NewLive) -> Self {
         let sound = BufWriter::with_capacity(SOUND_BUFFER, sound);
-        Self { path, format: meta.format(), meta, sound, mdat: 0, clip: None, sound_written: 0 }
+        Self { path, format: meta.format(), meta, sound, mdat: 0, clip: None, span: None, sounds: Vec::new() }
     }
 }
 
@@ -57,8 +61,13 @@ impl LiveFile {
         Ok(self.mdat + crate::remuxer::live::GAP)
     }
 
-    pub fn sound_written(&self) -> u64 {
-        self.sound_written
+    /// The most room that the sound takes when the recording is saved from its
+    /// packets: as it came, if Windows cannot encode it, in tracks as long as
+    /// the video, with the mix as one more.
+    pub fn room_for_sound(&self) -> u64 {
+        let tracks = if self.meta.separate_audio { self.sounds.len() + 1 } else { 1 };
+        let secs = self.span.map_or(0, |(from, to)| to.saturating_sub(from).max(0) / SECOND + 1);
+        if self.sounds.is_empty() { 0 } else { secs as u64 * SOUND_PER_SEC * tracks as u64 }
     }
 
     /// Hands the clip on. It is given up at the first thing that does not fit.
@@ -89,10 +98,14 @@ impl LiveFile {
     ) -> Result<u64, String> {
         let times = [packet.pts_100ns, packet.dts_100ns, packet.duration_100ns];
         if !packet.is_video() {
-            self.sound_written += put_record(&mut self.sound, kind, times, packet.is_idr_keyframe, data)?;
+            if !self.sounds.contains(&kind) {
+                self.sounds.push(kind);
+            }
+            put_record(&mut self.sound, kind, times, packet.is_idr_keyframe, data)?;
             self.with(|clip| clip.sound(packet));
             return Ok(at);
         }
+        self.span = Some((self.span.map_or(packet.pts_100ns, |(from, _)| from), packet.pts_100ns));
         let place = at + HEADER_LEN as u64;
         let batches = if has_lengths(self.format.codec) {
             let stored = to_lengths(data);

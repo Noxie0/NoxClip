@@ -328,11 +328,23 @@ fn sound_does_not_pile_up_without_pictures() {
 fn only_files_of_recordings_are_cleaned_up() {
     let dir = TestDir::new("live-clean");
     let folder = spool_dir(&dir);
-    for name in ["foo.sound", "foo.json", "foo.json.tmp"] {
-        fs::write(folder.join(name), "something else").unwrap();
+    let others = ["foo.sound", "foo.json", ".recording_a_b.sound", ".recording_session.rec", ".recording_5_1.sound", ".recording_5_1.json", ".recording_5_1.spool"];
+    let json = serde_json::to_string(&details(VideoCodec::H264, true)).unwrap();
+    for name in others {
+        fs::write(folder.join(name), &json).unwrap();
     }
+    fs::write(dir.join(".recording_6_1.rec"), "not in our folder").unwrap();
     put_aside_spools_without_details(&dir);
-    assert_eq!(fs::read_dir(folder).unwrap().count(), 3);
+    assert!(others.iter().all(|name| folder.join(name).exists()));
+    assert!(dir.join(".recording_6_1.rec").exists());
+
+    // One that is kept never takes the place of another.
+    let lost = folder.join(".recording_7_1.rec");
+    fs::write(lost.with_extension("rec.unreadable"), "first").unwrap();
+    fs::write(&lost, "second").unwrap();
+    put_aside_spools_without_details(&dir);
+    assert_eq!(fs::read_to_string(lost.with_extension("rec.unreadable")).unwrap(), "first");
+    assert_eq!(fs::read_to_string(lost.with_extension("rec.2.unreadable")).unwrap(), "second");
 }
 
 #[test]
@@ -409,4 +421,49 @@ fn a_recording_over_four_gigabytes_is_ready() {
     assert_eq!(stored[4], 0x41, "a picture is where the tables say");
     let mix = crate::player::decode_audio_tracks_for_export(&spool, 25.0).remove(0).1;
     assert!((loudness(&mix, 440.0, 18.0, 20.5) - 1.0).abs() < 0.05);
+}
+
+#[test]
+fn sound_that_begins_after_hours_loses_nothing() {
+    let dir = TestDir::new("live-hours");
+    let details = details(VideoCodec::H264, true);
+    let spooler = start(&dir, &details);
+    // A picture every 9 seconds for three hours, then a microphone.
+    let hours = 3 * 3600;
+    let mut packets: Vec<_> = (0..hours / 9)
+        .map(|n| packet(PacketTrack::Video, (7 + n * 9) * SEC, 9 * SEC, true, frame_data(VideoCodec::H264, true, n as usize)))
+        .collect();
+    let later = |mut p: EncodedPacket| {
+        p.pts_100ns += hours * SEC;
+        p.dts_100ns += hours * SEC;
+        p
+    };
+    packets.extend(video(details.codec, 180, 30, 15).into_iter().map(later));
+    packets.extend(tone(PacketTrack::GameAudio, 440.0, 6).into_iter().map(later));
+    packets.extend(tone(PacketTrack::MicAudio, 1000.0, 6).into_iter().map(later));
+    push(&spooler, packets);
+    let spool = spooler.finish();
+    let ready = read_spool_meta(&spool).unwrap().ready.unwrap();
+    assert!(ready.is_whole(&spool).unwrap());
+    // Three tracks of silence take a few MB, not hundreds.
+    assert!(ready.bytes < 30 << 20, "{}", ready.bytes);
+    let parts = read_spool_parts(&spool, &details).unwrap();
+    assert_eq!(parts.iter().flat_map(|p| &p.packets).filter(|p| p.is_video()).count(), 1200 + 180);
+    let tracks = movie(&spool).tracks;
+    let length = |t: &super::mp4_parse::ParsedTrack| super::mp4_parse::seconds(t.mdhd_duration, t.timescale);
+    assert!(tracks.iter().all(|t| (length(t) - (hours as f64 + 6.0)).abs() < 0.1));
+}
+
+#[test]
+fn other_sound_that_is_only_heard_after_the_end_makes_no_track() {
+    let dir = TestDir::new("live-other");
+    let details = details(VideoCodec::H264, true);
+    let spooler = start(&dir, &details);
+    let silent = (0..300).map(|n| packet(PacketTrack::OtherAudio, (700 + n) * SEC / 100, SEC / 100, true, vec![0; 1920]));
+    push(&spooler, video(details.codec, 90, 30, 15).into_iter().chain(tone(PacketTrack::GameAudio, 440.0, 3)).chain(silent).collect());
+    spooler.push(packet(PacketTrack::OtherAudio, 10 * SEC, SEC / 100, true, vec![99; 1920]));
+    let spool = spooler.finish();
+    let [live, slow] = both(&dir, &spool, &details);
+    assert_eq!(movie(&live).tracks.len(), 3);
+    assert_eq!(movie(&slow).tracks.len(), 3);
 }

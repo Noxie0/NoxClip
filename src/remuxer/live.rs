@@ -8,7 +8,7 @@
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 
-use super::aac::{silent_aac_packet, AacEncoder, BEST_BYTES_PER_SEC};
+use super::aac::{AacEncoder, BEST_BYTES_PER_SEC};
 use super::mp4_boxes::{begin_mdat, box_bytes, build_aac_stsd, build_moov, build_video_stsd, file_type, finish_mdat, MDAT_START, SOUND_RATE};
 use super::mp4_mux::{frame_durations, ClipTrack, SHORTEST_SOUND, SHORTEST_SPAN, VIDEO_TIMESCALE};
 use super::pcm::{frames_in, place_in, FRAME_BYTES, JITTER};
@@ -27,6 +27,12 @@ const BLOCK: usize = 8 * PACKET;
 const DELAY: i64 = 2 * SOUND_RATE as i64;
 /// How much louder the mix may get again per block after a loud moment.
 const RECOVERY: f32 = 0.05;
+
+/// A silent packet of AAC in stereo. That of the encoder is 512 bytes long,
+/// which makes 86 MB in an hour.
+const SILENCE: [u8; 9] = [0x21, 0x00, 0x49, 0x90, 0x02, 0x19, 0x00, 0x23, 0x80];
+/// How many of them go into one record: far less than the most a record may hold.
+const MOST_SILENCE: usize = 100_000;
 
 /// Between the place of `mdat` and the first packet.
 pub(crate) const GAP: u64 = MDAT_START;
@@ -77,11 +83,13 @@ impl Encoded {
     }
 
     fn push(&mut self, owner: Owner, pcm: &[u8], last: bool, out: &mut Vec<Batch>) -> Given<()> {
-        let mut packets = Vec::new();
-        if self.late > 0 {
-            let silence = silent_aac_packet().ok_or("Windows has no AAC encoder")?;
-            packets = vec![silence; std::mem::take(&mut self.late)];
+        let mut late = std::mem::take(&mut self.late);
+        while late > 0 {
+            let count = late.min(MOST_SILENCE);
+            late -= count;
+            out.push(Batch { owner, sizes: vec![SILENCE.len() as u32; count], bytes: SILENCE.repeat(count) });
         }
+        let mut packets = Vec::new();
         self.aac.push(pcm, &mut packets);
         if last {
             self.aac.finish(&mut packets);
@@ -107,7 +115,8 @@ struct Source {
     end: i64,
     /// The first sample that is not from before the clip.
     first: i64,
-    heard: bool,
+    /// The first one that can be heard.
+    first_heard: i64,
     own: Option<Encoded>,
 }
 
@@ -272,20 +281,22 @@ impl LiveClip {
                 if self.mix.is_none() {
                     self.mix = Some(Encoded::new(self.done)?);
                 }
-                self.sources.push(Source { kind: packet.track, waiting: Vec::new(), end: i64::MIN, first: i64::MAX, heard: false, own });
+                self.sources.push(Source { kind: packet.track, waiting: Vec::new(), end: i64::MIN, first: i64::MAX, first_heard: i64::MAX, own });
                 self.sources.len() - 1
             }
         };
         let source = &mut self.sources[index];
         let begin = if own.saturating_sub(source.end).saturating_abs() <= JITTER { source.end } else { own };
         let end = begin.saturating_add((packet.data.len() / FRAME_BYTES) as i64);
-        source.heard |= can_be_heard(packet);
         if begin < self.done as i64 && end > 0 && self.done > 0 && can_be_heard(packet) {
             return Err("sound came too late");
         }
         source.end = end;
         if end > 0 {
             source.first = source.first.min(begin);
+            if source.first_heard > begin && can_be_heard(packet) {
+                source.first_heard = begin;
+            }
         }
         let at = source.waiting.partition_point(|(other, _)| *other <= begin);
         source.waiting.insert(at, (begin, packet.data.clone()));
@@ -398,7 +409,8 @@ impl LiveClip {
         }
         if self.sources.len() > 1 {
             // As in the slow way: nobody needs a track of nothing.
-            self.sources.retain(|s| s.kind != PacketTrack::OtherAudio || s.heard);
+            let total = self.done as i64;
+            self.sources.retain(|s| s.kind != PacketTrack::OtherAudio || s.first_heard < total);
         }
         self.sources.sort_by_key(|s| match s.kind {
             PacketTrack::AppAudio(slot) => 1 + u32::from(slot),

@@ -76,8 +76,9 @@ fn save_spool(
         separate_audio: details.separate_audio.then(|| details.app_names.clone()),
         marks,
     };
-    if let Some(ready) = details.ready.take() {
-        match move_in(core, &job, spool, &ready, details.started_unix) {
+    let ready = details.ready.take();
+    if let Some(ready) = &ready {
+        match move_in(core, &job, spool, ready, details.started_unix) {
             Ok(clip) => {
                 remove_spool(spool);
                 enforce_quota(core, clip.id.as_slice());
@@ -91,6 +92,9 @@ fn save_spool(
         put_spool_aside(spool, "has no part that can be read");
         return Err("it cannot be read".into());
     }
+    let found: i64 = parts.iter().map(|part| part.end_100ns - part.start_100ns).sum();
+    let was = ready.map_or(0, |ready| ready.end_100ns - ready.start_100ns);
+    let is_damaged = found < was - TICKS_PER_SEC / 2;
     let began = parts.first().map_or(0, |part| part.start_100ns);
     let mut first = None;
     let mut new_clips = Vec::new();
@@ -105,7 +109,15 @@ fn save_spool(
         details.parts_saved = index + 1;
         update_spool_meta(spool, &details);
     }
-    remove_spool(spool);
+    if is_damaged {
+        // It held more than could be read.
+        put_spool_aside(spool, "is damaged");
+    } else {
+        remove_spool(spool);
+    }
+    if first.is_none() && is_damaged {
+        return Err("it is damaged".into());
+    }
     if first.is_some() {
         enforce_quota(core, &new_clips);
     }
@@ -226,6 +238,20 @@ mod tests {
         let clips = core.hold().snapshot().library.clips;
         assert_eq!((clips.len(), clips[0].secs), (1, 60.0));
         assert!(!spool.exists());
+    }
+
+    #[test]
+    fn a_ready_recording_that_cannot_be_read_is_kept() {
+        let core = TestCore::new();
+        let spool = make_ready(&core);
+        let mut bytes = std::fs::read(&spool).unwrap();
+        bytes[..512].fill(0);
+        std::fs::write(&spool, &bytes).unwrap();
+        recover(&core);
+        assert!(core.hold().snapshot().library.clips.is_empty());
+        assert_eq!(std::fs::read(spool.with_extension("rec.unreadable")).unwrap(), bytes);
+        assert!(spool.with_extension("sound").exists() && read_spool_meta(&spool).is_some());
+        assert!(leftover_spools(&core.clips_folder()).is_empty(), "not tried again at every start");
     }
 
     #[test]

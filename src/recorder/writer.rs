@@ -181,7 +181,7 @@ impl SpoolWriter {
         let free = library::free_disk_space_bytes(&self.folder);
         // Also when the recording is an MP4 already: it may still become one that
         // is saved from its packets.
-        let written = self.written + self.live.as_ref().map_or(0, LiveFile::sound_written);
+        let written = self.written + self.live.as_ref().map_or(0, LiveFile::room_for_sound);
         if free.is_some_and(|free| is_almost_full(free, written)) {
             self.almost_full.store(true, Ordering::Relaxed);
         }

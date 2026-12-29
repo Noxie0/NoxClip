@@ -206,27 +206,37 @@ pub fn put_aside_spools_without_details(clips_root: &Path) {
 /// So that it is not tried at every start, and nothing is lost either.
 pub fn put_spool_aside(spool: &Path, why: &str) {
     let ending = spool.extension().unwrap_or_default().to_string_lossy();
-    let aside = spool.with_extension(format!("{ending}.unreadable"));
-    let moved = fs::rename(spool, &aside);
+    let names = (1..100).map(|n| if n == 1 { format!("{ending}.unreadable") } else { format!("{ending}.{n}.unreadable") });
+    let aside = names.map(|name| spool.with_extension(name)).find(|aside| !aside.exists());
+    let aside = aside.unwrap_or_else(|| spool.with_extension("unreadable"));
+    let moved = win_ffi::rename_new(spool, &aside);
     log::warn(LOG, &format!("{} {why}; kept as {} ({moved:?})", spool.display(), aside.display()));
 }
 
 /// What is left when Rewarp ended right after a recording became a clip.
 fn remove_lone_sound(folder: &Path) {
     for file in fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
-        let recording = file.with_extension(LIVE);
-        let aside = file.with_extension(format!("{LIVE}.unreadable"));
-        let is_ours = file.file_name().is_some_and(|name| name.to_string_lossy().starts_with(".recording_"));
-        if is_ours && file.extension().is_some_and(|e| e == "sound") && !recording.exists() && !aside.exists() {
-            remove_spool(&recording);
+        // An older recording may share the details.
+        let has_recording = [LIVE, "rec.unreadable", "spool", "spool.unreadable"].iter().any(|e| file.with_extension(e).exists());
+        if is_named_by_us(&file, "sound") && !has_recording {
+            remove_spool(&file.with_extension(LIVE));
         }
     }
+}
+
+/// `.recording_<time>_<number>` with this ending.
+fn is_named_by_us(file: &Path, ending: &str) -> bool {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let numbers = name.strip_prefix(".recording_").and_then(|rest| rest.strip_suffix(ending)?.strip_suffix('.')?.split_once('_'));
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    numbers.is_some_and(|(time, number)| is_number(time) && is_number(number))
 }
 
 /// Spools of recordings that were never finished, by name and so by age.
 pub fn leftover_spools(clips_root: &Path) -> Vec<PathBuf> {
     // Older versions put them right into the clips folder.
     let mut spools = spools_in(clips_root);
+    spools.retain(|spool| !is_live(spool));
     spools.extend(spools_in(&recording_folder(clips_root)));
     spools.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
     spools
@@ -241,7 +251,7 @@ fn spools_in(folder: &Path) -> Vec<PathBuf> {
         .filter(|entry| {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            name.starts_with(".recording_") && (name.ends_with(".spool") || name.ends_with(".rec"))
+            (name.starts_with(".recording_") && name.ends_with(".spool")) || is_named_by_us(&entry.path(), LIVE)
         })
         .map(|entry| entry.path())
         .filter(|path| path.is_file())
