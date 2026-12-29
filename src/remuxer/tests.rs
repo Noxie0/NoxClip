@@ -567,7 +567,9 @@ fn a_clip_can_replace_itself() {
 
     let meta = edit_mp4_lossless(&path, &path, &trim(1.0, 2.0)).unwrap();
     assert_eq!(meta.duration_secs, 1.0);
-    assert_eq!(files_in(&dir), ["clip.mp4"]);
+    // It may be all that is left of a clip.
+    assert_eq!(files_in(&dir), ["clip.mp4", "clip.mp4.bak"]);
+    assert_eq!(fs::read(dir.join("clip.mp4.bak")).unwrap(), b"from last time");
 }
 
 #[test]
@@ -583,7 +585,8 @@ fn if_replacing_fails_the_old_clip_stays() {
     drop(lock);
     // The new file vanishes at the worst moment: the old one goes back to its place.
     let lost = TempFile::beside(&path, "mp4.trimtmp");
-    assert!(super::edit::put_in_place(lost, &path).is_err());
+    let error = super::edit::put_in_place(lost, &path, crate::clip_tag::content_len(&path)).unwrap_err();
+    assert!(error.starts_with("replace clip: ") && !error.contains("(the clip is now"), "{error}");
     assert_eq!(fs::read(&path).unwrap(), before);
     assert_eq!(files_in(&dir), ["clip.mp4"]);
 }

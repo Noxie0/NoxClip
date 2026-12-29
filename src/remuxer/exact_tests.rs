@@ -2,10 +2,13 @@
 //! looked at in `capture/remake_test.rs`.
 
 use std::fs;
+use std::io::Write;
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-use super::edit::{STILL_SAVING, TOO_SHORT};
+use super::edit::{CHANGED, STILL_SAVING, TOO_SHORT};
 use super::mp4_boxes::with_pasp;
 use super::tests::{edit_with, files_in, frame_data, movie, recording, sample_data, save, tone, trim, video, CODECS, SEC};
 use super::video_nals::{push_nal, strip_av1_delimiters};
@@ -183,6 +186,42 @@ fn an_edit_replaces_nothing_but_its_own_clip() {
     assert!(error.starts_with("replace clip: "), "{error}");
     assert_eq!((fs::read(&target).unwrap(), fs::read(&source).unwrap() == before), (b"theirs".to_vec(), true));
     assert_eq!(files_in(&dir), ["clip-H264.mp4", "edit.mp4"]);
+    // Or it is the clip that is moved away, and another file gets its name. That one may still
+    // be open somewhere when the edit is done.
+    let moved = dir.join("moved.mp4");
+    for busy in [false, true] {
+        let maker = |_: &Again, _: Fits, _: Each| {
+            fs::rename(&source, &moved).unwrap();
+            let mut theirs = fs::OpenOptions::new().write(true).create_new(true).share_mode(0).open(&source).unwrap();
+            theirs.write_all(b"theirs").unwrap();
+            let wait = Duration::from_millis(if busy { 300 } else { 0 });
+            let hold = std::thread::spawn(move || (std::thread::sleep(wait), drop(theirs)));
+            if !busy {
+                hold.join().unwrap();
+            }
+            Err("no encoder".to_owned())
+        };
+        assert_eq!(edit_with(&source, &source, &trim(0.7, 2.0), &maker).unwrap_err(), CHANGED, "{busy}");
+        assert_eq!((fs::read(&source).unwrap(), fs::read(&moved).unwrap() == before), (b"theirs".to_vec(), true));
+        assert_eq!(files_in(&dir), ["clip-H264.mp4", "edit.mp4", "moved.mp4"]);
+        fs::rename(&moved, &source).unwrap();
+    }
+}
+
+/// Its name and folder are written behind it.
+#[test]
+fn a_clip_can_be_renamed_while_it_is_edited() {
+    use crate::clip_tag::{self, ClipTag};
+    let dir = TestDir::new("exact-renamed");
+    let source = clip(&dir, VideoCodec::H264, "mp4");
+    clip_tag::write(&source, &ClipTag::default()).unwrap();
+    let make = new_pictures(VideoCodec::H264);
+    let maker = |what: &Again, fits: Fits, each: Each| {
+        clip_tag::write(&source, &ClipTag { title: "A much longer name".into(), ..Default::default() }).unwrap();
+        make(what, fits, each)
+    };
+    assert_eq!(edit_with(&source, &source, &trim(0.7, 2.0), &maker).unwrap().0.duration_secs, 1.3);
+    assert_eq!(files_in(&dir), ["clip-H264.mp4"]);
 }
 
 #[test]

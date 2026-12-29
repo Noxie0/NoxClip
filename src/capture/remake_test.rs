@@ -110,6 +110,7 @@ fn trims_show_what_was_there() {
             [(0.37, 1.9, &[]), (1.73, 4.4, &[(2.21, 3.43)]), (2.05, 2.6, &[])];
         for (start_secs, end_secs, cut_ranges) in plans {
             let spec = ClipEditSpec { start_secs, end_secs, cut_ranges, ..Default::default() };
+            let _ = std::fs::remove_file(&target);
             let began = Instant::now();
             let (_, kept) = edit_mp4_with_segments(clip, &target, &spec).unwrap();
             let took = began.elapsed().as_millis();

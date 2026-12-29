@@ -4,7 +4,7 @@
 
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{BufReader, ErrorKind, Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -18,8 +18,10 @@ use super::pieces::{Frames, Piece};
 use super::remade_sound::RemadeSound;
 use super::sound::write_sound;
 use crate::capture::{make_again, Again};
+use crate::clip_tag::content_len;
 use crate::library::rights::{is_refusal, when_free, REFUSED};
 use crate::library::Mark;
+use crate::win_ffi::rename_new;
 use super::{is_mix_track_name, MuxedSample, TempFile, WRITE_BUFFER};
 
 const SHORTEST_CLIP: f64 = 0.25;
@@ -33,6 +35,7 @@ const MOST_AGAIN_SECS: f64 = 60.0;
 /// Without new pictures a part has to have a key frame of its own.
 pub(super) const TOO_SHORT: &str = "A part between two cuts is too short for this clip";
 pub(super) const STILL_SAVING: &str = "This clip is still being saved";
+pub(super) const CHANGED: &str = "The file of this clip has changed meanwhile, so nothing was saved";
 
 /// What to do with a clip. Times are seconds of the source; sound tracks are counted without
 /// the mix.
@@ -86,6 +89,7 @@ pub(super) fn edit_with(
         return Err("Nothing left in clip after cuts".into());
     }
     let _only = OnlyEdit::of(dst)?;
+    let content = content_len(src);
     let source = File::open(src).map_err(|e| format!("open source clip: {e}"))?;
     let source_len = source.metadata().map_err(|e| format!("open source clip: {e}"))?.len();
     let folder = dst.parent().unwrap_or(Path::new(""));
@@ -100,7 +104,7 @@ pub(super) fn edit_with(
     let meta = probe_mp4_metadata(&temp.path).map_err(|e| format!("verify trimmed mp4: {e}"))?;
     check_cancelled(spec)?;
     if src == dst {
-        put_in_place(temp, dst)?;
+        put_in_place(temp, dst, content)?;
     } else {
         temp.rename_to(dst).map_err(|e| not_in_place(&e))?;
     }
@@ -155,28 +159,41 @@ fn not_in_place(e: &std::io::Error) -> String {
     if is_refusal(e) { REFUSED.to_owned() } else { format!("replace clip: {e}") }
 }
 
+/// A name beside the clip that nothing has. One that was left there may be all that is left of
+/// a clip.
+fn name_aside(clip: &Path) -> PathBuf {
+    let named = |ending: String| {
+        let mut name = OsString::from(clip);
+        name.push(ending);
+        PathBuf::from(name)
+    };
+    let mut names = (1..).map(|n| named(if n == 1 { ".bak".to_owned() } else { format!(".bak{n}") }));
+    names.find(|name| !name.exists()).expect("a free number")
+}
+
 /// Puts the finished file in the place of the clip it was made of. That one steps aside first
-/// and is deleted last, so there is a whole clip on the disk at every moment.
-pub(super) fn put_in_place(temp: TempFile, dst: &Path) -> Result<(), String> {
+/// and is deleted last, so there is a whole clip on the disk at every moment. No other file is
+/// replaced on the way. `content`: how long the clip was, without what Rewarp writes behind it.
+pub(super) fn put_in_place(temp: TempFile, dst: &Path, content: u64) -> Result<(), String> {
     let failed = |e: std::io::Error| not_in_place(&e);
     if !dst.exists() {
         return temp.rename_to(dst).map_err(failed);
     }
-    let mut backup = OsString::from(dst);
-    backup.push(".bak");
-    let backup = PathBuf::from(backup);
-    match fs::remove_file(&backup) {
-        Err(e) if e.kind() != ErrorKind::NotFound => return Err(failed(e)),
-        _ => {}
+    let backup = name_aside(dst);
+    when_free(|| rename_new(dst, &backup)).map_err(failed)?;
+    let back = |why: String| match when_free(|| rename_new(&backup, dst)) {
+        Ok(()) => why,
+        Err(_) => format!("{why} (the clip is now {})", backup.display()),
+    };
+    // Somebody can have moved the clip away and put another file there. Only seen for certain
+    // now, as one that is still being written cannot be read.
+    if content_len(&backup) != content {
+        return Err(back(CHANGED.into()));
     }
-    when_free(|| fs::rename(dst, &backup)).map_err(failed)?;
     if let Err(e) = temp.rename_to(dst) {
-        return Err(match fs::rename(&backup, dst) {
-            Ok(()) => failed(e),
-            Err(_) => format!("replace clip: {e} (the clip is now {})", backup.display()),
-        });
+        return Err(back(failed(e)));
     }
-    if let Err(e) = fs::remove_file(&backup) {
+    if let Err(e) = when_free(|| fs::remove_file(&backup)) {
         crate::log::warn("remuxer", &format!("old clip left behind: {e}"));
     }
     Ok(())
