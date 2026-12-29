@@ -99,6 +99,35 @@ fn it_is_the_clip_that_the_slow_way_makes() {
     }
 }
 
+/// As graphics cards deliver them: a mark before every picture, and the
+/// parameter sets behind it.
+#[test]
+fn pictures_of_a_real_encoder_are_ready_too() {
+    for (codec, mark) in [(VideoCodec::H264, &[0x09_u8, 0x10][..]), (VideoCodec::Hevc, &[0x46, 1, 0x50])] {
+        let dir = TestDir::new(&format!("live-marks-{codec:?}"));
+        let details = details(codec, true);
+        let spooler = start(&dir, &details);
+        let mut packets = video(codec, 180, 30, 15);
+        for picture in &mut packets {
+            picture.data = [&[0, 0, 0, 1][..], mark, &picture.data.read().unwrap()].concat().into();
+        }
+        push(&spooler, [packets.clone(), sound()].concat());
+        let spool = spooler.finish();
+        assert!(read_spool_meta(&spool).unwrap().ready.is_some(), "{codec:?}");
+        let files = both(&dir, &spool, &details);
+        let bytes = files.each_ref().map(|f| fs::read(f).unwrap());
+        let movies = files.each_ref().map(|f| movie(f));
+        let [live, slow] = [&movies[0].tracks[0], &movies[1].tracks[0]];
+        assert_eq!((live.samples.len(), &live.stsd_box), (180, &slow.stsd_box));
+        for (a, b) in live.samples.iter().zip(&slow.samples) {
+            assert_eq!(sample_data(&bytes[0], a), sample_data(&bytes[1], b));
+        }
+        let parts = read_spool_parts(&spool, &details).unwrap();
+        let pictures = parts[0].packets.iter().filter(|p| p.is_video());
+        assert!(pictures.zip(&packets).all(|(a, b)| a.data.read().unwrap() == b.data.read().unwrap()));
+    }
+}
+
 #[test]
 fn sound_that_begins_later_is_silent_until_then() {
     let dir = TestDir::new("live-late");

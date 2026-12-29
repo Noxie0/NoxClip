@@ -59,6 +59,8 @@ enum Owner {
     Mix,
     Track(PacketTrack),
     Silence,
+    /// The newest picture, when it lies in the file in another form.
+    Picture,
 }
 
 /// An encoder and where its packets went.
@@ -224,11 +226,17 @@ impl LiveClip {
         if sample.is_empty() {
             return Ok(Vec::new());
         }
+        let mut out = Vec::new();
         if !stored.ends_with(&sample) {
-            return Err("a picture has an unusual form");
+            // The first one has the setup of the decoder in between, which goes into
+            // the tables. All others are taken as they are.
+            if !self.pictures.is_empty() {
+                return Err("a picture has an unusual form");
+            }
+            out.extend(batch(Owner::Picture, std::slice::from_ref(&sample)));
         }
         self.samples.push(MuxedSample {
-            offset: offset + (stored.len() - sample.len()) as u64,
+            offset: offset + stored.len().saturating_sub(sample.len()) as u64,
             size: sample.len() as u32,
             duration_ticks: 0,
             cts_offset: 0,
@@ -236,7 +244,8 @@ impl LiveClip {
         });
         self.video_end = self.video_end.max(packet.end_100ns());
         self.pictures.push(EncodedPacket { data: PacketData::nothing(), ..packet.clone() });
-        self.encode_until(place_in(packet.pts_100ns, self.start()) - DELAY)
+        self.encode_until(place_in(packet.pts_100ns, self.start()) - DELAY, &mut out)?;
+        Ok(out)
     }
 
     fn start(&self) -> i64 {
@@ -272,12 +281,11 @@ impl LiveClip {
         Ok(())
     }
 
-    fn encode_until(&mut self, sample: i64) -> Given<Vec<Batch>> {
-        let mut out = Vec::new();
+    fn encode_until(&mut self, sample: i64, out: &mut Vec<Batch>) -> Given<()> {
         while (self.done + BLOCK) as i64 <= sample {
-            self.block(BLOCK, false, &mut out)?;
+            self.block(BLOCK, false, out)?;
         }
-        Ok(out)
+        Ok(())
     }
 
     /// Encodes the next `count` samples of every track.
@@ -317,12 +325,17 @@ impl LiveClip {
 
     /// The batch is in the file, at `offset`.
     pub fn placed(&mut self, batch: &Batch, mut offset: u64) {
+        if batch.owner == Owner::Picture {
+            self.samples.last_mut().into_iter().for_each(|sample| sample.offset = offset);
+            return;
+        }
         let samples = batch.sizes.iter().map(|&size| {
             offset += u64::from(size);
             MuxedSample { offset: offset - u64::from(size), size, duration_ticks: PACKET as u32, cts_offset: 0, is_sync: true }
         });
         let samples: Vec<_> = samples.collect();
         match batch.owner {
+            Owner::Picture => {}
             Owner::Silence => self.silence = samples.last().cloned(),
             Owner::Mix => self.mix.iter_mut().for_each(|mix| mix.samples.extend_from_slice(&samples)),
             Owner::Track(kind) => {
