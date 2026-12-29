@@ -2,6 +2,9 @@
 //! folders they are in are called, and the titles of windows.
 
 use std::ops::Range;
+use std::path::Path;
+
+use serde_json::{Deserializer, Value};
 
 use crate::config::AppConfig;
 use crate::game_detector::is_our_name;
@@ -31,21 +34,29 @@ const GAMES: [(&str, &str); 7] = [
     ("[game] ", " is gone, so it is not pinned any more"),
 ];
 const FOUND: &str = "[game] found ";
+/// Where a line has the clips folder, which can be another one by now.
+const FOLDERS: [(&str, &str); 2] = [("Clips folder unavailable: ", ""), (" clips are missing in ", " (drive not connected?)")];
+/// Where the settings stand, or what has changed in them.
+const SETTINGS: &str = "[settings] ";
+/// The lists of games in the settings.
+const LISTS: [&str; 3] = ["added", "ignored", "profiles"];
 /// What a clip or recording of no game is of.
 const DESKTOP: &str = "Desktop";
 /// In place of the name of a game we do not know. That is what its window says,
 /// and anything can stand in there.
-pub(super) const TITLE: &str = "<title>";
+const TITLE: &str = "<title>";
 
 /// Endings of files that people name. Their names and folders are left out
 /// wherever they stand.
 const FILES: [&str; 10] = [".mp4", ".mkv", ".mov", ".webm", ".avi", ".png", ".jpg", ".jpeg", ".mp3", ".wav"];
 
 const HOME: &str = "%USERPROFILE%";
+const CLIPS: &str = "<clips folder>";
+const USER: &str = "<user>";
 
 /// What this report leaves out wherever it stands.
 pub(super) struct Private {
-    /// The user folder and the user name.
+    /// The clips folder, the user folder and the user name.
     words: Vec<(String, &'static str)>,
     /// Every game with what it is called in the report, the longest first: one
     /// title can be the beginning of another.
@@ -57,23 +68,19 @@ impl Private {
     /// that is sent.
     pub(super) fn of(log: &str, config: &AppConfig) -> Self {
         let mut games = found_games(log);
-        let listed = config.games.added.iter().chain(&config.games.ignored).chain(config.games.profiles.iter().map(|own| &own.game));
-        for name in listed.filter(|name| !can_be_told(name)) {
-            // As it is, and as it stands in the settings.
-            let quoted = serde_json::to_string(name).unwrap_or_default();
-            for name in [name, quoted.trim_matches('"')] {
-                if !games.iter().any(|(game, _)| game == name) {
-                    games.push((name.to_owned(), TITLE.to_owned()));
-                }
+        let entries = config.games.added.iter().chain(&config.games.ignored).filter(|entry| !is_program(entry));
+        for name in entries.chain(config.games.profiles.iter().map(|own| &own.game)) {
+            if !is_known(name) && !games.iter().any(|(game, _)| game == name) {
+                games.push((name.to_owned(), TITLE.to_owned()));
             }
         }
         games.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
-        Self { words: words(), games }
+        Self { words: words(&config.library.folder), games }
     }
 
     /// What the report calls a game.
     fn called<'a>(&'a self, name: &'a str) -> &'a str {
-        if name == DESKTOP || can_be_told(name) {
+        if name == DESKTOP || is_known(name) {
             return name;
         }
         self.games.iter().find(|(game, _)| game == name).map_or(TITLE, |(_, instead)| instead)
@@ -83,7 +90,7 @@ impl Private {
     pub(super) fn scrub(&self, log: &str) -> String {
         // The user name goes last: "Edi" is also in "Saved edits to", and the rest
         // is found by such words.
-        let (homes, names): (Vec<_>, Vec<_>) = self.words.iter().partition(|(_, instead)| *instead == HOME);
+        let (folders, names): (Vec<_>, Vec<_>) = self.words.iter().partition(|(_, instead)| *instead != USER);
         let replaced = |line: String, words: &[&(String, &str)]| words.iter().fold(line, |line, (word, instead)| replace_ignoring_case(&line, word, instead));
         // A very short title would also hit ordinary words. It is only left out
         // where a line names the game.
@@ -100,12 +107,16 @@ impl Private {
                 let called = self.called(&line[place.clone()]).to_owned();
                 line.replace_range(place, &called);
             }
+            if let Some(place) = between(&line, &FOLDERS) {
+                line.replace_range(place, CLIPS);
+            }
+            line = without_listed(line);
             for (title, instead) in &titles {
                 if line.contains(title) {
                     line = line.replace(title, instead);
                 }
             }
-            line = without_files(&replaced(without_device(line), &homes));
+            line = without_files(&replaced(without_device(line), &folders));
             out.push_str(&replaced(line, &names));
             out.push_str(ending);
         }
@@ -113,22 +124,87 @@ impl Private {
     }
 }
 
-/// Whether a game with this name can be named: it is one we know, or a program.
-pub(super) fn can_be_told(name: &str) -> bool {
-    is_our_name(name, "") || name.to_ascii_lowercase().ends_with(".exe")
+/// Whether we know a game with this name.
+fn is_known(name: &str) -> bool {
+    is_our_name(name, "")
 }
 
-/// The user folder and the Windows user name of this PC.
-fn words() -> Vec<(String, &'static str)> {
+/// Whether this is the file of a program. Only to be asked where one stands: a
+/// title can end like that too.
+fn is_program(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".exe")
+}
+
+/// Takes the titles of windows out of the lists of games in the settings.
+pub(super) fn without_titles(games: &mut Value) {
+    for list in LISTS {
+        if let Some(entries) = games.get_mut(list) {
+            without_titles_in(entries);
+        }
+    }
+}
+
+fn without_titles_in(entries: &mut Value) {
+    for entry in entries.as_array_mut().into_iter().flatten() {
+        // A profile has the name of the game, the others mostly a program.
+        let (name, program) = if entry.is_object() { (entry.get_mut("game"), false) } else { (Some(entry), true) };
+        let Some(name) = name else { continue };
+        if name.as_str().is_some_and(|name| !is_known(name) && !(program && is_program(name))) {
+            *name = TITLE.into();
+        }
+    }
+}
+
+/// Versions before 2.6 wrote the settings down with the titles in them.
+fn without_listed(mut line: String) -> String {
+    let Some(from) = line.find(SETTINGS).map(|at| at + SETTINGS.len()) else { return line };
+    if let Ok(mut all) = serde_json::from_str::<Value>(&line[from..]) {
+        if let Some(games) = all.get_mut("games") {
+            without_titles(games);
+            line.replace_range(from.., &all.to_string());
+        }
+        return line;
+    }
+    // What has changed, like "games.added: [..] -> [..]".
+    for list in LISTS {
+        let place = format!("games.{list}: ");
+        let Some(mut at) = line.find(&place).map(|at| at + place.len()) else { continue };
+        while let Some((mut entries, len)) = first_value(&line[at..]) {
+            without_titles_in(&mut entries);
+            let clean = entries.to_string();
+            line.replace_range(at..at + len, &clean);
+            at += clean.len();
+            if !line[at..].starts_with(" -> ") {
+                break;
+            }
+            at += " -> ".len();
+        }
+    }
+    line
+}
+
+/// The value a text begins with, and how long it is there.
+fn first_value(text: &str) -> Option<(Value, usize)> {
+    let mut values = Deserializer::from_str(text).into_iter::<Value>();
+    let value = values.next()?.ok()?;
+    Some((value, values.byte_offset()))
+}
+
+/// The clips folder, the user folder and the Windows user name of this PC.
+fn words(clips: &str) -> Vec<(String, &'static str)> {
+    let both = |folder: &str, instead| [(folder.replace('/', "\\"), instead), (folder.replace('\\', "/"), instead)];
     let mut words = Vec::new();
+    // The first, because it is mostly in the user folder. A whole drive has no name.
+    if Path::new(clips).file_name().is_some() {
+        words.extend(both(clips.trim_end_matches(['\\', '/']), CLIPS));
+    }
     if let Some(home) = std::env::var_os("USERPROFILE").map(|h| h.to_string_lossy().into_owned()) {
-        words.push((home.replace('/', "\\"), HOME));
-        words.push((home.replace('\\', "/"), HOME));
+        words.extend(both(&home, HOME));
     }
     if let Some(name) = std::env::var_os("USERNAME").map(|n| n.to_string_lossy().into_owned()) {
         // A very short name would also hit ordinary words.
         if name.chars().count() >= 3 {
-            words.push((name, "<user>"));
+            words.push((name, USER));
         }
     }
     words
@@ -154,10 +230,15 @@ fn game_in(line: &str) -> Option<(Range<usize>, Option<&str>)> {
         let older = || found.rsplit_once(" (").map(|(name, class)| (name, class.trim_end_matches(')')));
         return known.or_else(older).map(|(name, program)| (from..from + name.len(), Some(program)));
     }
-    GAMES.iter().find_map(|(before, after)| {
+    between(line, &GAMES).map(|place| (place, None))
+}
+
+/// What a line has at the first of these places: what is before it, and after.
+fn between(line: &str, places: &[(&str, &str)]) -> Option<Range<usize>> {
+    places.iter().find_map(|(before, after)| {
         let from = line.find(before)? + before.len();
         let len = if after.is_empty() { line.len() - from } else { line[from..].rfind(after)? };
-        Some((from..from + len, None))
+        Some(from..from + len)
     })
 }
 
@@ -170,7 +251,7 @@ fn found_games(log: &str) -> Vec<(String, String)> {
         let name = &line[place];
         let called = match program {
             _ if is_our_name(name, program) => name,
-            _ if can_be_told(program) => program,
+            _ if is_program(program) => program,
             _ => TITLE,
         };
         match games.iter_mut().find(|(game, _)| game == name) {
@@ -223,10 +304,10 @@ fn file_in(text: &str) -> (usize, String) {
         let from = at.checked_sub(1).filter(|&from| text.as_bytes()[from].is_ascii_alphabetic())?;
         stands_alone(from).then(|| (from, format!("{}…\\", &text[from..at + 2])))
     });
-    let home = text.rfind(HOME).map(|at| (at, format!("{HOME}\\…\\")));
+    let ours = [CLIPS, HOME].into_iter().filter_map(|folder| text.rfind(folder).map(|at| (at, format!("{folder}\\…\\"))));
     let server = text.match_indices("\\\\").filter(|(at, _)| text[..*at].chars().next_back().is_none_or(|c| c.is_whitespace() || "\"'(".contains(c)));
     let server = server.last().map(|(at, _)| (at, "\\\\…\\".to_owned()));
-    if let Some(path) = drive.chain(home).chain(server).max_by_key(|(at, _)| *at) {
+    if let Some(path) = drive.chain(ours).chain(server).max_by_key(|(at, _)| *at) {
         return path;
     }
     // Only its name, which can have neither of these in it.
@@ -306,6 +387,9 @@ mod tests {
     fn titles_of_windows_are_left_out() {
         let log = "a [game] found Letter to Alice - Writer: writer.exe (full screen, window class Writer)\n\
                    a [game] closed Letter to Alice - Writer\n\
+                   a [game] found C:\\Alice\\diary.exe: cmd.exe (full screen, window class x)\n\
+                   a [event] Recording started: C:\\Alice\\diary.exe\n\
+                   a [event] Recording started: Bob's diary.exe\n\
                    a [game] found Valorant: VALORANT-Win64-Shipping.exe (full screen, window class UnrealWindow)\n\
                    a [game] found My Tool: My_Tool-Win64.exe (in a window, window class x)\n\
                    a [game] found Old Game (UnityWndClass)\n\
@@ -313,6 +397,9 @@ mod tests {
                    a [game] closed Valorant\n";
         let clean = "a [game] found writer.exe: writer.exe (full screen, window class Writer)\n\
                      a [game] closed writer.exe\n\
+                     a [game] found cmd.exe: cmd.exe (full screen, window class x)\n\
+                     a [event] Recording started: cmd.exe\n\
+                     a [event] Recording started: <title>\n\
                      a [game] found Valorant: VALORANT-Win64-Shipping.exe (full screen, window class UnrealWindow)\n\
                      a [game] found My Tool: My_Tool-Win64.exe (in a window, window class x)\n\
                      a [game] found <title> (UnityWndClass)\n\
@@ -359,12 +446,48 @@ mod tests {
             profiles: vec![profile("Valorant"), profile(r#"Letter to "Alice" - Writer"#)],
             ..Default::default()
         };
-        let config = AppConfig { games, ..Default::default() };
-        let line = |a: &str, b: &str| format!(r#"[settings] "added":["my_game.exe","{a}"],"profiles":[{{"game":"Valorant"}},{{"game":"{b}"}}]"#);
-        let log = line("Alice's tool", r#"Letter to \"Alice\" - Writer"#);
-        assert_eq!(Private::of(&log, &config).scrub(&log), line(TITLE, TITLE));
-        let sent = crate::report::settings(&config);
+        let sent = crate::report::settings(&AppConfig { games, ..Default::default() });
         assert!(!sent.contains("Alice") && sent.contains("my_game.exe") && sent.contains("Valorant"), "{sent}");
+    }
+
+    /// Those of a version before 2.6, and they may be others by now.
+    #[test]
+    fn titles_in_older_settings_are_left_out_too() {
+        let log = |tool: &str, letter: &str, ann: &str| {
+            format!(
+                r#"a [settings] {{"games":{{"added":["my_game.exe","{tool}"],"on":true,"profiles":[{{"game":"Valorant"}},{{"game":"{letter}"}}]}},"video":{{"fps":60}}}}
+                a [settings] games.ignored: [] -> ["{ann}"], games.profiles: [{{"fps":60,"game":"{letter}"}},{{"game":"Valorant"}}] -> [], video.fps: 60 -> 120
+                a [settings] video.quality: 20 -> 22
+"#
+            )
+        };
+        let private = Private::of("", &AppConfig::default());
+        assert_eq!(private.scrub(&log("Alice's tool", r#"Letter to \"Alice\""#, "Ann")), log(TITLE, TITLE, TITLE));
+    }
+
+    #[test]
+    fn the_clips_folder_is_left_out() {
+        let scrub = |folder: &str, line: &str| {
+            let mut config = AppConfig::default();
+            config.library.folder = folder.into();
+            Private::of("", &config).scrub(line)
+        };
+        let config_of_a_game = r"[auto_clip] wrote D:\Games\dota\gsi.cfg";
+        for (line, clean) in [
+            // Another one was chosen since.
+            (r"[x] Clips folder unavailable: E:\For Alice", "[x] Clips folder unavailable: <clips folder>"),
+            (
+                r"[x] nothing pruned: all 7 clips are missing in E:\For Alice (drive not connected?)",
+                "[x] nothing pruned: all 7 clips are missing in <clips folder> (drive not connected?)",
+            ),
+            (r"[x] could not remove d:\of alice\Clips\.rewarp\recording\a.json: denied", r"[x] could not remove <clips folder>\.rewarp\recording\a.json: denied"),
+            (r"[trim] 1 s of D:\Of Alice\Clips\Quake\ace.mp4 to D:/Of Alice/Clips/b.mp4", r"[trim] 1 s of <clips folder>\…\<name>.mp4 to <clips folder>\…\<name>.mp4"),
+            (config_of_a_game, config_of_a_game),
+        ] {
+            assert_eq!(scrub(r"D:\Of Alice\Clips\", line), clean);
+        }
+        // A whole drive says nothing about anybody.
+        assert_eq!(scrub(r"D:\", config_of_a_game), config_of_a_game);
     }
 
     #[test]

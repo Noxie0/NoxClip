@@ -72,15 +72,20 @@ fn is_crash(line: &str) -> bool {
     line.contains("PANIC") || line.contains("] CRASH 0x")
 }
 
+/// The first day of a log and the last one. Not every line begins with a day:
+/// some entries have more than one line.
+fn days_of(log: &str) -> (String, String) {
+    let day = |line: &str| crate::log::leading_day(line.as_bytes()).map(str::to_owned);
+    (log.lines().find_map(day).unwrap_or_default(), log.lines().rev().find_map(day).unwrap_or_default())
+}
+
 /// What a report starts with: this PC, the settings, the clips, and which
 /// days the log covers.
 fn summary(config: &crate::config::AppConfig, windows: &str, graphics: &str, log: &str) -> String {
     let clips = Path::new(&config.library.folder);
     let free = crate::library::free_disk_space_bytes(clips).map_or("unknown".to_owned(), |b| format!("{:.0} GB", b as f64 / 1e9));
     let drive = config.library.folder.chars().take(2).collect::<String>();
-    let days = |mut lines: Box<dyn Iterator<Item = &str> + '_>| lines.find(|l| l.len() > 10 && l.as_bytes()[4] == b'-').map(|l| l[..10].to_owned());
-    let first = days(Box::new(log.lines())).unwrap_or_default();
-    let last = days(Box::new(log.lines().rev())).unwrap_or_default();
+    let (first, last) = days_of(log);
     let crashes = log.lines().filter(|l| is_crash(l)).count();
     let problems = log.lines().filter(|l| l.contains(" ERROR ") || l.contains(" WARN ")).count();
     let store = if crate::store::is_store_app() { " (Store)" } else { "" };
@@ -123,13 +128,8 @@ pub fn settings(config: &crate::config::AppConfig) -> String {
         own.iter_mut().for_each(|sound| *sound = sound["sound"].take());
     }
     // Games we do not know are called what their window says.
-    for list in ["/games/added", "/games/ignored", "/games/profiles"] {
-        for entry in all.pointer_mut(list).and_then(serde_json::Value::as_array_mut).into_iter().flatten() {
-            let name = if entry.is_object() { &mut entry["game"] } else { entry };
-            if name.as_str().is_some_and(|name| !private::can_be_told(name)) {
-                *name = private::TITLE.into();
-            }
-        }
+    if let Some(games) = all.get_mut("games") {
+        private::without_titles(games);
     }
     if let Some(all) = all.as_object_mut() {
         all.remove("window");
@@ -300,6 +300,13 @@ mod tests {
         assert!(!sent.contains(&who), "{sent}");
         assert!(sent.contains(r#""bucket":"set""#) && sent.contains(r#""new_clips_from":5"#), "{sent}");
         assert!(sent.contains(&format!(r#""own_sounds":["{:?}"]"#, UiSound::ALL[0])), "{sent}");
+    }
+
+    #[test]
+    fn lines_without_a_day_say_nothing_about_the_days() {
+        let log = "the end of an entry\n2026-12-21 17:00:38 INFO  a\n1234-1234猫\n2026-12-22 08:00:00 WARN  b\n1234-1234猫\n";
+        assert_eq!(days_of(log), ("2026-12-21".into(), "2026-12-22".into()));
+        assert_eq!(days_of("nothing"), Default::default());
     }
 
     #[test]

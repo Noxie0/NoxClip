@@ -261,7 +261,7 @@ fn time_text(unix: i64) -> String {
 }
 
 /// The day a line begins with, if it begins with one.
-fn leading_day(line: &[u8]) -> Option<&str> {
+pub(crate) fn leading_day(line: &[u8]) -> Option<&str> {
     let day = line.get(..10)?;
     let fits = day.iter().enumerate().all(|(i, b)| match i {
         4 | 7 => *b == b'-',

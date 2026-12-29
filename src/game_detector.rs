@@ -153,9 +153,11 @@ fn class_of(hwnd: HWND) -> String {
     text(&class, len)
 }
 
+/// As one line, because it can get into the log and onto the screen.
 fn text(buffer: &[u16], len: i32) -> String {
     let len = usize::try_from(len).unwrap_or(0).min(buffer.len());
-    String::from_utf16_lossy(&buffer[..len]).trim().to_owned()
+    let text = String::from_utf16_lossy(&buffer[..len]);
+    text.replace(char::is_control, " ").trim().to_owned()
 }
 
 /// Visible and at least as big as its screen. Where it sits does not matter:
@@ -310,6 +312,13 @@ mod tests {
 
     fn chosen(pinned: Option<&str>, front: Option<&DetectedGame>, running: &[DetectedGame]) -> Option<isize> {
         choose_capture_game(pinned, front.cloned(), running).map(|g| g.hwnd)
+    }
+
+    #[test]
+    fn a_title_is_one_line() {
+        let title: Vec<u16> = " Letter\r\nto\tAlice\n".encode_utf16().collect();
+        assert_eq!(text(&title, title.len() as i32), "Letter  to Alice");
+        assert_eq!((text(&title, 3), text(&title, 999).len(), text(&title, -1)), ("Le".into(), 16, String::new()));
     }
 
     #[test]
