@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::super::core::{hold, Core};
 use super::super::lifecycle::{catching, Claim};
-use super::bar::{self, Bar, Button, Look, Take, BACK, GROOVE, HOW, KINDS, LIME, MUTED, PLACES};
+use super::bar::{Bar, Button, Look, Take, APART, BACK, GROOVE, HIGH, HOW, ICON, KINDS, LIME, MUTED, PLACES};
 use super::choice::Shape;
 use super::{card, last, scale_at, snip, tell_failure, Film, Made, SNIPPING};
 
@@ -43,16 +43,15 @@ const NEW: u32 = WM_APP + 1;
 const TO_FRONT: u32 = WM_APP + 2;
 
 /// In points.
-const MARGIN: f32 = 14.0;
-const GAP: f32 = 9.0;
-const HIGH: f32 = 38.0;
-const HINT: f32 = 38.0;
-
-/// How long one can wait, in seconds.
-const WAITS: [Button; 4] = [Button::Wait(0), Button::Wait(3), Button::Wait(5), Button::Wait(10)];
-
+const MARGIN: f32 = 12.0;
+const NEW_WIDE: f32 = 84.0;
+const DELAY_WIDE: f32 = 66.0;
+const HINT: f32 = 32.0;
 /// Between the icon and the word of "New".
 const BESIDE: f32 = 5.0;
+
+/// How long one can wait, in seconds. Each click on the delay takes the next one.
+const WAITS: [u32; 4] = [0, 3, 5, 10];
 
 const LIME_LIT: Rgb = [199, 250, 94];
 const LIME_HELD: Rgb = [160, 212, 50];
@@ -67,49 +66,25 @@ enum Part {
 /// Where everything is.
 struct Places {
     size: (i32, i32),
-    grooves: [RECT; 3],
+    grooves: [RECT; 2],
     parts: Vec<(Part, RECT)>,
     hint: RECT,
 }
 
 impl Places {
-    /// What to make beside "New"; below it what to take, and the delay.
-    fn new(bar: &Bar, canvas: &Canvas) -> Self {
-        let [margin, gap, rim, high, hint] = [MARGIN, GAP, bar::RIM, HIGH, HINT].map(|points| bar.px(points));
-        let row = |buttons: &[Button], left: i32, top: i32| {
-            let mut x = left + rim;
-            let mut parts = Vec::new();
-            for button in buttons {
-                let right = x + wide(bar, canvas, *button);
-                parts.push((Part::Choice(*button), RECT { left: x, top: top + rim, right, bottom: top + high - rim }));
-                x = right;
-            }
-            (RECT { left, top, right: x + rim, bottom: top + high }, parts)
-        };
-        let (first, second) = (margin, margin + high + gap);
-        let (places, below) = row(&PLACES, margin, second);
-        let (waits, waiting) = row(&WAITS, places.right + gap, second);
-        let wide = row(&KINDS, 0, first).0.right;
-        let (kinds, above) = row(&KINDS, waits.right - wide, first);
-        // It gets what is left of its row.
-        let new = RECT { left: margin, top: first, right: kinds.left - gap, bottom: first + high };
-        let parts = std::iter::once((Part::New, new)).chain(above).chain(below).chain(waiting).collect();
-        let hint = RECT { left: 0, top: second + high, right: waits.right + margin, bottom: second + high + hint };
-        Self { size: (hint.right, hint.bottom), grooves: [kinds, places, waits], parts, hint }
+    /// One row, and a line of words below it.
+    fn new(bar: &Bar) -> Self {
+        let [margin, gap, high, hint] = [MARGIN, APART, HIGH, HINT].map(|points| bar.px(points));
+        let place = |left: i32, wide: f32| RECT { left, top: margin, right: left + bar.px(wide), bottom: margin + high };
+        let new = place(margin, NEW_WIDE);
+        let (kinds, first) = bar.group(new.right + gap, margin, KINDS);
+        let (places, second) = bar.group(kinds.right + gap, margin, PLACES);
+        let delay = place(places.right + gap, DELAY_WIDE);
+        let choices = first.into_iter().chain(second).chain([(Button::Delay, delay)]);
+        let parts = std::iter::once((Part::New, new)).chain(choices.map(|(button, place)| (Part::Choice(button), place))).collect();
+        let hint = RECT { left: 0, top: margin + high, right: delay.right + margin, bottom: margin + high + hint };
+        Self { size: (hint.right, hint.bottom), grooves: [kinds, places], parts, hint }
     }
-}
-
-fn seconds(secs: u32) -> String {
-    format!("{secs} s")
-}
-
-/// Only the first delay has an icon beside its word.
-fn wide(bar: &Bar, canvas: &Canvas, button: Button) -> i32 {
-    let (icon, word) = match button {
-        Button::Wait(secs @ 1..) => (0.0, canvas.measure(&seconds(secs), &bar.font).0),
-        _ => (bar::ICON + bar::BESIDE, canvas.measure(button.name(), &bar.font).0),
-    };
-    bar.px(bar::INSET * 2.0 + icon) + word
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,8 +115,8 @@ struct Tool {
 
 impl Tool {
     fn new(scale: f32, (take, shape): (Take, Shape), key: String) -> Result<Self, String> {
-        let bar = Bar::new(scale, false);
-        let places = Places::new(&bar, &Canvas::new(1, 1)?);
+        let bar = Bar::new(scale);
+        let places = Places::new(&bar);
         let canvas = Canvas::new(places.size.0, places.size.1)?;
         let mut tool =
             Self { bar, canvas, places, scale, take, shape, wait: 0, key, under: None, held: false, busy: false, in_front: true, asks: None };
@@ -171,13 +146,20 @@ impl Tool {
             Button::Area => self.shape = Shape::Area,
             Button::Window => self.shape = Shape::Window,
             Button::Screen => self.shape = Shape::Screen,
-            Button::Wait(secs) => self.wait = secs,
-            Button::Kind | Button::Where | Button::Delay | Button::Close => {}
+            Button::Delay => {
+                let next = WAITS.into_iter().find(|secs| *secs > self.wait);
+                self.wait = next.unwrap_or(0);
+            }
+            Button::Wait(_) | Button::Close => {}
         }
         last::keep((self.take, self.shape));
     }
 
+    /// What the button under the pointer is, or what to do.
     fn hint(&self) -> String {
+        if let Some(Part::Choice(button)) = self.under {
+            return button.name().to_owned();
+        }
         let what = match self.take {
             Take::Photo => "take a screenshot",
             Take::Video => "record your screen",
@@ -194,14 +176,14 @@ impl Tool {
         for groove in self.places.grooves {
             self.canvas.fill(groove, round, GROOVE, 1.0);
         }
-        let look = Look { take: self.take, shape: self.shape, open: None };
+        let look = Look { take: self.take, shape: self.shape, open: false };
         for (part, place) in &self.places.parts {
             let lit = self.under == Some(*part);
             match *part {
                 Part::New => {
                     let back = if self.held && lit { LIME_HELD } else if lit { LIME_LIT } else { LIME };
                     self.canvas.fill(*place, round, back, 1.0);
-                    let (sign, between) = (self.bar.px(bar::ICON), self.bar.px(BESIDE));
+                    let (sign, between) = (self.bar.px(ICON), self.bar.px(BESIDE));
                     let word = self.canvas.measure("New", &self.bar.font).0;
                     let left = (place.left + place.right - sign - between - word) / 2;
                     let there = RECT { left, right: left + sign, ..*place };
@@ -209,14 +191,10 @@ impl Tool {
                     let there = RECT { left: there.right + between, ..*place };
                     self.canvas.write("New", &self.bar.font, there, DT_LEFT | HOW, ON_LIME);
                 }
-                Part::Choice(button) => {
-                    let chosen = button.is_chosen(look) || button == Button::Wait(self.wait);
-                    let ink = self.bar.back(&mut self.canvas, *place, chosen, lit);
-                    match button {
-                        Button::Wait(secs @ 1..) => self.canvas.write(&seconds(secs), &self.bar.font, *place, DT_CENTER | HOW, ink),
-                        _ => self.bar.label(&mut self.canvas, button, *place, ink, chosen),
-                    }
+                Part::Choice(Button::Delay) => {
+                    self.bar.worded(&mut self.canvas, Button::Delay, &format!("{} s", self.wait), *place, self.wait > 0, lit);
                 }
+                Part::Choice(button) => self.bar.button(&mut self.canvas, button, *place, button.is_chosen(look), lit),
             }
         }
         let words = self.hint();
@@ -616,16 +594,16 @@ mod tests {
         for scale in [1.0, 1.25, 1.5, 2.0] {
             let tool = tool(scale);
             let (parts, (width, height)) = (&tool.places.parts, tool.places.size);
-            assert_eq!(parts.len(), 11);
+            assert_eq!(parts.len(), 8);
+            assert!(width as f32 <= 430.0 * scale && height as f32 <= 80.0 * scale, "{width} x {height}");
             for (i, (part, a)) in parts.iter().enumerate() {
                 assert!(a.left >= 0 && a.right <= width && a.top >= 0 && a.bottom <= height, "{part:?}");
                 assert!(parts[..i].iter().all(|(_, b)| super::super::choice::overlap(*a, *b).is_none()), "{part:?}");
                 assert_eq!(tool.at(middle(&tool, *part)), Some(*part));
             }
-            // "New" is the largest, and both rows end at the same edge.
+            // "New" is the largest.
             let new = parts[0].1;
             assert!(parts[1..].iter().all(|(_, r)| r.right - r.left < new.right - new.left));
-            assert_eq!(tool.places.grooves[0].right, tool.places.grooves[2].right);
             assert_eq!((tool.at(POINT { x: 1, y: 1 }), tool.at(POINT { x: new.left, y: height - 5 })), (None, None));
         }
     }
@@ -636,7 +614,8 @@ mod tests {
         assert_eq!(tool.hint(), "Press New or F7 to take a screenshot");
         tool.pick(Button::Video);
         tool.pick(Button::Screen);
-        tool.pick(Button::Wait(5));
+        tool.pick(Button::Delay);
+        tool.pick(Button::Delay);
         assert_eq!((tool.take, tool.shape, tool.wait), (Take::Video, Shape::Screen, 5));
         // On another screen nothing of that is lost.
         tool.resize(1.5).unwrap();
@@ -644,11 +623,23 @@ mod tests {
         assert_eq!(tool.hint(), "Press New or F7 to record your screen");
         tool.key.clear();
         assert_eq!(tool.hint(), "Press New to record your screen");
-        for button in KINDS.iter().chain(&PLACES).chain(&WAITS) {
-            tool.pick(*button);
+        for button in KINDS {
+            tool.pick(button);
             let wide = tool.canvas.measure(&tool.hint(), &tool.bar.small).0;
             assert!(wide < tool.places.size.0);
         }
+        tool.under = Some(Part::Choice(Button::Text));
+        assert_eq!(tool.hint(), "Copy text");
+    }
+
+    #[test]
+    fn the_delay_goes_round() {
+        let mut tool = tool(1.0);
+        let mut next = || {
+            tool.pick(Button::Delay);
+            tool.wait
+        };
+        assert_eq!([next(), next(), next(), next(), next()], [3, 5, 10, 0, 3]);
     }
 
     /// Opens the real window, far away from every screen.
@@ -678,9 +669,9 @@ mod tests {
     #[test]
     #[ignore = "needs REWARP_DUMP_DIR"]
     fn tool_looks() {
-        for (name, scale) in [("tool_1", 1.0), ("tool_15", 1.5)] {
+        for (name, scale, wait, under) in [("tool_1", 1.0, 0, None), ("tool_15", 1.5, 5, Some(Part::Choice(Button::Window)))] {
             let mut tool = tool(scale);
-            tool.under = Some(Part::Choice(Button::Window));
+            (tool.wait, tool.under) = (wait, under);
             tool.compose();
             let (width, height) = tool.places.size;
             let bgra = tool.canvas.pixels().chunks_exact(4).flat_map(|p| [p[0], p[1], p[2], 255]).collect();

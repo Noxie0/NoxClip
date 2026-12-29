@@ -22,7 +22,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rewarp::audio::{play, Chime};
-use rewarp::config::{ScreenshotCard, SnipBar};
+use rewarp::config::ScreenshotCard;
 use rewarp::library::StorageWarning;
 use rewarp::screenshot::app::Wish;
 use rewarp::screenshot::{
@@ -295,7 +295,7 @@ fn ask(core: &Core, chosen: (bar::Take, choice::Shape)) -> Result<Asked, String>
     let scales = screens.iter().map(|r| (from_all(r), scale_at(middle(r)).0)).collect();
     let screens = screens.iter().map(from_all).collect();
     let choice = choice::Choice::new(from_all(&all), &windows, screens, POINT { x: at.x - all.left, y: at.y - all.top });
-    let overlay = overlay::Overlay::new(&frozen, choice, scale_at(at).0)?.in_style(look.bar == SnipBar::Small).starting_with(chosen).with_scales(scales);
+    let overlay = overlay::Overlay::new(&frozen, choice, scale_at(at).0)?.starting_with(chosen).with_scales(scales);
     // SAFETY: only asks.
     let front = unsafe { GetForegroundWindow() };
     rewarp::log::info("screenshot", &format!("bar opens after {} ms", asked.elapsed().as_millis()));
@@ -584,8 +584,7 @@ mod tests {
             }
             let mut overlay = overlay::Overlay::new(&frame, choice, scale).unwrap();
             if name == "large" {
-                overlay = overlay.in_style(true);
-                overlay.open_menu(bar::Menu::Kind);
+                overlay.open_menu();
             }
             let start = std::time::Instant::now();
             overlay.compose(whole);

@@ -9,6 +9,7 @@ Cloud storage, custom frame rates and a snipping tool.
 
 ### Improved
 - Move, minimize and maximize the window while a clip is open
+- Smaller toolbar when you take a screenshot
 - Maximize button in Setup and in the first-run setup
 - Help is now in Settings > About
 - Clearer capture status in the top bar and in the tray menu

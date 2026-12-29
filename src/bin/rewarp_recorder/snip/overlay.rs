@@ -25,7 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-use super::bar::{Bar, Button, Look, Menu, Take};
+use super::bar::{Bar, Button, Look, Take};
 use super::choice::{overlap, Choice, Shape};
 
 /// Only a little: one has to see what one takes.
@@ -65,9 +65,8 @@ pub(super) struct Overlay {
     font: Font,
     bar: Bar,
     take: Take,
-    /// The bar is in its small style.
-    small: bool,
-    open: Option<Menu>,
+    /// The menu of the delay is open.
+    open: bool,
     later: Option<u32>,
     /// Of the screen with the pointer, for the sizes: 1 is 100 %.
     scale: f32,
@@ -92,10 +91,9 @@ impl Overlay {
             dim,
             ready: Canvas::new(width, height)?,
             font,
-            bar: Bar::new(scale, false),
+            bar: Bar::new(scale),
             take: Take::Photo,
-            small: false,
-            open: None,
+            open: false,
             later: None,
             scale,
             scales: Vec::new(),
@@ -109,11 +107,6 @@ impl Overlay {
     pub(super) fn starting_with(mut self, (take, shape): (Take, Shape)) -> Self {
         self.take = take;
         self.choice.set_shape(shape);
-        self
-    }
-
-    pub(super) fn in_style(mut self, small: bool) -> Self {
-        (self.small, self.bar) = (small, Bar::new(self.scale, small));
         self
     }
 
@@ -133,7 +126,7 @@ impl Overlay {
         if scale != self.scale {
             self.scale = scale;
             self.font = Font::new((12.0 * scale).round() as i32);
-            self.bar = Bar::new(scale, self.small);
+            self.bar = Bar::new(scale);
         }
     }
 
@@ -142,9 +135,9 @@ impl Overlay {
         Look { take: self.take, shape: self.choice.shape(), open: self.open }
     }
 
-    /// Something was chosen, on the bar or in a menu.
+    /// Something was chosen on the bar.
     fn pick(&mut self, button: Button) {
-        self.open = None;
+        self.open = false;
         match button {
             Button::Photo => self.take = Take::Photo,
             Button::Video => self.take = Take::Video,
@@ -152,13 +145,8 @@ impl Overlay {
             Button::Area => self.choice.set_shape(Shape::Area),
             Button::Window => self.choice.set_shape(Shape::Window),
             Button::Screen => self.choice.set_shape(Shape::Screen),
-            Button::Kind | Button::Where | Button::Delay | Button::Wait(_) | Button::Close => {}
+            Button::Delay | Button::Wait(_) | Button::Close => {}
         }
-    }
-
-    /// Opens this menu, or closes it when it is open.
-    fn toggle(&mut self, menu: Menu) {
-        self.open = (self.open != Some(menu)).then_some(menu);
     }
 
     fn px(&self, points: f32) -> i32 {
@@ -181,7 +169,7 @@ impl Overlay {
 
     /// The window a click would take while an area can be drawn.
     fn offered(&self) -> Option<RECT> {
-        let free = self.choice.shape() == Shape::Area && !self.choice.is_drawing() && self.open.is_none() && !self.on_bar();
+        let free = self.choice.shape() == Shape::Area && !self.choice.is_drawing() && !self.open && !self.on_bar();
         if free { self.choice.under() } else { None }
     }
 
@@ -278,8 +266,8 @@ impl Overlay {
     }
 
     #[cfg(test)]
-    pub(super) fn open_menu(&mut self, menu: Menu) {
-        self.open = Some(menu);
+    pub(super) fn open_menu(&mut self) {
+        self.open = true;
     }
 
     #[cfg(test)]
@@ -480,9 +468,7 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, l
             change(hwnd, |o| o.choice.point(pointer(lparam)));
             let (button, on_bar) = OPEN.with_borrow(|open| open.as_ref().map_or((None, false), |o| (o.button(), o.on_bar())));
             match button {
-                Some(Button::Kind) => change(hwnd, |o| o.toggle(Menu::Kind)),
-                Some(Button::Where) => change(hwnd, |o| o.toggle(Menu::Where)),
-                Some(Button::Delay) => change(hwnd, |o| o.toggle(Menu::Delay)),
+                Some(Button::Delay) => change(hwnd, |o| o.open = !o.open),
                 Some(Button::Wait(secs)) => {
                     change(hwnd, |o| o.later = Some(secs));
                     done();
@@ -491,7 +477,7 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, l
                 Some(button) => change(hwnd, |o| o.pick(button)),
                 None if on_bar => {}
                 // A click beside the menu only closes it.
-                None if OPEN.with_borrow(|open| open.as_ref().is_some_and(|o| o.open.is_some())) => change(hwnd, |o| o.open = None),
+                None if OPEN.with_borrow(|open| open.as_ref().is_some_and(|o| o.open)) => change(hwnd, |o| o.open = false),
                 None => press(hwnd, lparam),
             }
         }
@@ -572,25 +558,25 @@ mod tests {
         o.choice.point(POINT { x: photo.left + 3, y: photo.top + 3 });
         assert_eq!(o.touched(), None);
         o.choice.point(POINT { x: 200, y: 200 });
-        o.toggle(Menu::Delay);
+        o.open = true;
         assert_eq!(o.touched(), None);
     }
 
     fn place_of(o: &Overlay, which: Button) -> RECT {
-        o.bar.buttons(o.choice.screen(), Some(Menu::Delay)).into_iter().find(|(b, _)| *b == which).unwrap().1
+        o.bar.buttons(o.choice.screen(), true).into_iter().find(|(b, _)| *b == which).unwrap().1
     }
 
     #[test]
     fn the_buttons_are_found_unless_an_area_is_drawn() {
         let mut o = overlay();
         let whole = o.ready.whole();
-        o.open = Some(Menu::Delay);
+        o.open = true;
         for (button, place) in o.bar.buttons(whole, o.open) {
             o.choice.point(POINT { x: place.left + 3, y: place.top + 3 });
             assert_eq!(o.button(), Some(button));
             o.compose(whole);
         }
-        o.open = None;
+        o.open = false;
         let window = place_of(&o, Button::Window);
         o.choice.press(POINT { x: 10, y: 200 });
         o.choice.point(POINT { x: window.left + 3, y: window.top + 3 });
@@ -598,20 +584,12 @@ mod tests {
     }
 
     #[test]
-    fn the_small_bar_has_the_same_choices_in_menus() {
-        let mut o = overlay().in_style(true);
-        let screen = o.choice.screen();
-        let all = |o: &Overlay| o.bar.buttons(screen, o.open).into_iter().map(|(b, _)| b).collect::<Vec<_>>();
-        assert_eq!(all(&o), [Button::Kind, Button::Where, Button::Delay, Button::Close]);
-        o.toggle(Menu::Where);
-        assert_eq!(all(&o)[4..], [Button::Area, Button::Window, Button::Screen]);
+    fn choosing_something_else_closes_the_menu() {
+        let mut o = overlay();
+        o.open = true;
         o.pick(Button::Screen);
-        o.toggle(Menu::Kind);
         o.pick(Button::Video);
-        assert_eq!(o.look(), Look { take: Take::Video, shape: Shape::Screen, open: None });
-        o.toggle(Menu::Delay);
-        o.toggle(Menu::Delay);
-        assert_eq!(o.open, None);
+        assert_eq!(o.look(), Look { take: Take::Video, shape: Shape::Screen, open: false });
     }
 
     #[test]
@@ -622,12 +600,11 @@ mod tests {
         let choice = Choice::new(whole, &[], vec![left, right], POINT { x: 5, y: 250 });
         // Opened on the small one of the two.
         let mut o = Overlay::new(&frozen, choice, 2.0).unwrap().with_scales(vec![(left, 1.0), (right, 2.0)]);
-        let wide = |o: &Overlay| { let p = o.bar.covers(o.choice.screen(), None)[0]; p.right - p.left };
+        let wide = |o: &Overlay| { let p = o.bar.covers(o.choice.screen(), false)[0]; p.right - p.left };
         let small = wide(&o);
         o.choice.point(POINT { x: 2000, y: 250 });
         o.fit_screen();
-        // Letters are fitted to whole pixels, so not to the point.
-        assert!((wide(&o) - small * 2).abs() <= small / 12, "{} {small}", wide(&o));
+        assert_eq!(wide(&o), small * 2);
         o.compose(whole);
         o.choice.point(POINT { x: 5, y: 250 });
         o.fit_screen();
