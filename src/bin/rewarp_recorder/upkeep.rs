@@ -5,6 +5,7 @@
 use rewarp::backup::{self, Kind, LibraryBackup};
 use rewarp::clip_tag::{self, ClipTag};
 use rewarp::library::StorageWarning;
+use windows::Win32::Foundation::ERROR_SHARING_VIOLATION;
 
 use super::*;
 
@@ -123,15 +124,20 @@ fn update_files(core: &Arc<Mutex<DaemonCore>>, lib: &ClipLibrary, mut ids: Vec<i
     if let Ok(mut g) = core.lock() {
         ids.append(&mut g.pending_tags);
     }
+    ids.sort_unstable();
+    ids.dedup();
     let (mut busy, mut mended) = (Vec::new(), 0);
     for clip in ids.into_iter().filter_map(|id| lib.get_by_id(id).ok().flatten()) {
         let file = Path::new(&clip.file);
         if !file.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
             continue;
         }
-        // One that is in use is looked at again in an hour.
-        mended += usize::from(rewarp::remuxer::group_sounds(file).unwrap_or(false));
-        if clip_tag::read(file) != Some(ClipTag::from(&clip)) && lib.write_tag(clip.id).is_err() {
+        let grouped = rewarp::remuxer::group_sounds(file);
+        mended += usize::from(grouped.as_ref().is_ok_and(|done| *done));
+        // Mostly by the window, which starts together with this and shows the newest ones.
+        let in_use = grouped.is_err_and(|e| e.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32));
+        let tagged = clip_tag::read(file) == Some(ClipTag::from(&clip)) || lib.write_tag(clip.id).is_ok();
+        if in_use || !tagged {
             busy.push(clip.id);
         }
     }
@@ -242,6 +248,43 @@ fn empty_trash(core: &Arc<Mutex<DaemonCore>>, lib: &ClipLibrary, cfg: &AppConfig
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::TestCore;
+    use rewarp::remuxer::Mp4Metadata;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    /// The boxes of a clip from before version 2.6: its mix is in no group.
+    fn older_clip() -> Vec<u8> {
+        let boxed = |tag: &[u8; 4], inside: &[u8]| [&(inside.len() as u32 + 8).to_be_bytes()[..], tag, inside].concat();
+        let sound = |name: &str, group: u8| {
+            let mut head = [0; 84];
+            head[35] = group;
+            let handler = [&[0; 8][..], b"soun", &[0; 12], name.as_bytes(), &[0]].concat();
+            boxed(b"trak", &[boxed(b"tkhd", &head), boxed(b"mdia", &boxed(b"hdlr", &handler))].concat())
+        };
+        [boxed(b"ftyp", b"isom0000"), boxed(b"moov", &[sound("Rewarp Mix", 0), sound("Game Audio", 1)].concat())].concat()
+    }
+
+    #[test]
+    fn a_clip_in_use_is_mended_a_moment_later() {
+        let core = TestCore::new();
+        let root = core.clips_folder();
+        let file = root.join("ace.mp4");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&file, older_clip()).unwrap();
+        let lib = ClipLibrary::open(&root.join("clips.db")).unwrap();
+        let about = Mp4Metadata { duration_secs: 1.0, width: 1920, height: 1080, fps: 60, codec: "HEVC".into(), track_count: 3 };
+        let id = lib.register_clip(&file, &root, "ace", "Quake", &about, 1).unwrap().id;
+        lib.write_tag(id).unwrap();
+
+        const OTHERS_MAY_READ: u32 = 1;
+        let shown = std::fs::File::options().read(true).share_mode(OTHERS_MAY_READ).open(&file).unwrap();
+        assert_eq!(update_files(&core.arc(), &lib, vec![id, id]), 0);
+        assert_eq!(core.hold().pending_tags, [id]);
+        drop(shown);
+        assert_eq!(update_files(&core.arc(), &lib, Vec::new()), 1);
+        assert!(core.hold().pending_tags.is_empty());
+        assert_eq!(update_files(&core.arc(), &lib, vec![id]), 0, "once is enough");
+    }
 
     #[test]
     fn a_change_is_backed_up_once_it_has_settled() {

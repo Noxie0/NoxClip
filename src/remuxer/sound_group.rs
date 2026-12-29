@@ -11,6 +11,9 @@ use super::mp4_parse::{be16, box_extent, handler_name};
 
 /// Puts the mix of such a clip into the group of its other sounds, which changes two
 /// bytes of the file. False if there is nothing to do.
+///
+/// The file keeps its date: folders are sorted by it, and a project of the editor
+/// knows by it that the clip is still the same.
 pub fn group_sounds(path: &Path) -> io::Result<bool> {
     if lone_mix(&mut File::open(path)?)?.is_none() {
         return Ok(false);
@@ -18,8 +21,10 @@ pub fn group_sounds(path: &Path) -> io::Result<bool> {
     // Looked for anew: by now the name may be that of another file.
     let mut file = OpenOptions::new().read(true).write(true).open(path)?;
     let Some(at) = lone_mix(&mut file)? else { return Ok(false) };
+    let made = file.metadata()?.modified()?;
     file.seek(SeekFrom::Start(at))?;
     file.write_all(&SOUND_GROUP.to_be_bytes())?;
+    let _ = file.set_modified(made);
     Ok(true)
 }
 
@@ -84,6 +89,7 @@ mod tests {
     use super::*;
     use crate::config::VideoCodec;
     use crate::test_dir::TestDir;
+    use std::time::{Duration, SystemTime};
 
     /// As it was written before: the mix in no group.
     fn older(path: &Path) -> Vec<u8> {
@@ -104,8 +110,11 @@ mod tests {
         assert!(!group_sounds(&path).unwrap(), "a new one is right already");
 
         assert_ne!(older(&path), new);
+        let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        File::options().write(true).open(&path).unwrap().set_modified(long_ago).unwrap();
         assert!(group_sounds(&path).unwrap());
         assert_eq!(std::fs::read(&path).unwrap(), new);
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), long_ago);
         assert!(!group_sounds(&path).unwrap());
 
         // An edit of an older one is right as well.
