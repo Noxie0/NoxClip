@@ -51,7 +51,7 @@ use super::lifecycle::{catching, Claim};
 use super::saving::tell_not_saved;
 use super::screenshot::{shoot, take_screenshot};
 
-pub(super) use tool::open as open_tool;
+pub(super) use tool::{open as open_tool, restyle};
 
 const SOUND_ENDS: Duration = Duration::from_millis(800);
 

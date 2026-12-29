@@ -1,6 +1,8 @@
 //! The window of the snipping tool, which the Start menu opens. "New" freezes the screen;
-//! what to make, what to take and a delay can be chosen before. All in one line of icons, whose
-//! names appear when the pointer rests on them. The key does without the window.
+//! what to make, what to take and a delay can be chosen before. All in one line, see [`places`].
+//! The key does without the window.
+
+mod places;
 
 use std::cell::RefCell;
 use std::mem::size_of;
@@ -10,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use rewarp::canvas::{Canvas, Rgb};
-use rewarp::config::Hotkey;
+use rewarp::config::{Hotkey, SnipBar};
 use rewarp::screenshot::app::{self, Wish};
 use rewarp::ui_kit::icons;
 use windows::core::{w, GUID, PCWSTR, PROPVARIANT};
@@ -22,7 +24,7 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Gdi::{BeginPaint, BitBlt, ClientToScreen, EndPaint, InvalidateRect, DT_CENTER, DT_LEFT, PAINTSTRUCT, SRCCOPY};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_RETURN, VK_SPACE,
 };
@@ -31,10 +33,11 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::super::core::{hold, Core};
 use super::super::lifecycle::{catching, Claim};
-use super::bar::{Bar, Button, Look, Take, BACK, GROOVE, HOW, KINDS, LIME, PLACES, RIM, TEXT};
+use super::bar::{Bar, Button, Look, Take, BACK, GROOVE, HOW, LIME, TEXT};
 use super::choice::Shape;
 use super::tip::Tip;
 use super::{card, last, scale_at, snip, tell_failure, Film, Made, SNIPPING};
+use places::{delay, Part, Places, WAITS};
 
 /// Setup looks for it too. Tests must not find the one of the user.
 const CLASS: PCWSTR = if cfg!(test) { w!("RewarpSnippingToolTest") } else { w!("RewarpSnippingTool") };
@@ -43,63 +46,20 @@ const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMI
 /// From other threads and programs: a screenshot is wanted, or this window.
 const NEW: u32 = WM_APP + 1;
 const TO_FRONT: u32 = WM_APP + 2;
+/// The style has changed in the settings: 1 is the small one.
+const STYLED: u32 = WM_APP + 3;
 
-/// In points.
-const MARGIN: f32 = 8.0;
-const HIGH: f32 = 34.0;
-const APART: f32 = 8.0;
-const NEW_WIDE: f32 = 74.0;
-const ICON_WIDE: f32 = 34.0;
-const DELAY_WIDE: f32 = 58.0;
-/// The plus sign, and from there to the word.
+/// The plus sign, and from there to the word, in points.
 const SIGN: f32 = 16.0;
 const BESIDE: f32 = 5.0;
 
-/// How long the pointer rests on something, in milliseconds, before its name appears.
+/// How long the pointer rests on something, in milliseconds, before a few words appear.
 const RESTS: u32 = 400;
 const TIP: usize = 1;
-
-/// How long one can wait, in seconds. Each click on the delay takes the next one.
-const WAITS: [u32; 4] = [0, 3, 5, 10];
 
 const LIME_LIT: Rgb = [199, 250, 94];
 const LIME_HELD: Rgb = [160, 212, 50];
 const ON_LIME: Rgb = [12, 12, 13];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Part {
-    New,
-    Choice(Button),
-}
-
-/// Where everything is.
-struct Places {
-    size: (i32, i32),
-    grooves: [RECT; 2],
-    parts: Vec<(Part, RECT)>,
-}
-
-impl Places {
-    fn new(bar: &Bar) -> Self {
-        let [margin, gap, high, rim, icon] = [MARGIN, APART, HIGH, RIM, ICON_WIDE].map(|points| bar.px(points));
-        let place = |left: i32, wide: i32| RECT { left, top: margin, right: left + wide, bottom: margin + high };
-        let new = place(margin, bar.px(NEW_WIDE));
-        let mut parts = vec![(Part::New, new)];
-        // Side by side in their groove.
-        let mut group = |left: i32, buttons: [Button; 3]| {
-            for (n, button) in buttons.into_iter().enumerate() {
-                let all = place(left + rim + icon * n as i32, icon);
-                parts.push((Part::Choice(button), RECT { top: all.top + rim, bottom: all.bottom - rim, ..all }));
-            }
-            place(left, rim * 2 + icon * buttons.len() as i32)
-        };
-        let kinds = group(new.right + gap, KINDS);
-        let places = group(kinds.right + gap, PLACES);
-        let delay = place(places.right + gap, bar.px(DELAY_WIDE));
-        parts.push((Part::Choice(Button::Delay), delay));
-        Self { size: (delay.right + margin, high + margin * 2), grooves: [kinds, places], parts }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Asks {
@@ -112,13 +72,17 @@ struct Tool {
     canvas: Canvas,
     places: Places,
     scale: f32,
+    /// Icons only.
+    small: bool,
+    /// It was minimized when the style changed, so that comes when it is back.
+    small_later: Option<bool>,
     take: Take,
     shape: Shape,
     wait: u32,
     /// The key that does the same, if the recorder listens to it.
     key: String,
     under: Option<Part>,
-    /// The name of it, once the pointer rests there.
+    /// A few words about it, once the pointer rests there.
     tip: Option<Tip>,
     /// "New" is held down.
     held: bool,
@@ -130,28 +94,25 @@ struct Tool {
 }
 
 impl Tool {
-    fn new(scale: f32, (take, shape): (Take, Shape), key: String) -> Result<Self, String> {
-        let bar = Bar::new(scale, false);
-        let places = Places::new(&bar);
+    fn new(scale: f32, small: bool, (take, shape): (Take, Shape), key: String) -> Result<Self, String> {
+        let bar = Bar::tight(scale);
+        let places = Places::new(&bar, small)?;
         let canvas = Canvas::new(places.size.0, places.size.1)?;
-        let mut tool =
-            Self { bar, canvas, places, scale, take, shape, wait: 0, key, under: None, tip: None, held: false, busy: false, in_front: true, asks: None };
+        let mut tool = Self {
+            bar, canvas, places, scale, small, small_later: None, take, shape, wait: 0, key,
+            under: None, tip: None, held: false, busy: false, in_front: true, asks: None,
+        };
         tool.compose();
         Ok(tool)
     }
 
-    /// The window is on a screen where things are larger or smaller.
-    fn resize(&mut self, scale: f32) -> Result<(), String> {
+    /// The window is on a screen where things are larger or smaller, or in its other style.
+    fn resize(&mut self, scale: f32, small: bool) -> Result<(), String> {
         let chosen = (self.take, self.shape);
-        let new = Self::new(scale, chosen, self.key.clone())?;
+        let new = Self::new(scale, small, chosen, self.key.clone())?;
         *self = Self { wait: self.wait, busy: self.busy, in_front: self.in_front, asks: self.asks, ..new };
         self.compose();
         Ok(())
-    }
-
-    fn at(&self, p: POINT) -> Option<Part> {
-        let holds = |a: &RECT| (a.left..a.right).contains(&p.x) && (a.top..a.bottom).contains(&p.y);
-        self.places.parts.iter().find(|(_, place)| holds(place)).map(|(part, _)| *part)
     }
 
     fn pick(&mut self, button: Button) {
@@ -171,8 +132,8 @@ impl Tool {
         last::keep((self.take, self.shape));
     }
 
-    /// What it is called, which appears beside it.
-    fn name(&self, part: Part) -> String {
+    /// What appears beside it: its name, or what it is for if the name is on it.
+    fn about(&self, part: Part) -> String {
         match part {
             Part::New => {
                 let what = match self.take {
@@ -182,8 +143,9 @@ impl Tool {
                 };
                 if self.key.is_empty() { what.to_owned() } else { format!("{what} ({})", self.key) }
             }
-            Part::Choice(Button::Delay) if self.wait > 0 => format!("Delay: {} seconds", self.wait),
-            Part::Choice(Button::Delay) => "No delay".to_owned(),
+            Part::Choice(button) if !self.small => button.about().to_owned(),
+            Part::Choice(Button::Delay) if self.wait > 0 => format!("Delay: {}", delay(self.wait)),
+            Part::Choice(Button::Delay) => delay(0),
             Part::Choice(button) => button.name().to_owned(),
         }
     }
@@ -211,15 +173,21 @@ impl Tool {
                     self.canvas.write("New", &self.bar.font, there, DT_LEFT | HOW, ON_LIME);
                 }
                 Part::Choice(button) => {
-                    let delay = button == Button::Delay;
-                    let chosen = if delay { self.wait > 0 } else { button.is_chosen(look) };
-                    let ink = self.bar.back(&mut self.canvas, *place, chosen && !delay, lit);
+                    let waits = button == Button::Delay;
+                    let chosen = if waits { self.wait > 0 } else { button.is_chosen(look) };
+                    let ink = self.bar.back(&mut self.canvas, *place, chosen && !waits, lit);
+                    let (words, short) = (if chosen { TEXT } else { ink }, format!("{} s", self.wait));
+                    if !self.small {
+                        let word = if waits { delay(self.wait) } else { button.name().to_owned() };
+                        self.bar.label(&mut self.canvas, button, &word, *place, words, chosen);
+                        continue;
+                    }
                     let (icon, font) = self.bar.icon(button);
-                    let there = if delay { RECT { left: place.left + self.bar.px(4.0), right: place.left + self.bar.px(30.0), ..*place } } else { *place };
+                    let there = if waits { RECT { left: place.left + self.bar.px(4.0), right: place.left + self.bar.px(30.0), ..*place } } else { *place };
                     self.canvas.write(icon, font, there, DT_CENTER | HOW, if chosen { LIME } else { ink });
-                    if delay {
+                    if waits {
                         let there = RECT { left: there.right + self.bar.px(2.0), ..*place };
-                        self.canvas.write(&format!("{} s", self.wait), &self.bar.font, there, DT_LEFT | HOW, if chosen { TEXT } else { ink });
+                        self.canvas.write(&short, &self.bar.font, there, DT_LEFT | HOW, words);
                     }
                 }
             }
@@ -268,6 +236,14 @@ pub(super) fn bring_to_front() -> bool {
     })
 }
 
+/// How it looks from now on, also if it is open already.
+pub(in super::super) fn restyle(bar: SnipBar) {
+    if let Some(hwnd) = find() {
+        // SAFETY: as above.
+        let _ = unsafe { PostMessageW(hwnd, STYLED, WPARAM(usize::from(bar == SnipBar::Small)), LPARAM(0)) };
+    }
+}
+
 /// Opens the window beside the recorder, or brings it to the front.
 pub(in super::super) fn open(core: &Core) {
     // One window at a time, also when it is asked for twice in a moment.
@@ -298,8 +274,9 @@ pub(super) fn run(core: &Core, key: String, alone: bool) -> Result<Option<Film>,
     // SAFETY: the out parameter outlives the call.
     let _ = unsafe { GetCursorPos(&mut at) };
     let (scale, room) = scale_at(at);
-    OPEN.set(Some(Tool::new(scale, last::chosen(), key)?));
-    let window = Window::open(room).map_err(|e| format!("The snipping tool's window: {e}"))?;
+    let small = hold(core).config.screenshots.bar == SnipBar::Small;
+    OPEN.set(Some(Tool::new(fitting(scale, small, room), small, last::chosen(), key)?));
+    let window = Window::open(scale, room).map_err(|e| format!("The snipping tool's window: {e}"))?;
     loop {
         match next_wish() {
             Asks::Close => return Ok(None),
@@ -414,9 +391,9 @@ fn come_back(hwnd: HWND, with_keys: bool) {
 struct Window(HWND);
 
 impl Window {
-    /// In the middle of `room`.
-    fn open(room: RECT) -> windows::core::Result<Self> {
-        let (scale, size) = with_tool(|tool| (tool.scale, tool.places.size)).unwrap_or((1.0, (1, 1)));
+    /// In the middle of `room`, where things are so much larger.
+    fn open(scale: f32, room: RECT) -> windows::core::Result<Self> {
+        let size = with_tool(|tool| tool.places.size).unwrap_or((1, 1));
         // SAFETY: the names are constant, the window procedure lives as long as the program, and
         // the window is made, used and ended on this thread.
         unsafe {
@@ -473,6 +450,51 @@ fn outer((width, height): (i32, i32), scale: f32) -> (i32, i32) {
     // SAFETY: the area outlives the call.
     let _ = unsafe { AdjustWindowRectExForDpi(&mut area, STYLE, false, WS_EX_APPWINDOW, (scale * 96.0).round() as u32) };
     (area.right - area.left, area.bottom - area.top)
+}
+
+/// On a very narrow screen it still has to fit.
+fn fitting(scale: f32, small: bool, room: RECT) -> f32 {
+    scale.min((room.right - room.left) as f32 / Places::needs(small))
+}
+
+/// On a screen where things are so much larger, or in the other style. Its middle stays in the
+/// middle of `place`.
+fn resize(hwnd: HWND, scale: f32, small: bool, place: RECT) {
+    drop_tip(hwnd);
+    let middle = (place.left + place.right) / 2;
+    let room = scale_at(POINT { x: middle, y: place.top }).1;
+    let size = with_tool(|tool| {
+        let restyled = tool.small != small;
+        tool.resize(fitting(scale, small, room), small).map(|()| (outer(tool.places.size, scale), restyled))
+    });
+    let Some(Ok(((wide, high), restyled))) = size else { return };
+    let mut left = middle - wide / 2;
+    // While it is dragged to another screen it is partly outside.
+    if restyled {
+        left = left.min(room.right - wide).max(room.left);
+    }
+    // SAFETY: the window belongs to this thread.
+    unsafe {
+        let _ = SetWindowPos(hwnd, None, left, place.top, wide, high, SWP_NOZORDER | SWP_NOACTIVATE);
+        let _ = InvalidateRect(hwnd, None, false);
+    }
+}
+
+fn change_style(hwnd: HWND, small: bool) {
+    // SAFETY: only asks.
+    if unsafe { IsIconic(hwnd) }.as_bool() {
+        with_tool(|tool| tool.small_later = Some(small));
+        return;
+    }
+    let mut place = RECT::default();
+    // SAFETY: the window belongs to this thread, and the place outlives the call.
+    let scale = unsafe {
+        let _ = GetWindowRect(hwnd, &mut place);
+        GetDpiForWindow(hwnd) as f32 / 96.0
+    };
+    if with_tool(|tool| tool.small != small) == Some(true) {
+        resize(hwnd, scale, small, place);
+    }
 }
 
 /// Pinned to the taskbar it opens this window again, and not the recorder. Without `me`, the
@@ -544,9 +566,9 @@ fn show_tip(hwnd: HWND) {
     drop_tip(hwnd);
     let wanted = with_tool(|tool| {
         let part = tool.under.filter(|_| !tool.busy)?;
-        let place = tool.places.parts.iter().find(|(p, _)| *p == part)?.1;
+        let place = tool.places.of(part)?;
         // Below the window and not in it.
-        Some((tool.name(part), RECT { top: 0, bottom: tool.places.size.1, ..place }, tool.scale))
+        Some((tool.about(part), RECT { top: 0, bottom: tool.places.size.1, ..place }, tool.scale))
     });
     let Some((words, place, scale)) = wanted.flatten() else { return };
     let mut corner = POINT::default();
@@ -592,13 +614,13 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, l
             let mut leaving = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
             // SAFETY: the description outlives the call.
             let _ = unsafe { TrackMouseEvent(&mut leaving) };
-            point(hwnd, with_tool(|tool| tool.at(pointer(lparam))).flatten());
+            point(hwnd, with_tool(|tool| tool.places.at(pointer(lparam))).flatten());
         }
         WM_MOUSELEAVE => point(hwnd, None),
         WM_TIMER if wparam.0 == TIP => show_tip(hwnd),
         WM_LBUTTONDOWN => {
             drop_tip(hwnd);
-            match with_tool(|tool| tool.at(pointer(lparam))).flatten() {
+            match with_tool(|tool| tool.places.at(pointer(lparam))).flatten() {
                 Some(Part::New) => {
                     // SAFETY: the window belongs to this thread.
                     unsafe { SetCapture(hwnd) };
@@ -609,7 +631,7 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, l
             }
         }
         WM_LBUTTONUP => {
-            let clicked = with_tool(|tool| tool.held && tool.at(pointer(lparam)) == Some(Part::New)) == Some(true);
+            let clicked = with_tool(|tool| tool.held && tool.places.at(pointer(lparam)) == Some(Part::New)) == Some(true);
             // SAFETY: gives up what was taken above.
             let _ = unsafe { ReleaseCapture() };
             if clicked {
@@ -621,15 +643,17 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, l
         WM_KEYDOWN if lparam.0 & 1 << 30 == 0 && [VK_RETURN.0, VK_SPACE.0, u16::from(b'N')].map(usize::from).contains(&wparam.0) => ask_for_new(hwnd),
         NEW => ask_for_new(hwnd),
         TO_FRONT => come_to_front(hwnd),
-        WM_DPICHANGED => {
-            let scale = (wparam.0 & 0xffff) as f32 / 96.0;
-            let Some(Ok(size)) = with_tool(|tool| tool.resize(scale).map(|()| outer(tool.places.size, scale))) else { return LRESULT(0) };
-            // SAFETY: Windows gives a valid place with this message.
-            unsafe {
-                let place = *(lparam.0 as *const RECT);
-                let _ = SetWindowPos(hwnd, None, place.left, place.top, size.0, size.1, SWP_NOZORDER | SWP_NOACTIVATE);
-                let _ = InvalidateRect(hwnd, None, false);
+        STYLED => change_style(hwnd, wparam.0 == 1),
+        WM_SIZE if wparam.0 != SIZE_MINIMIZED as usize => {
+            if let Some(small) = with_tool(|tool| tool.small_later.take()).flatten() {
+                change_style(hwnd, small);
             }
+        }
+        WM_DPICHANGED => {
+            // SAFETY: Windows gives a valid place with this message.
+            let place = unsafe { *(lparam.0 as *const RECT) };
+            let small = with_tool(|tool| tool.small) == Some(true);
+            resize(hwnd, (wparam.0 & 0xffff) as f32 / 96.0, small, place);
         }
         WM_CLOSE => {
             drop_tip(hwnd);
@@ -644,113 +668,4 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, l
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn tool(scale: f32) -> Tool {
-        Tool::new(scale, (Take::Photo, Shape::Area), "F7".into()).unwrap()
-    }
-
-    fn middle(tool: &Tool, part: Part) -> POINT {
-        let place = tool.places.parts.iter().find(|(p, _)| *p == part).unwrap().1;
-        POINT { x: (place.left + place.right) / 2, y: (place.top + place.bottom) / 2 }
-    }
-
-    #[test]
-    fn everything_has_its_place() {
-        for scale in [1.0, 1.25, 1.5, 2.0] {
-            let tool = tool(scale);
-            let (parts, (width, height)) = (&tool.places.parts, tool.places.size);
-            assert_eq!(parts.len(), 8);
-            assert!(width as f32 <= 400.0 * scale && height as f32 <= 51.0 * scale, "{width} x {height}");
-            for (i, (part, a)) in parts.iter().enumerate() {
-                assert!(a.left >= 0 && a.right <= width && a.top >= 0 && a.bottom <= height, "{part:?}");
-                assert!(parts[..i].iter().all(|(_, b)| super::super::choice::overlap(*a, *b).is_none()), "{part:?}");
-                assert_eq!(tool.at(middle(&tool, *part)), Some(*part));
-            }
-            // "New" is the largest.
-            let new = parts[0].1;
-            assert!(parts[1..].iter().all(|(_, r)| r.right - r.left < new.right - new.left));
-            assert_eq!((tool.at(POINT { x: 1, y: 1 }), tool.at(POINT { x: new.left, y: height - 2 })), (None, None));
-            // One line, and what is written in it has room.
-            let middles = parts.iter().map(|(_, r)| r.top + r.bottom).collect::<Vec<_>>();
-            assert!(middles.iter().all(|m| *m == height), "{middles:?} {height}");
-            let wide = |words: &str| tool.canvas.measure(words, &tool.bar.font).0;
-            assert!(wide("New") + tool.bar.px(SIGN + BESIDE + 12.0) <= new.right - new.left);
-            let delay = parts[7].1;
-            assert!(wide("10 s") + tool.bar.px(32.0) <= delay.right - delay.left, "at {scale}");
-        }
-    }
-
-    #[test]
-    fn everything_has_a_name() {
-        let mut tool = tool(1.0);
-        let delay = Part::Choice(Button::Delay);
-        assert_eq!((tool.name(Part::New), tool.name(delay)), ("New screenshot (F7)".into(), "No delay".into()));
-        assert!(tool.places.parts.iter().all(|(part, _)| !tool.name(*part).is_empty()));
-        tool.pick(Button::Video);
-        tool.pick(Button::Screen);
-        tool.pick(Button::Delay);
-        tool.pick(Button::Delay);
-        assert_eq!((tool.take, tool.shape, tool.wait), (Take::Video, Shape::Screen, 5));
-        // On another screen nothing of that is lost.
-        tool.resize(1.5).unwrap();
-        assert_eq!((tool.take, tool.shape, tool.wait, tool.scale), (Take::Video, Shape::Screen, 5, 1.5));
-        assert_eq!((tool.name(Part::New), tool.name(delay)), ("New recording (F7)".into(), "Delay: 5 seconds".into()));
-        tool.key.clear();
-        tool.pick(Button::Text);
-        assert_eq!(tool.name(Part::New), "Copy text from the screen");
-    }
-
-    #[test]
-    fn the_delay_goes_round() {
-        let mut tool = tool(1.0);
-        let mut next = || {
-            tool.pick(Button::Delay);
-            tool.wait
-        };
-        assert_eq!([next(), next(), next(), next(), next()], [3, 5, 10, 0, 3]);
-    }
-
-    /// Opens the real window, far away from every screen.
-    #[test]
-    fn it_opens_and_closes() {
-        let core = super::super::super::testing::TestCore::new();
-        let shared = core.arc();
-        // It is as large as it should be on the screen with the pointer, wherever it opens.
-        let mut pointer = POINT::default();
-        let _ = unsafe { GetCursorPos(&mut pointer) };
-        let scale = scale_at(pointer).0;
-        let shown = thread::spawn(move || run(&shared, "F7".into(), false).map(|film| film.is_none()));
-        let hwnd = loop {
-            if let Some(hwnd) = find() {
-                break hwnd;
-            }
-            thread::sleep(Duration::from_millis(5));
-        };
-        let place = middle(&tool(scale), Part::Choice(Button::Text));
-        let at = LPARAM(((place.y << 16) | place.x) as isize);
-        for (message, at) in [(WM_MOUSEMOVE, at), (WM_LBUTTONDOWN, at), (WM_LBUTTONUP, at), (WM_CLOSE, LPARAM(0))] {
-            unsafe { PostMessageW(hwnd, message, WPARAM(0), at) }.unwrap();
-        }
-        assert_eq!(shown.join().unwrap(), Ok(true));
-        assert_eq!(last::chosen().0, Take::Text);
-        last::keep((Take::Photo, Shape::Area));
-        assert!(!unsafe { IsWindow(hwnd) }.as_bool());
-    }
-
-    /// Dev aid: how it looks, in `REWARP_DUMP_DIR`.
-    #[test]
-    #[ignore = "needs REWARP_DUMP_DIR"]
-    fn tool_looks() {
-        for (name, scale, wait, under) in [("tool_1", 1.0, 0, None), ("tool_15", 1.5, 5, Some(Part::Choice(Button::Window)))] {
-            let mut tool = tool(scale);
-            (tool.wait, tool.under) = (wait, under);
-            tool.compose();
-            let (width, height) = tool.places.size;
-            let bgra = tool.canvas.pixels().chunks_exact(4).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
-            let to = std::path::Path::new(&std::env::var("REWARP_DUMP_DIR").unwrap()).join(format!("{name}.png"));
-            rewarp::screenshot::save_png(&to, rewarp::screenshot::RawFrame { width: width as u32, height: height as u32, bgra }).unwrap();
-        }
-    }
-}
+mod tests;

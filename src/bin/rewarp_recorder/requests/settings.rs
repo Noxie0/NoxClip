@@ -127,6 +127,9 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
     if hotkeys(&old) != hotkeys(&new) {
         post_to_tray(WM_REBIND_HOTKEYS);
     }
+    if old.screenshots.bar != new.screenshots.bar {
+        snip::restyle(new.screenshots.bar);
+    }
     done(&mut *lock(core)?, lowered.unwrap_or_else(|| "Settings applied".to_owned()))
 }
 

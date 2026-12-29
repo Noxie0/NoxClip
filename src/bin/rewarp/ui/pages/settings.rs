@@ -81,7 +81,7 @@ fn meta(cat: SettingsCategory) -> PageMeta {
             "Screenshots",
             "Capture, saving and preview.",
             &[],
-            "screenshot snip snipping tool capture picture photo copy clipboard save preview card editor pointer cursor delay timer win shift s print",
+            "screenshot snip snipping tool toolbar style minimal capture picture photo copy clipboard save preview card editor pointer cursor delay timer win shift s print",
         ),
         C::Clipping => (
             icons::TRIM,

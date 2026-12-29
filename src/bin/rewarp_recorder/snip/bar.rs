@@ -35,6 +35,8 @@ const NEAR: f32 = 8.0;
 const INSET: f32 = 11.0;
 const ICON: f32 = 18.0;
 const BESIDE: f32 = 7.0;
+/// The first and the last of them in the window, which is as small as it can be.
+const TIGHT: (f32, f32) = (9.0, 6.0);
 /// Room for the arrow of the one with a menu.
 const ARROW: f32 = 16.0;
 /// The line below the bar: how far, and how high.
@@ -64,7 +66,7 @@ pub(super) enum Button {
     Window,
     Screen,
     Delay,
-    /// In the menu of the delay, and in the window of the tool, where 0 is none.
+    /// In the menu of the delay.
     Wait(u32),
     Close,
 }
@@ -148,13 +150,12 @@ impl Button {
             Self::Area | Self::Where => "Area",
             Self::Window => "Window",
             Self::Screen => "Screen",
-            Self::Wait(0) => "No delay",
             Self::Wait(_) | Self::Close | Self::Grip => "",
         }
     }
 
     /// What it is for, while the pointer is on it.
-    fn about(self) -> &'static str {
+    pub(super) fn about(self) -> &'static str {
         match self {
             Self::Photo => "Takes a screenshot",
             Self::Video => "Records the selected area",
@@ -217,6 +218,8 @@ pub(super) struct Bar {
     pub(super) font: Font,
     small: Font,
     scale: f32,
+    /// `INSET` and `BESIDE`.
+    room: (f32, f32),
     groups: [&'static [Button]; 5],
     /// How wide the words of the buttons are, as in `groups`.
     words: Vec<i32>,
@@ -251,11 +254,21 @@ impl Bar {
             };
             groups.iter().copied().flatten().map(of).collect()
         });
-        Self { icons: Font::icons(px(ICON)), bold_icons: Font::bold_icons(px(ICON - 1.0)), arrow: Font::bold_icons(px(11.0)), font, small: Font::new(px(12.5)), scale, groups, words, at: None }
+        Self { icons: Font::icons(px(ICON)), bold_icons: Font::bold_icons(px(ICON - 1.0)), arrow: Font::bold_icons(px(11.0)), font, small: Font::new(px(12.5)), scale, room: (INSET, BESIDE), groups, words, at: None }
+    }
+
+    /// What the buttons in the window are drawn with.
+    pub(super) fn tight(scale: f32) -> Self {
+        Self { room: TIGHT, ..Self::new(scale, false) }
     }
 
     pub(super) fn px(&self, points: f32) -> i32 {
         (points * self.scale).round() as i32
+    }
+
+    /// How wide a button is with an icon and a word of this width.
+    pub(super) fn wide(&self, word: i32) -> i32 {
+        self.px(self.room.0 * 2.0 + ICON + self.room.1) + word
     }
 
     /// The same one in another size.
@@ -282,7 +295,7 @@ impl Bar {
                 let wide = match button {
                     Button::Grip => self.px(GRIP),
                     button if button.name().is_empty() => high,
-                    button => self.px(INSET * 2.0 + ICON + BESIDE + if button.has_menu() { ARROW } else { 0.0 }) + word,
+                    button => self.wide(word) + if button.has_menu() { self.px(ARROW) } else { 0 },
                 };
                 let place = row(x, wide);
                 buttons.push((*button, RECT { top: place.top + inner, bottom: place.bottom - inner, ..place }));
@@ -395,7 +408,7 @@ impl Bar {
                     let words = format!("{secs} seconds");
                     on.write(&words, &self.font, RECT { left: place.left + self.px(12.0), ..place }, DT_LEFT | HOW, ink);
                 } else {
-                    self.label(on, button, place, ink, button.is_chosen(look));
+                    self.label(on, button, button.name(), place, ink, button.is_chosen(look));
                 }
             }
             return;
@@ -426,7 +439,8 @@ impl Bar {
             on.write(icon, font, place, DT_CENTER | HOW, ink);
             return;
         }
-        self.label(on, button.shown(look), place, ink, chosen);
+        let shown = button.shown(look);
+        self.label(on, shown, shown.name(), place, ink, chosen);
         if button.has_menu() {
             let right = place.right - self.px(INSET - 2.0);
             on.write(icons::CHEVRON_DOWN, &self.arrow, RECT { left: right - self.px(12.0), right, ..place }, DT_CENTER | HOW, ink);
@@ -438,14 +452,14 @@ impl Bar {
         (icon, if bold { &self.bold_icons } else { &self.icons })
     }
 
-    /// Its icon and its word.
-    fn label(&self, on: &mut Canvas, button: Button, place: RECT, ink: Rgb, chosen: bool) {
+    /// Its icon and the word beside it.
+    pub(super) fn label(&self, on: &mut Canvas, button: Button, word: &str, place: RECT, ink: Rgb, chosen: bool) {
         let (icon, font) = self.icon(button);
-        let left = place.left + self.px(INSET);
+        let left = place.left + self.px(self.room.0);
         let there = RECT { left, right: left + self.px(ICON), ..place };
         on.write(icon, font, there, DT_CENTER | HOW, if chosen { LIME } else { ink });
-        let word = RECT { left: there.right + self.px(BESIDE), ..place };
-        on.write(button.name(), &self.font, word, DT_LEFT | HOW, ink);
+        let beside = RECT { left: there.right + self.px(self.room.1), ..place };
+        on.write(word, &self.font, beside, DT_LEFT | HOW, ink);
     }
 }
 
