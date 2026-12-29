@@ -565,20 +565,29 @@ begin
   end;
 end;
 
-{ Whether the clips are in there as well. No other folder is in the settings. }
+{ Whether the clips are in there as well, or may be: without settings that can
+  be read nobody knows. No other folder is in the settings. }
 function HoldsClips(Data: String): Boolean;
 var
-  Lines: TArrayOfString;
-  I: Integer;
+  Names, Lines: TArrayOfString;
+  I, Line: Integer;
+  IsKnown: Boolean;
 begin
   Result := False;
-  if LoadStringsFromFile(Data + 'settings.toml', Lines) or LoadStringsFromFile(Data + 'config.toml', Lines) then
-    for I := 0 to GetArrayLength(Lines) - 1 do begin
-      StringChangeEx(Lines[I], '\\', '\', True);
-      StringChangeEx(Lines[I], '/', '\', True);
-      if Pos(Lowercase(RemoveBackslash(Data)), Lowercase(Lines[I])) > 0 then
-        Result := True;
-    end;
+  IsKnown := False;
+  Names := StringSplit('settings.toml|settings.json|config.toml|config.json', ['|'], stExcludeEmpty);
+  for I := 0 to GetArrayLength(Names) - 1 do
+    if LoadStringsFromFile(Data + Names[I], Lines) then
+      for Line := 0 to GetArrayLength(Lines) - 1 do begin
+        StringChangeEx(Lines[Line], '\\', '\', True);
+        StringChangeEx(Lines[Line], '/', '\', True);
+        if Pos('folder', Lines[Line]) > 0 then
+          IsKnown := True;
+        if Pos(Lowercase(RemoveBackslash(Data)), Lowercase(Lines[Line])) > 0 then
+          Result := True;
+      end;
+  if not IsKnown then
+    Result := True;
 end;
 
 { Only what Rewarp made. }
