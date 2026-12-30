@@ -118,6 +118,13 @@ fn it_opens_and_closes() {
         (apart(tool.corner).x, all.right, all.bottom)
     };
     assert_eq!(place(), of(&twin(false)));
+    // Under the icon of Rewarp in the taskbar.
+    let _com = rewarp::mf::Com::start();
+    let known: IPropertyStore = unsafe { SHGetPropertyStoreForWindow(hwnd) }.unwrap();
+    let id = unsafe { known.GetValue(&PROPERTYKEY { fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: 5 }) }.unwrap();
+    let rewarp = std::env::current_exe().unwrap().with_file_name("rewarp.exe");
+    assert_eq!(id.to_string(), rewarp.display().to_string());
+    drop(known);
     // The style changes in the settings while it is open.
     restyle(SnipBar::Small);
     wait_for("the other style", &|| place().1 == of(&twin(true)).1);

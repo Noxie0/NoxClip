@@ -529,8 +529,8 @@ fn stay_around(tool: &mut Tool, middle: i32) {
     tool.bar.move_to(tool.room, POINT { x: middle - (bar.right - bar.left) / 2, y: bar.top });
 }
 
-/// Pinned to the taskbar it opens this window again, and not the recorder. Without `me`, the
-/// path of this program, all of that is taken back.
+/// Under the same icon as Rewarp's own window. Pinned from there it opens Rewarp, and not the
+/// recorder. Without `me`, the path of this program, all of that is taken back.
 fn tell_taskbar(hwnd: HWND, me: Option<&Path>) -> windows::core::Result<()> {
     const APP: GUID = GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3);
     let _com = rewarp::mf::Com::start();
@@ -538,11 +538,11 @@ fn tell_taskbar(hwnd: HWND, me: Option<&Path>) -> windows::core::Result<()> {
     let store: IPropertyStore = unsafe { SHGetPropertyStoreForWindow(hwnd)? };
     // What it starts, its icon and its name. The ID comes last, which makes the others count.
     for pid in 2..=5 {
-        let text = me.map(|me| match pid {
-            2 => format!("\"{}\" {}", me.display(), app::TOOL),
-            3 => format!("{},0", me.with_file_name("rewarp.exe").display()),
-            4 => "Rewarp Snipping Tool".to_owned(),
-            _ => app::TOOL_ID.to_owned(),
+        let text = me.map(|me| me.with_file_name("rewarp.exe")).map(|rewarp| match pid {
+            2 => format!("\"{}\"", rewarp.display()),
+            3 => format!("{},0", rewarp.display()),
+            4 => "Rewarp".to_owned(),
+            _ => app::taskbar_id(&rewarp),
         });
         let value = text.map_or_else(PROPVARIANT::default, |text| PROPVARIANT::from(text.as_str()));
         // SAFETY: both outlive the call, which copies them.

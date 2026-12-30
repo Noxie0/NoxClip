@@ -22,8 +22,8 @@ const ID: &str = "Rewarp.Screenshot";
 const APP: &str = r"Software\Rewarp";
 const APPS: &str = r"Software\RegisteredApplications";
 const CHOICE: &str = "ms-settings:defaultapps?registeredAppUser=Rewarp";
-/// The argument in the shortcut of the snipping tool, and its own place in the
-/// taskbar. Both are in installer/setup.iss too.
+/// The argument in the shortcut of the snipping tool, and the shortcut's own
+/// name for Windows. Both are in installer/setup.iss too.
 pub const TOOL: &str = "--snipping-tool";
 pub const TOOL_ID: &str = "Rewarp.SnippingTool";
 
@@ -93,6 +93,11 @@ fn current(what: ASSOCSTR) -> Option<String> {
     let found = unsafe { AssocQueryStringW(ASSOCF_NONE, what, w!("ms-screenclip"), PCWSTR::null(), PWSTR(text.as_mut_ptr()), &mut length) };
     let text = text.get(..(length as usize).saturating_sub(1))?;
     found.is_ok().then(|| String::from_utf16_lossy(text))
+}
+
+/// What the taskbar knows Rewarp by. A program that gives itself no other name goes by its path.
+pub fn taskbar_id(window: &Path) -> String {
+    store::family().map_or_else(|| window.display().to_string(), |family| format!("{family}!Rewarp"))
 }
 
 /// The page of the Windows settings where the user chooses.
