@@ -439,11 +439,16 @@ fn come_back(hwnd: HWND, with_keys: bool) {
                 let _ = SetForegroundWindow(hwnd);
             }
         } else {
-            // Behind the game it was behind before.
-            let _ = ShowWindow(hwnd, SW_SHOWNA);
+            show_in_its_place(hwnd);
         }
     }
     at_once(hwnd, false);
+}
+
+/// Behind the windows it was behind before. `SW_SHOWNA` would put it above them.
+fn show_in_its_place(hwnd: HWND) {
+    // SAFETY: a window that is gone only gives an error.
+    let _ = unsafe { SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW) };
 }
 
 /// Gone when dropped, and what it shows with it.

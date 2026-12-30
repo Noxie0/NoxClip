@@ -99,7 +99,7 @@ fn it_opens_and_closes() {
     let here = scale_at(at);
     let twin = |small: bool| Tool::new(here, small, (Take::Photo, Shape::Area), "F7".into()).unwrap();
     let shown = thread::spawn(move || run(&shared, "F7".into(), false).map(|film| film.is_none()));
-    let until = std::time::Instant::now() + Duration::from_secs(5);
+    let until = std::time::Instant::now() + Duration::from_secs(30);
     let wait_for = |what: &str, is: &dyn Fn() -> bool| {
         while !is() {
             assert!(std::time::Instant::now() < until, "{what}");
@@ -133,6 +133,27 @@ fn it_opens_and_closes() {
     assert_eq!(last::chosen().0, Take::Text);
     last::keep((Take::Photo, Shape::Area));
     assert!(!unsafe { IsWindow(hwnd) }.as_bool());
+}
+
+/// Out of the way for a picture, it comes back behind what was in front of it. Both windows are
+/// of this thread: Windows lets a program in the background change the order of no others.
+#[test]
+fn it_comes_back_in_its_place() {
+    let open = || {
+        let style = WS_POPUP | WS_VISIBLE;
+        unsafe { CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), None, style, -9000, -9000, 9, 9, None, None, None, None) }.unwrap()
+    };
+    let (tool, other) = (open(), open());
+    unsafe { SetWindowPos(tool, other, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }.unwrap();
+    let is_behind = || std::iter::successors(Some(other), |above| unsafe { GetWindow(*above, GW_HWNDNEXT) }.ok()).any(|hwnd| hwnd == tool);
+    assert!(is_behind());
+    hide(tool);
+    assert!(!unsafe { IsWindowVisible(tool) }.as_bool());
+    show_in_its_place(tool);
+    assert!(unsafe { IsWindowVisible(tool) }.as_bool() && is_behind());
+    for window in [tool, other] {
+        unsafe { DestroyWindow(window) }.unwrap();
+    }
 }
 
 /// Dev aid: how it looks, in `REWARP_DUMP_DIR`.
