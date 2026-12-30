@@ -1,24 +1,44 @@
-Better sound, faster app window, new Setup and fewer false positives.
+Cloud storage, custom frame rates and a snipping tool.
 
 ### New
-- New Setup and uninstaller
-- Message when another app already uses your hotkey
+- Cloud storage: upload clips to your own storage and share a link
+- Custom frame rate from 15 to 240 fps
+- Rewarp Snipping Tool in the Start menu
+- Screenshots: drag an area, click a window, or double-click for the full screen (thanks @sudosign)
+- Select all for clips and screenshots
+- Support for vertical monitors
+- CQ level down to 10 for better quality
+- Notification switches in Settings > General
 
 ### Improved
-- App window uses less memory, processor and graphics power
-- Background noise reduction for the microphone
-- Microphone and app tracks in better quality
-- Bitrate in kbps instead of MB per clip in Video settings
-- Hotkeys no longer read the keyboard
-- Win + Shift + S is now set up in Screenshots settings
+- Recordings save instantly
+- Trims start exactly where you set them
+- Smoother recordings while your GPU is busy
+- Lower CPU usage while the Rewarp window is open
+- Move, minimize and maximize the window while a clip is open
+- Move the toolbar when you take a screenshot
+- UI improvements in Library, Screenshots, Trash and Setup
+- More details in problem reports
+- English only for now
 
 ### Fixed
-- False positives on VirusTotal
-- Crackling and missing sound while the PC is busy
-- Distorted sound in loud clips
-- Microphones heard on only one side
-- App window opening small instead of maximized or in full screen
-- Possible fix for the PC slowing down while the app window is open
+- Doubled audio when you play clips on an iPhone
+- Browser and other apps recorded on the Game Audio track
+- Missing sound in clips of some games
+- Blurry or distorted clips of some games
+- Recording split into several videos when a game changes its resolution
+- Desktop recorded for 15 seconds after the game closes
+- Stutter in clips when a game enters or leaves full screen
+- Rewarp opening over a game with "Close window while gaming" on
+- Clips lost when Windows shuts down while they are saved
+- Two clips deleted by a double-click on Delete
+- Clips in folders missing from search in Library
+- Instant replay turning itself back on after a restart
+- Hotkeys triggering while you change them in Settings
+- Crash when you crop a screenshot
+- Desktop notifications in the wrong place
+- Phone videos shown sideways
+- Missing icons of games with anti-cheat
 
 **To install or update:** run `Rewarp-Setup-x64.exe` below, or click the bell in the app. Your clips and settings stay.
 

@@ -13,6 +13,7 @@ mod player;
 mod recorder;
 #[cfg(test)]
 mod tests;
+mod uploads;
 mod viewer;
 
 use std::cmp::Ordering;
@@ -31,8 +32,9 @@ use rewarp::updater::ReleaseInfo;
 
 pub use parts::*;
 pub use player::Player;
+pub use uploads::{Mark as CloudMark, Uploads, UPLOADING};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NavTab {
     Home,
     AllClips,
@@ -80,7 +82,6 @@ pub enum SortOrder {
 impl SortOrder {
     pub const ALL: [SortOrder; 3] = [Self::Newest, Self::Oldest, Self::Longest];
 
-    /// English; the caller translates it.
     pub fn label(self) -> &'static str {
         match self {
             Self::Newest => "Newest",
@@ -104,7 +105,7 @@ impl SortOrder {
 }
 
 /// The `Debug` names are matched against a developer switch: do not rename.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsCategory {
     Capture,
     Clipping,
@@ -113,12 +114,13 @@ pub enum SettingsCategory {
     Hotkeys,
     Games,
     Storage,
+    Cloud,
     General,
     About,
 }
 
 impl SettingsCategory {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Capture,
         Self::Clipping,
         Self::Screenshots,
@@ -126,6 +128,7 @@ impl SettingsCategory {
         Self::Hotkeys,
         Self::Games,
         Self::Storage,
+        Self::Cloud,
         Self::General,
         Self::About,
     ];
@@ -179,6 +182,8 @@ pub struct RewarpUiState {
     pub photo: Option<Box<crate::ui::photo::PhotoEditor>>,
     /// It was left with its Back button.
     pub photo_back: bool,
+    /// This window is for one screenshot, see `connect_and_init`.
+    pub only_photo: bool,
     pub editor_save: Option<crate::ui::editor::SaveJob>,
     pub rename: RenameDialog,
     pub settings: SettingsPage,
@@ -186,8 +191,11 @@ pub struct RewarpUiState {
     pub import: ImportDialog,
     pub pictures: Pictures,
     pub waiting: Waiting,
+    pub uploads: Uploads,
     /// Text and the time it was set; shown for 3.5 s from that time.
     pub banner: Option<(String, f64)>,
+    /// What the recorder said last when it did not do something.
+    pub refused: Option<String>,
     /// Result of "show in Explorer".
     pub reveal_tx: Sender<bool>,
 
@@ -230,6 +238,7 @@ impl RewarpUiState {
             editor: None,
             photo: None,
             photo_back: false,
+            only_photo: false,
             editor_save: None,
             rename: Default::default(),
             settings: Default::default(),
@@ -237,7 +246,9 @@ impl RewarpUiState {
             import: Default::default(),
             pictures: Default::default(),
             waiting: Default::default(),
+            uploads: Uploads::new(waker.clone()),
             banner: None,
+            refused: None,
             reveal_tx,
 
             thumbs: pictures::ThumbLoader::new(waker.clone()),

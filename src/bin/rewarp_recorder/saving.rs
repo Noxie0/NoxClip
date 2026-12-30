@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use rewarp::audio::{play, Chime};
 use rewarp::config::AppConfig;
-use rewarp::i18n::tr_dyn;
+use rewarp::game_detector::{describe_window, window_in_front};
 use rewarp::library::StorageWarning;
 use rewarp::log;
 use rewarp::ring_buffer::{useful_parts, Footage, FootagePart};
@@ -19,10 +19,10 @@ use rewarp::win_ffi::{qpc_now_100ns, unix_now_secs};
 
 use super::audio_loop::wait_for_sound;
 use super::core::{hold, with_library, Core, DaemonCore, PacketSink, TICKS_PER_SEC};
-use super::lifecycle::{in_background, wait_for_more};
+use super::lifecycle::{go_on_in_background, in_background, wait_for_more};
 
 pub(super) use names::next_number;
-pub(super) use write::{free_space_near, write_part, ClipJob, Kind, Written};
+pub(super) use write::{free_space_near, move_in, write_part, ClipJob, Kind, Written};
 
 /// Footage this old may still be saved after its source is gone.
 pub(super) const KEEP_FOOTAGE_SECS: i64 = 120;
@@ -71,25 +71,29 @@ impl Wanted {
 /// The save key: answers at once, the rest happens in the background.
 pub(super) fn trigger_save_clip(core: &Core) -> Result<String, String> {
     let claim = SaveInFlightGuard::claim().ok_or("Save already in progress")?;
-    let (extra_secs, mut wanted, sink) = {
+    let (extra_secs, mut wanted, sink, work) = {
         let mut c = hold(core);
+        if c.shutting_down {
+            return Err("The recorder is closing".into());
+        }
         if !c.config.replay.on {
-            return Err("Replay is Off — turn Replay On to save clips.".into());
+            return Err("Capture is disabled. Turn on instant replay to save clips".into());
         }
         if !c.has_capture_source() && !c.has_recent_footage() {
-            return Err(
-                "No capture source active — launch a game or select Desktop.".into()
-            );
+            drop(c);
+            log::info("game", &format!("none to save a clip of; in front is {}", describe_window(window_in_front())));
+            return Err("No game detected. Start a game or choose Desktop".into());
         }
         c.clip_flash_counter += 1;
         let wanted = Wanted::now(&mut c);
         let extra_secs = wanted.live.replay.after_secs.min(MAX_POST_CLIP_SECS);
-        (extra_secs, wanted, c.packet_sink.clone())
+        // From here on Windows is not signed out without it.
+        (extra_secs, wanted, c.packet_sink.clone(), c.background.begin())
     };
     let ends = qpc_now_100ns() + i64::from(extra_secs) * TICKS_PER_SEC;
     wanted.so_far = Some((hold(&sink).ring_buffer.footage(), ends));
     play(Chime::Clip);
-    in_background(core, "collect clip", |e| format!("Save failed: {e}"), move |core| {
+    go_on_in_background(core, work, "collect clip", |e| format!("Save failed: {e}"), move |core| {
         let _claim = claim;
         if extra_secs > 0 {
             hold(core).push_event(format!("Capturing {extra_secs}s post-clip..."));
@@ -174,27 +178,24 @@ fn collect_footage(sink: &Arc<Mutex<PacketSink>>, window_secs: u32, wait: Durati
 }
 
 /// Says that a clip or screenshot could not be written, also while the window is
-/// closed, and what helps. `what` is in English, for `i18n`.
+/// closed, and what helps.
 pub(super) fn tell_not_saved(core: &Core, what: &str) {
-    let (language, folder) = {
-        let c = hold(core);
-        (c.config.app.language, PathBuf::from(&c.config.library.folder))
-    };
+    let folder = PathBuf::from(&hold(core).config.library.folder);
     let advice = StorageWarning::look(&folder, 0, false, 0).map_or("Check your clips folder in Storage settings.", StorageWarning::advice);
-    super::tray::notify(tr_dyn(language, what), tr_dyn(language, advice));
+    super::tray::notify(what, advice);
 }
 
 /// Writes each part as a file. One that fails does not stop the others.
 fn write_clip(core: &Core, job: &ClipJob, parts: &[FootagePart], now: i64) {
     let newest_end = parts.iter().map(|part| part.end_100ns).max().unwrap_or(0);
-    let mut newest_clip = None;
+    let mut new_clips = Vec::new();
     let mut written = 0;
     for part in parts {
         let created = now - (newest_end - part.end_100ns) / TICKS_PER_SEC;
         match write_part(core, job, part, created) {
             Ok(clip) => {
                 written += 1;
-                newest_clip = clip.id.or(newest_clip);
+                new_clips.extend(clip.id);
                 if clip.id.is_some() {
                     hold(core).push_event(format!("Saved clip: {}", clip.title));
                 }
@@ -211,15 +212,14 @@ fn write_clip(core: &Core, job: &ClipJob, parts: &[FootagePart], now: i64) {
             "The picture changed during this clip, so it was saved as {written} clips"
         ));
     }
-    // Only once all files are there: the oldest clips go first, so the ones
-    // just written are safe although only one can be named.
+    // Only once all files are there, so that none of them is deleted.
     if written > 0 {
-        enforce_quota(core, newest_clip);
+        enforce_quota(core, &new_clips);
     }
 }
 
 /// Deletes the oldest clips until the size limit is kept, but never `keep`.
-pub(super) fn enforce_quota(core: &Core, keep: Option<i64>) {
+pub(super) fn enforce_quota(core: &Core, keep: &[i64]) {
     let (root, max_bytes, on) = {
         let c = hold(core);
         let max_bytes = u64::from(c.config.library.limit_gb).saturating_mul(1 << 30);
@@ -228,8 +228,10 @@ pub(super) fn enforce_quota(core: &Core, keep: Option<i64>) {
     match with_library(core, |library| library.enforce_quota(&root, max_bytes, on, keep)) {
         Ok(0) => {}
         Ok(removed) => {
-            log::info("quota", &format!("{removed} old clips removed"));
-            hold(core).clips_dirty = true;
+            let clips = if removed == 1 { "clip" } else { "clips" };
+            let mut c = hold(core);
+            c.push_event(format!("Storage limit reached: {removed} old {clips} deleted"));
+            c.clips_dirty = true;
         }
         Err(e) => hold(core).push_event(format!("Storage quota cleanup failed: {e}")),
     }
@@ -248,10 +250,10 @@ mod tests {
         let _turn = one_at_a_time();
         let core = TestCore::new();
         let refused = trigger_save_clip(&core.arc()).unwrap_err();
-        assert!(refused.starts_with("No capture source active"));
+        assert!(refused.starts_with("No game detected"));
         core.hold().set_replay(false);
         let refused = trigger_save_clip(&core.arc()).unwrap_err();
-        assert!(refused.starts_with("Replay is Off"));
+        assert!(refused.starts_with("Capture is disabled"));
 
         core.hold().set_replay(true);
         SAVE_IN_FLIGHT.store(true, Ordering::Release);

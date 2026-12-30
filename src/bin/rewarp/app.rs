@@ -2,6 +2,7 @@
 //! saving on exit. What is inside the window is in `ui`.
 
 mod idle;
+mod no_window;
 mod pace;
 
 use crate::state::RewarpUiState;
@@ -67,11 +68,27 @@ pub fn run(role: Role, scripted: bool, setup_step: Option<usize>) {
     let opened = eframe::run_native(
         title,
         options,
-        Box::new(move |cc| Ok(Box::new(App::new(&cc.egui_ctx, role, place, scripted, setup_step)))),
+        Box::new(move |cc| {
+            log_the_card(cc);
+            Ok(Box::new(App::new(&cc.egui_ctx, role, place, scripted, setup_step)))
+        }),
     );
     if let Err(error) = opened {
-        rewarp::log::info("ui", &format!("the window could not open: {error}"));
+        rewarp::log::error("ui", &format!("the window could not open: {error}"));
+        if !scripted {
+            no_window::tell();
+        }
         std::process::exit(1);
+    }
+}
+
+/// Which card draws the window. A report looks for the name in this line.
+fn log_the_card(cc: &eframe::CreationContext<'_>) {
+    use eframe::glow::{HasContext, RENDERER, VERSION};
+    if let Some(gl) = &cc.gl {
+        // SAFETY: the context is the current one while the app is made.
+        let [renderer, version] = [RENDERER, VERSION].map(|what| unsafe { gl.get_parameter_string(what) });
+        rewarp::log::info("window", &format!("renderer={renderer}, OpenGL {version}"));
     }
 }
 
@@ -136,6 +153,7 @@ impl App {
         setup_step: Option<usize>,
     ) -> Self {
         dev::boot_mark("window and OpenGL");
+        win_ffi::stop_raw_input();
         ctx.set_fonts(rewarp::ui_kit::fonts::definitions());
         ui::install_style(ctx);
         player::prewarm_device();
@@ -148,7 +166,7 @@ impl App {
             window_place::move_window_to(rect);
         }
 
-        let mut state = RewarpUiState::connect_and_init();
+        let mut state = RewarpUiState::connect_and_init(photo.is_some());
         dev::boot_mark("recorder answered");
         if let Some(path) = &photo {
             state.photo = Some(Box::new(ui::photo::PhotoEditor::open_file(ctx, path.clone())));
@@ -321,6 +339,7 @@ impl eframe::App for App {
         } else {
             self.let_go.look(ctx, raw);
         }
+        ui::second_click::leave_out(ctx, raw);
         if self.dev_log {
             let line = format!(
                 "screen {:?}, {} pixels per point, client {:?}",
@@ -360,6 +379,7 @@ impl eframe::App for App {
         // Without waiting for the drive.
         self.state.player.close();
         self.state.pages.hover = None;
+        rewarp::log::info("window", "closed");
         if self.script.is_some() || self.for_photo {
             return;
         }
@@ -376,7 +396,7 @@ impl eframe::App for App {
             return;
         }
         if let Err(error) = config.save_to_dir(&AppConfig::app_data_dir()) {
-            rewarp::log::info("ui", &format!("settings not saved on exit: {error}"));
+            rewarp::log::warn("ui", &format!("settings not saved on exit: {error}"));
         }
     }
 }

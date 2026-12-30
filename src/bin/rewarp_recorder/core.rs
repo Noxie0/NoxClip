@@ -160,6 +160,9 @@ pub(super) struct DaemonCore {
     pub(super) recording_target: Option<String>,
     /// Desktop was chosen only because there was nothing else to record.
     pub(super) desktop_for_recording: bool,
+    /// The recorded game closed while a recording runs. The desktop has to wait for the end of
+    /// that, or it would be on it.
+    pub(super) desktop_after_recording: bool,
     /// Only this part of the desktop is captured.
     pub(super) area: Option<ScreenArea>,
     /// The part the capture was last opened for.
@@ -249,6 +252,7 @@ impl DaemonCore {
             recording_started_at_secs,
             recording_target: None,
             desktop_for_recording: false,
+            desktop_after_recording: false,
             area: None,
             area_captured: None,
             area_recorded: false,
@@ -475,6 +479,9 @@ impl DaemonCore {
     /// A game takes the place of the desktop, after the area if one is
     /// recorded. False if the desktop was not chosen or has to stay.
     pub(super) fn leave_desktop(&mut self) -> bool {
+        if std::mem::take(&mut self.desktop_after_recording) {
+            return true;
+        }
         let source = match &mut self.before_area {
             Some(before) => before,
             None if self.desktop_for_recording => return false,
@@ -496,7 +503,7 @@ impl DaemonCore {
 
     pub(super) fn set_replay(&mut self, on: bool) {
         super::lifecycle::source_changed();
-        self.config.replay.on = on;
+        self.config.replay.switch(on);
         {
             let mut sink = hold(&self.packet_sink);
             sink.keep_replay = on;
@@ -510,13 +517,14 @@ impl DaemonCore {
             self.forget_footage_names();
         }
         self.save_settings();
-        self.push_event(if on { "Instant Replay enabled" } else { "Instant Replay paused" });
+        self.push_event(if on { "Instant replay turned on" } else { "Instant replay turned off" });
     }
 
     pub(super) fn set_microphone(&mut self, on: bool) {
         self.config.sound.mic.on = on;
         gate::set_mic_on(on);
         self.save_settings();
+        log::info("sound", if on { "microphone turned on" } else { "microphone muted" });
         play(if on { Chime::MicOn } else { Chime::MicOff });
     }
 
@@ -700,7 +708,7 @@ mod tests {
         c.set_replay(false);
         assert!(!c.has_recent_footage() && !c.capture_active && !c.config.replay.on);
         assert_eq!(c.ring_buffer_bytes.load(Ordering::Relaxed), 0);
-        assert_eq!(c.events[0].message, "Instant Replay paused");
+        assert_eq!(c.events[0].message, "Instant replay turned off");
     }
 
     #[cfg(feature = "auto-clips")]

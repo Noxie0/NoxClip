@@ -1,14 +1,12 @@
 //! The little menu of the card: plain words on a floating sheet.
 
 use rewarp::canvas::{Canvas, Font, Rgb};
-use rewarp::config::AppLanguage;
-use rewarp::i18n::tr;
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER};
 use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, WNDPROC};
 
-use super::sheet::{self, Motion, Sheet};
+use super::super::sheet::{self, Motion, Sheet};
 
 const BACK: Rgb = [36, 36, 40];
 const HOVER: Rgb = [58, 58, 64];
@@ -33,7 +31,6 @@ pub(super) struct Popup {
     canvas: Canvas,
     sheet: Sheet,
     font: Font,
-    lang: AppLanguage,
     scale: f32,
     /// Its upper left corner on screen.
     at: POINT,
@@ -43,9 +40,9 @@ pub(super) struct Popup {
 
 impl Popup {
     /// `corner` is where its lower right corner goes.
-    pub(super) fn open(corner: POINT, lang: AppLanguage, scale: f32, on_message: WNDPROC) -> Result<Self, String> {
+    pub(super) fn open(corner: POINT, scale: f32, on_message: WNDPROC) -> Result<Self, String> {
         let hwnd = sheet::open(w!("RewarpSnipMenu"), on_message).map_err(|e| e.to_string())?;
-        let made = Self::make(hwnd, corner, lang, scale);
+        let made = Self::make(hwnd, corner, scale);
         if made.is_err() {
             // SAFETY: made above, on this thread.
             let _ = unsafe { DestroyWindow(hwnd) };
@@ -53,11 +50,11 @@ impl Popup {
         made
     }
 
-    fn make(hwnd: HWND, corner: POINT, lang: AppLanguage, scale: f32) -> Result<Self, String> {
+    fn make(hwnd: HWND, corner: POINT, scale: f32) -> Result<Self, String> {
         let px = |points: f32| (points * scale).round() as i32;
         let font = Font::thin(px(13.0));
         let measure = Canvas::new(1, 1)?;
-        let widest = ROWS.iter().map(|(_, words)| measure.measure(tr(lang, words), &font).0).max().unwrap_or(0);
+        let widest = ROWS.iter().map(|(_, words)| measure.measure(words, &font).0).max().unwrap_or(0);
         let width = (widest + px(EDGE * 2.0 + 28.0)).max(px(LEAST_W));
         let height = px(ROW_H) * ROWS.len() as i32 + px(EDGE) * 2;
         let mut popup = Self {
@@ -65,7 +62,6 @@ impl Popup {
             canvas: Canvas::new(width, height)?,
             sheet: Sheet::new(width, height, 10.0 * scale, scale)?,
             font,
-            lang,
             scale,
             at: POINT { x: corner.x - width, y: corner.y - height },
             under: None,
@@ -91,7 +87,7 @@ impl Popup {
             }
             let place = RECT { left: row.left + (12.0 * self.scale) as i32, ..row };
             let ink = if choice == Choice::Delete { RED } else { TEXT };
-            self.canvas.write(tr(self.lang, words), &self.font, place, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, ink);
+            self.canvas.write(words, &self.font, place, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, ink);
         }
         self.sheet.take(&mut self.canvas);
     }
@@ -120,7 +116,7 @@ impl Popup {
     }
 
     pub(super) fn show(&self) {
-        let (there, _) = self.motion.now();
+        let there = self.motion.draw();
         let rise = ((1.0 - there) * 6.0 * self.scale) as i32;
         self.sheet.show(self.hwnd, POINT { x: self.at.x, y: self.at.y + rise }, there);
     }
@@ -141,7 +137,7 @@ mod tests {
     #[test]
     #[ignore = "needs REWARP_DUMP_DIR"]
     fn menu_looks() {
-        let mut popup = Popup::make(HWND::default(), POINT { x: 500, y: 500 }, AppLanguage::English, 1.5).unwrap();
+        let mut popup = Popup::make(HWND::default(), POINT { x: 500, y: 500 }, 1.5).unwrap();
         popup.under = Some(Choice::Folder);
         popup.compose();
         let (all, pixels) = popup.sheet.pixels();
@@ -152,12 +148,12 @@ mod tests {
     }
 
     #[test]
-    fn every_language_fits_and_rows_are_found() {
-        for lang in [AppLanguage::English, AppLanguage::Deutsch, AppLanguage::Greek] {
-            let popup = Popup::make(HWND::default(), POINT { x: 500, y: 500 }, lang, 1.5).unwrap();
+    fn the_words_fit_and_rows_are_found() {
+        for scale in [1.0, 1.5, 2.0] {
+            let popup = Popup::make(HWND::default(), POINT { x: 500, y: 500 }, scale).unwrap();
             for (n, (choice, words)) in ROWS.into_iter().enumerate() {
                 let r = popup.row(n);
-                assert!(popup.canvas.measure(tr(lang, words), &popup.font).0 < r.right - r.left - 18, "{words}");
+                assert!((popup.canvas.measure(words, &popup.font).0 as f32) < (r.right - r.left) as f32 - 12.0 * scale, "{words}");
                 let inside = POINT { x: popup.at.x + r.left + 2, y: popup.at.y + r.top + 2 };
                 assert_eq!(popup.choice_at(inside), Some(choice));
                 assert!(popup.covers(inside));

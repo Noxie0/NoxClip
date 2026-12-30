@@ -4,12 +4,13 @@
 //! an original is deleted only when moving, after its copy is complete.
 
 use super::*;
+use crate::remuxer::mix_group_at;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 
 /// Where log lines of the library are filed.
@@ -220,39 +221,58 @@ enum Outcome {
     AlreadyHere,
 }
 
-/// Copies or moves all clips of the source folders into the clips folder and
-/// returns how many were imported and how many were not. Clips that are here
-/// already are left where they are.
+/// How many files an import brought in, and how many it did not.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Import {
+    pub imported: usize,
+    /// They are here already, and stay where they are.
+    pub known: usize,
+    /// They could not be read or copied. The log says why.
+    pub failed: usize,
+}
+
+impl Import {
+    /// What the user is told.
+    pub fn message(&self) -> String {
+        let done = format!("Imported {} clip(s)", self.imported);
+        match (self.known, self.failed) {
+            (0, 0) => format!("{done} into Rewarp"),
+            (known, 0) => format!("{done} ({known} already present)"),
+            (0, failed) => format!("{done}, {failed} failed"),
+            (known, failed) => format!("{done} ({known} already present), {failed} failed"),
+        }
+    }
+}
+
+/// Copies or moves all clips of the source folders into the clips folder.
 ///
 /// The list of clips is not touched; `sync_folder` finds the new files.
 pub fn import_external_clips(
     sources: &[PathBuf],
     clips_root: &Path,
     move_files: bool,
-) -> Result<(usize, usize), String> {
+) -> Result<Import, String> {
     fs::create_dir_all(clips_root).map_err(|e| format!("Failed to create clips folder: {e}"))?;
     let files = files_to_import(sources, clips_root);
+    let mut all = Import::default();
     if files.is_empty() {
-        return Ok((0, 0)); // spares measuring every clip we have
+        return Ok(all); // spares measuring every clip we have
     }
     let mut here = KnownClips::in_folder(clips_root);
-    let (mut imported, mut duplicates, mut failed) = (0, 0, 0);
     for (file, source) in files {
         match import_file(&file, source, clips_root, move_files, &mut here) {
-            Ok(Outcome::Imported) => imported += 1,
-            Ok(Outcome::AlreadyHere) => duplicates += 1,
+            Ok(Outcome::Imported) => all.imported += 1,
+            Ok(Outcome::AlreadyHere) => all.known += 1,
             Err(why) => {
-                failed += 1;
+                all.failed += 1;
                 let line = format!("not imported: {}: {why}", file.display());
                 crate::log::warn(LOG, &line);
             }
         }
     }
-    if duplicates > 0 {
-        let line = format!("import: {duplicates} clip(s) were here already");
-        crate::log::info(LOG, &line);
-    }
-    Ok((imported, duplicates + failed))
+    let line = format!("import: {} new, {} here already, {} failed", all.imported, all.known, all.failed);
+    crate::log::info(LOG, &line);
+    Ok(all)
 }
 
 /// All clips of the sources, each with its source. Collected before anything
@@ -320,18 +340,31 @@ impl KnownClips {
 
 /// Whether the first `len` bytes of two files are equal. What Rewarp appended
 /// to a clip lies behind them.
+///
+/// Two of these bytes change when the sound of an older clip is put right: a
+/// copy from before that is the same clip.
 fn same_start(a: &Path, b: &Path, len: u64) -> io::Result<bool> {
     let (mut a, mut b) = (File::open(a)?, File::open(b)?);
+    let mix = mix_group_at(&mut a).filter(|at| mix_group_at(&mut b) == Some(*at));
+    a.rewind()?;
+    b.rewind()?;
     let (mut piece_a, mut piece_b) = (vec![0; PIECE], vec![0; PIECE]);
-    let mut left = len;
-    while left > 0 {
-        let size = usize::try_from(left).map_or(PIECE, |left| left.min(PIECE));
+    let mut done = 0;
+    while done < len {
+        let size = usize::try_from(len - done).map_or(PIECE, |left| left.min(PIECE));
         a.read_exact(&mut piece_a[..size])?;
         b.read_exact(&mut piece_b[..size])?;
+        for at in mix.map_or(0..0, |at| at..at + 2) {
+            // They can be in two pieces.
+            if (done..done + size as u64).contains(&at) {
+                let at = (at - done) as usize;
+                piece_a[at] = piece_b[at];
+            }
+        }
         if piece_a[..size] != piece_b[..size] {
             return Ok(false);
         }
-        left -= size as u64;
+        done += size as u64;
     }
     Ok(true)
 }
@@ -340,27 +373,42 @@ fn same_start(a: &Path, b: &Path, len: u64) -> io::Result<bool> {
 /// returns where it is now.
 fn bring(file: &Path, dir: &Path, move_file: bool) -> io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
-    let target = reserve_name(file, dir)?;
-    if move_file && fs::rename(file, &target).is_ok() {
-        return Ok(target);
-    }
-    if let Err(why) = copy_whole(file, &target) {
-        // Ours since `reserve_name`: an empty file or half a copy.
+    if move_file {
+        let target = reserve_name(file, dir)?;
+        if fs::rename(file, &target).is_ok() {
+            return Ok(target);
+        }
+        // From another drive.
         let _ = fs::remove_file(&target);
-        return Err(why);
     }
+    // Under the name of an unfinished file until all of it is there: half a
+    // clip must not get into the library, nor stay if Rewarp ends meanwhile.
+    let (stem, ext) = name_and_ending(file);
+    let copy = unique_path(dir, &stem, &format!("{ext}.tmp"), Path::new(""));
+    let placed = copy_whole(file, &copy).and_then(|()| {
+        let target = reserve_name(file, dir)?;
+        let renamed = rights::when_free(|| fs::rename(&copy, &target));
+        // Ours since `reserve_name`: an empty file.
+        renamed.inspect_err(|_| drop(fs::remove_file(&target)))?;
+        Ok(target)
+    });
+    let target = placed.inspect_err(|_| drop(fs::remove_file(&copy)))?;
     if move_file {
         delete_original(file, &target);
     }
     Ok(target)
 }
 
+fn name_and_ending(file: &Path) -> (String, String) {
+    let part = |part: Option<&OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
+    (part(file.file_stem()), part(file.extension()))
+}
+
 /// Takes a free name by creating an empty file there. Copying and renaming
 /// replace what is in their way, and the recorder may save a clip of that name
 /// between our looking and our writing.
 fn reserve_name(file: &Path, dir: &Path) -> io::Result<PathBuf> {
-    let part = |part: Option<&OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
-    let (stem, ext) = (part(file.file_stem()), part(file.extension()));
+    let (stem, ext) = name_and_ending(file);
     let mut attempts = 0;
     loop {
         let target = unique_path(dir, &stem, &ext, Path::new(""));
@@ -403,6 +451,22 @@ mod tests {
     fn put(path: &Path, bytes: &[u8]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
+    }
+
+    fn brought(imported: usize, known: usize, failed: usize) -> Result<Import, String> {
+        Ok(Import { imported, known, failed })
+    }
+
+    #[test]
+    fn what_failed_is_not_called_present() {
+        for (all, says) in [
+            (brought(3, 0, 0), "Imported 3 clip(s) into Rewarp"),
+            (brought(3, 2, 0), "Imported 3 clip(s) (2 already present)"),
+            (brought(3, 0, 1), "Imported 3 clip(s), 1 failed"),
+            (brought(0, 2, 1), "Imported 0 clip(s) (2 already present), 1 failed"),
+        ] {
+            assert_eq!(all.unwrap().message(), says);
+        }
     }
 
     #[test]
@@ -480,8 +544,8 @@ mod tests {
         bytes[PIECE + 90] = 8;
         put(&sources[1].join("Hades").join("x.mkv"), &bytes);
 
-        assert_eq!(import_external_clips(&sources, &clips, false), Ok((2, 0)));
-        assert_eq!(import_external_clips(&sources, &clips, false), Ok((0, 2)));
+        assert_eq!(import_external_clips(&sources, &clips, false), brought(2, 0, 0));
+        assert_eq!(import_external_clips(&sources, &clips, false), brought(0, 2, 0));
         let copy = clips.join("Hades").join("x.mkv");
         let original = sources[0].join("Hades").join("x.mkv");
         let changed = |file: &Path| fs::metadata(file).unwrap().modified().unwrap();
@@ -502,7 +566,7 @@ mod tests {
         put(&clips.join("renamed.mp4"), b"same");
         assert_eq!(
             import_external_clips(std::slice::from_ref(&source), &clips, true),
-            Ok((1, 2))
+            brought(1, 1, 1)
         );
         assert!(source.join("a.mp4").exists());
         assert!(source.join("empty.mp4").exists());
@@ -519,11 +583,11 @@ mod tests {
         let clips = dir.join("clips");
         put(&clips.join("Hades").join("a.mp4"), b"clip");
         let own = [clips.clone(), clips.join("Hades"), dir.join("missing")];
-        assert_eq!(import_external_clips(&own, &clips, true), Ok((0, 0)));
+        assert_eq!(import_external_clips(&own, &clips, true), brought(0, 0, 0));
         // A source around it finds our clips and knows them.
         assert_eq!(
             import_external_clips(&[dir.to_path_buf()], &clips, true),
-            Ok((0, 1))
+            brought(0, 1, 0)
         );
         assert!(clips.join("Hades").join("a.mp4").exists());
     }
@@ -531,8 +595,23 @@ mod tests {
     #[test]
     fn a_failed_copy_leaves_nothing_behind() {
         let dir = TestDir::new("import-failed");
-        assert!(bring(&dir.join("gone.mp4"), &dir.join("to"), true).is_err());
-        assert_eq!(fs::read_dir(dir.join("to")).unwrap().count(), 0);
+        for move_file in [true, false] {
+            assert!(bring(&dir.join("gone.mp4"), &dir.join("to"), move_file).is_err());
+            assert_eq!(fs::read_dir(dir.join("to")).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
+    fn half_a_copy_is_no_clip() {
+        let dir = TestDir::new("import-half");
+        // Left behind when Rewarp ended in the middle of a copy.
+        put(&dir.join("to").join("x.mp4.tmp"), b"ha");
+        assert!(scan_media_files(&dir.join("to")).is_empty());
+        put(&dir.join("x.mp4"), b"half");
+        let whole = bring(&dir.join("x.mp4"), &dir.join("to"), false).unwrap();
+        assert_eq!(whole, dir.join("to").join("x.mp4"));
+        assert_eq!(fs::read(whole).unwrap(), b"half");
+        assert_eq!(scan_media_files(&dir.join("to")).len(), 1);
     }
 
     #[test]

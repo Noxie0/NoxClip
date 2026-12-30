@@ -46,15 +46,13 @@ impl Widths {
         }
     }
 
-    /// Measured once per language and scale, then remembered.
+    /// Measured once per scale, then remembered.
     fn measured(ui: &mut Ui) -> Self {
         let ppp = ui.ctx().pixels_per_point().to_bits();
-        let slot = Id::new(("viewer_row_widths", tr_ui("Copy"), tr_ui("Edit"), tr_ui("Delete"), ppp));
+        let slot = Id::new(("viewer_row_widths", ppp));
         if let Some(kept) = ui.data(|d| d.get_temp::<Self>(slot)) {
             return kept;
         }
-        // Not a list key of its own maybe: then it is measured in English.
-        const BUSY: &str = "Compressing";
         let mut width = |button: Button| {
             let place = Rect::from_min_size(Pos2::ZERO, Vec2::new(2000.0, layout::ROW_H));
             let hidden = UiBuilder::new().max_rect(place).sizing_pass().invisible();
@@ -63,7 +61,7 @@ impl Widths {
         let widths = Self {
             copy: width(Button::secondary(tr_ui("Copy")).icon(icons::COPY)),
             edit: width(Button::secondary(tr_ui("Edit")).icon(icons::TRIM)),
-            compress: width(Button::secondary(&format!("{} 100%", tr_ui(BUSY))).icon(icons::COPY)),
+            compress: width(Button::secondary(&format!("{} 100%", tr_ui("Compressing"))).icon(icons::COPY)),
             reset: width(Button::ghost(tr_ui("Reset"))),
             replace: width(Button::secondary(tr_ui("Replace original"))),
             save: width(Button::accent(tr_ui("Save as new clip"))),
@@ -89,12 +87,15 @@ pub(super) fn render(
     };
     let mut left = side("row_left", Layout::left_to_right(Align::Center));
     let mut right = side("row_right", Layout::right_to_left(Align::Center));
-    if f.trashed {
-        return trash_buttons(&mut left, &mut right, state, f);
-    }
-    let step = Widths::measured(ui).step(row.width());
-    let chosen = clip_buttons(&mut left, state, f, l, step);
-    chosen.or(edit_buttons(&mut right, state, f, l, step))
+    let chosen = if f.trashed {
+        trash_buttons(&mut left, &mut right, state, f)
+    } else {
+        let step = Widths::measured(ui).step(row.width());
+        let chosen = clip_buttons(&mut left, state, f, l, step);
+        chosen.or(edit_buttons(&mut right, state, f, l, step))
+    };
+    crate::ui::toast::keep_between(f.ctx, l.places.dock, l.places.row, &left, &right);
+    chosen
 }
 
 fn trash_buttons(left: &mut Ui, right: &mut Ui, state: &mut RewarpUiState, f: &ViewerFrame) -> Option<Action> {

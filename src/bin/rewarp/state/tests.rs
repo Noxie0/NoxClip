@@ -227,11 +227,11 @@ fn closing_waits_for_the_last_changes() {
 #[test]
 fn selection_and_anchor() {
     let (mut state, _recorder) = test_state();
-    state.marked.flip(7, 0);
-    state.marked.flip(8, 1);
-    state.marked.flip(7, 0);
+    state.marked.flip(7);
+    state.marked.flip(8);
+    state.marked.flip(7);
     assert_eq!(state.marked.ids, [8]);
-    assert_eq!(state.marked.anchor, Some(0));
+    assert_eq!(state.marked.anchor, Some(7));
     assert!(state.marked.has(8) && !state.marked.has(7));
     assert!(state.should_show_bulk_action_bar(false));
     assert!(!state.should_show_bulk_action_bar(true));
@@ -563,6 +563,23 @@ fn a_finished_scan_closes_the_preview() {
     assert_eq!(state.import.preview, None);
 }
 
+/// A busy PC holds up an answer now and then, which is no news.
+#[test]
+fn the_recorder_is_gone_only_after_a_while() {
+    let (mut state, _recorder) = test_state();
+    state.link.answered = true;
+    for _ in 0..2 {
+        state.link.up = false;
+        for (now, works) in [(10.0, true), (13.9, true), (14.0, false), (30.0, false)] {
+            state.notice_silence(now);
+            assert_eq!(state.link.works(), works, "{now}");
+        }
+        state.link.up = true;
+        state.notice_silence(30.2);
+        assert!(state.link.works() && state.link.silent_since.is_none());
+    }
+}
+
 #[test]
 fn the_pace_follows_the_table() {
     let (mut state, _recorder) = test_state();
@@ -603,14 +620,14 @@ fn opening_a_clip_starts_fresh() {
     assert_eq!(state.viewer.trim.to, 0.5);
     assert_eq!(state.open_clip_marks(), [Mark::plain(1500)]);
     state.viewer.muted_tracks = vec![0, 3];
-    state.viewer.ask_discard = true;
+    state.viewer.ask_discard = Some(Leaving::Clip);
     state.reset_viewer_for(&second, 6.0);
     assert_eq!((state.viewer.opened_at, state.viewer.clip_since), (5.0, 6.0));
     assert_eq!(
         (state.viewer.trim.to, state.viewer.title.text.as_str()),
         (8.0, "Clip 2")
     );
-    assert!(state.viewer.muted_tracks.is_empty() && !state.viewer.ask_discard);
+    assert!(state.viewer.muted_tracks.is_empty() && state.viewer.ask_discard.is_none());
     state.viewer.clip = None;
     assert!(state.open_clip_marks().is_empty());
 }
@@ -737,6 +754,17 @@ fn update_check_results() {
 }
 
 #[test]
+fn the_window_of_a_screenshot_starts_nothing() {
+    let (mut state, _recorder) = test_state();
+    state.only_photo = true;
+    state.link.up = false;
+    state.trigger_update_check(false);
+    assert!(state.updates.check.is_none() && !state.update_check_due());
+    let calm = Pace { ask_every_secs: 1.5, repaint_ms: 1500 };
+    assert_eq!(state.pace(false), calm, "without the recorder it does not hurry either");
+}
+
+#[test]
 fn an_install_waits_for_the_editor() {
     static STARTED: AtomicUsize = AtomicUsize::new(0);
     let started = || STARTED.load(std::sync::atomic::Ordering::SeqCst);
@@ -765,6 +793,13 @@ fn an_install_waits_for_the_editor() {
     state.snapshot.recording.on = true;
     assert!(!state.start_ready_update() && state.update_waits_for().is_some());
     state.snapshot.recording.on = false;
+    let open = clip(1, 1, 8.0);
+    state.snapshot.library.clips = vec![open.clone()];
+    state.reset_viewer_for(&open, 0.0);
+    assert!(state.update_waits_for().is_none(), "it was only looked at");
+    state.viewer.trim.from = 3.0;
+    assert!(!state.start_ready_update() && state.update_waits_for().is_some());
+    state.viewer.clip = None;
     // Nor while the recorder has not heard everything.
     state.dispatch_ipc(Request::Microphone(true), 0.0);
     assert!(!state.start_ready_update());

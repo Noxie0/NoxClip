@@ -55,7 +55,7 @@ fn described(file: &Path) -> Option<String> {
 }
 
 /// Parts of Windows, drivers and launchers, and Rewarp itself.
-const NOT_OFFERED: [&str; 18] = [
+const NOT_OFFERED: [&str; 22] = [
     "rewarp.exe",
     "rewind.exe",
     crate::ipc::RECORDER_EXE,
@@ -74,7 +74,17 @@ const NOT_OFFERED: [&str; 18] = [
     "crossdeviceresume.exe",
     "securityhealthsystray.exe",
     "taskmgr.exe",
+    "explorer.exe",
+    "shellhost.exe",
+    // Fills the screen, and its title is in the language of Windows.
+    "snippingtool.exe",
+    "screenclippinghost.exe",
 ];
+
+/// Whether a program is one of those, whatever its windows look like.
+pub(super) fn is_never_a_game(exe: &str) -> bool {
+    NOT_OFFERED.contains(&super::normalize_game_entry(exe).to_ascii_lowercase().as_str())
+}
 
 /// Every program with a window, those in full screen first.
 pub fn enumerate_running_window_apps() -> Vec<RunningWindowApp> {
@@ -87,7 +97,7 @@ pub fn enumerate_running_window_apps() -> Vec<RunningWindowApp> {
         }
         let Some(file) = program_of(hwnd) else { return };
         let Some(exe) = file.file_name().and_then(|n| n.to_str()).map(str::to_owned) else { return };
-        if NOT_OFFERED.contains(&exe.to_ascii_lowercase().as_str()) {
+        if is_never_a_game(&exe) {
             return;
         }
         let title = if window.title.is_empty() { exe.clone() } else { window.title };

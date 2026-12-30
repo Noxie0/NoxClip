@@ -44,7 +44,7 @@ fn the_play_button_and_space() {
     // Paused, so the bar shows: its first button is 30 wide, 12 from the left.
     v.frame(vec![]);
     v.frame(vec![]);
-    v.click(Pos2::new(144.0 + 27.0, 622.0 - 24.0));
+    v.click(Pos2::new(151.0 + 27.0, 622.0 - 24.0));
     assert!(v.state.player.playing);
 }
 
@@ -97,7 +97,7 @@ fn dragging_the_line_seeks_and_holds_the_controls() {
     v.frame(vec![]);
     let flag = Id::new(("player_scrub_drag", 2_i64));
     let dragged = |v: &Viewer| v.ctx.data(|d| d.get_temp::<bool>(flag)).unwrap_or(false);
-    let at = |frac: f32| Pos2::new(144.0 + 992.0 * frac, 622.0 - 48.0);
+    let at = |frac: f32| Pos2::new(151.0 + 978.0 * frac, 622.0 - 48.0);
     v.frame(vec![Event::PointerMoved(at(0.2))]);
     v.frame(vec![button(at(0.2), true)]);
     v.frame(vec![Event::PointerMoved(at(0.5))]);
@@ -123,6 +123,29 @@ fn saving_sends_the_edit_and_closes() {
     let [Request::SaveEdit(edit)] = sent.as_slice() else { panic!("{sent:?}") };
     assert_eq!((edit.id, edit.start_secs, edit.end_secs, edit.overwrite), (2, 3.0, 15.0, false));
     assert_eq!((&edit.muted_audio_tracks, &edit.track_volumes), (&vec![1, 5], &vec![(1, 0.0), (5, 0.0)]));
+}
+
+#[test]
+fn the_editor_goes_on_with_the_trim() {
+    let opened = |change: fn(&mut Viewer)| {
+        let mut v = Viewer::new();
+        change(&mut v);
+        for _ in 0..4 {
+            v.frame(vec![]);
+        }
+        v.click(v.find("Edit").expect("edit button"));
+        assert_eq!((v.open_id(), v.state.viewer.ask_discard), (None, None));
+        let parts = crate::ui::editor::parts_of(&v.state);
+        let [part] = parts.as_slice() else { panic!("{} parts", parts.len()) };
+        (part.start, part.end, part.sound(0), part.sound(1))
+    };
+    let trimmed = opened(|v| {
+        v.trim();
+        v.state.viewer.trim.to = 9.5;
+        v.state.viewer.muted_tracks = vec![1];
+    });
+    assert_eq!(trimmed, (3.0, 9.5, Some(1.0), Some(0.0)));
+    assert_eq!(opened(|_| {}), (0.0, 15.0, Some(1.0), Some(1.0)));
 }
 
 #[test]
@@ -186,7 +209,7 @@ fn the_backdrop_is_asked_for_once_and_waits_shortly() {
     let commands = |v: &Viewer| v.out.viewport_output.values().next().unwrap().commands.clone();
     assert!(commands(&v).contains(&ViewportCommand::Screenshot));
     assert!(v.find("Compress").is_none());
-    let image = Arc::new(egui::ColorImage::new([128, 80], Color32::GRAY));
+    let image = Arc::new(egui::ColorImage::new([1280, 800], Color32::GRAY));
     v.frame(vec![Event::Screenshot { viewport_id: egui::ViewportId::ROOT, image }]);
     assert!(v.state.viewer.backdrop.is_some());
     v.frame(vec![]);
@@ -260,7 +283,7 @@ fn an_upright_clip_keeps_its_controls_inside_the_picture() {
     v.key(Key::Space);
     v.frame(vec![]);
     v.frame(vec![]);
-    let picture = Rect::from_center_size(Pos2::new(640.0, 343.0), Vec2::new(314.0, 558.0));
+    let picture = Rect::from_center_size(Pos2::new(640.0, 347.0), Vec2::new(310.0, 550.0));
     for icon in [icons::PLAY, icons::AUDIO, "1x"] {
         assert!(picture.contains(v.find(icon).expect(icon)), "{icon}");
     }

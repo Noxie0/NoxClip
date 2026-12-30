@@ -168,6 +168,8 @@ pub(super) fn pool_size(width: u32, height: u32) -> usize {
 pub(super) struct Scaling {
     pub from: (u32, u32),
     pub to: (u32, u32),
+    /// Size of the source's picture in the video. Around it is black.
+    pub shown: (u32, u32),
     pub fps: u32,
     pub nv12: bool,
     /// Colours 0-255 in the video instead of the usual 16-235.
@@ -228,7 +230,27 @@ impl Scaler {
                 Ok((tex, view))
             })
             .collect::<Result<_>>()?;
-        Ok(Self { pool, processor, shapes, video, commands })
+        let scaler = Self { pool, processor, shapes, video, commands };
+        if scaling.shown != scaling.to {
+            scaler.leave_black(device, context, &scaling)?;
+        }
+        Ok(scaler)
+    }
+
+    /// Makes all of the pool black and from then on draws only in the middle.
+    /// The black goes through the scaler like a picture: what the drivers put
+    /// around one by themselves is not the black of videos.
+    ///
+    /// Safety: as for `new`.
+    unsafe fn leave_black(&self, device: &ID3D11Device, context: &ID3D11DeviceContext, scaling: &Scaling) -> Result<()> {
+        let black = black_picture(device, context, scaling.from)?;
+        for index in 0..self.pool.len() {
+            self.draw(&black, index)?;
+        }
+        let shown = centred(scaling.shown, scaling.to);
+        self.commands.VideoProcessorSetStreamDestRect(&self.processor, 0, true, Some(&shown));
+        self.commands.VideoProcessorSetOutputTargetRect(&self.processor, true, Some(&shown));
+        Ok(())
     }
 
     /// Draws `src` into pool picture `index` and returns that picture.
@@ -297,6 +319,13 @@ unsafe fn set_up(commands: &ID3D11VideoContext, processor: &ID3D11VideoProcessor
     ] {
         commands.VideoProcessorSetStreamFilter(processor, 0, filter, false, 0);
     }
+}
+
+/// `size` in the middle of `of`, on even pixels as the colours need it.
+fn centred(size: (u32, u32), of: (u32, u32)) -> RECT {
+    let start = |size: u32, of: u32| ((of.saturating_sub(size) / 2) & !1) as i32;
+    let (left, top) = (start(size.0, of.0), start(size.1, of.1));
+    RECT { left, top, right: left + size.0.min(of.0) as i32, bottom: top + size.1.min(of.1) as i32 }
 }
 
 fn whole(size: (u32, u32)) -> RECT {
@@ -546,7 +575,7 @@ mod tests {
             context.ClearRenderTargetView(view.as_ref(), &[1.0; 4]);
         }
         let mut scaling =
-            Scaling { from: (2561, 1441), to: (1280, 720), fps: 60, nv12: true, full_range: false };
+            Scaling { from: (2561, 1441), to: (1280, 720), shown: (1280, 720), fps: 60, nv12: true, full_range: false };
         for (full_range, white) in [(false, 235), (true, 255)] {
             scaling.full_range = full_range;
             let pool = Pool::new(&device, &context, scaling).unwrap();
@@ -559,10 +588,68 @@ mod tests {
     }
 
     #[test]
+    fn the_picture_is_in_the_middle() {
+        let rect = |l, t, r, b| RECT { left: l, top: t, right: r, bottom: b };
+        assert_eq!(centred((1920, 1080), (1920, 1080)), rect(0, 0, 1920, 1080));
+        assert_eq!(centred((1440, 1080), (1920, 1080)), rect(240, 0, 1680, 1080));
+        assert_eq!(centred((1920, 1034), (1920, 1080)), rect(0, 22, 1920, 1056));
+    }
+
+    /// Brightness and the two colours of a pixel of an NV12 picture.
+    fn nv12_pixel(device: &ID3D11Device, context: &ID3D11DeviceContext, tex: &ID3D11Texture2D, (x, y): (usize, usize)) -> [u8; 3] {
+        let desc = desc_of(tex);
+        let staging = D3D11_TEXTURE2D_DESC {
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            ..desc
+        };
+        let copy = new_texture(device, &staging).unwrap();
+        // SAFETY: test only; the colours follow the rows of the brightness.
+        unsafe {
+            context.CopyResource(&copy, tex);
+            let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+            context.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut map)).unwrap();
+            let (data, row) = (map.pData.cast::<u8>(), map.RowPitch as usize);
+            let colour = data.add(row * (desc.Height as usize + y / 2) + (x & !1));
+            let pixel = [*data.add(row * y + x), *colour, *colour.add(1)];
+            context.Unmap(&copy, 0);
+            pixel
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a graphics card"]
+    fn another_shape_gets_black_sides() {
+        let (device, context) = gpu::create_device(None).unwrap();
+        let src = new_texture(&device, &picture_desc((640, 480), DXGI_FORMAT_B8G8R8A8_UNORM)).unwrap();
+        let mut view = None;
+        // SAFETY: test only, live objects.
+        unsafe {
+            device.CreateRenderTargetView(&src, None, Some(&mut view)).unwrap();
+            context.ClearRenderTargetView(view.as_ref(), &[1.0; 4]);
+        }
+        let mut scaling =
+            Scaling { from: (640, 480), to: (1280, 720), shown: (1280, 720), fps: 60, nv12: true, full_range: false };
+        for (shown, side) in [((1280, 720), 235), ((960, 720), 16)] {
+            scaling.shown = shown;
+            let pool = Pool::new(&device, &context, scaling).unwrap();
+            for index in [0, pool.len() - 1, 0] {
+                let tex = pool.fill(&context, &src, index).unwrap();
+                for (at, bright) in [((0, 0), side), ((150, 700), side), ((1279, 719), side), ((170, 5), 235), ((640, 360), 235)] {
+                    let pixel = nv12_pixel(&device, &context, &tex, at);
+                    let right = pixel.iter().zip([bright, 128, 128]).all(|(is, wanted)| is.abs_diff(wanted) <= 1);
+                    assert!(right, "{shown:?} at {at:?}: {pixel:?}, wanted {bright}");
+                }
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "needs a graphics card"]
     fn plain_copy_keeps_the_picture() {
         let (device, context) = gpu::create_device(None).unwrap();
-        let scaling = Scaling { from: (640, 480), to: (640, 480), fps: 60, nv12: false, full_range: true };
+        let scaling = Scaling { from: (640, 480), to: (640, 480), shown: (640, 480), fps: 60, nv12: false, full_range: true };
         let pool = Pool::new(&device, &context, scaling).unwrap();
         assert!(matches!(pool, Pool::Copied(_)));
         // Larger than the pool, as in the moment of a resize.

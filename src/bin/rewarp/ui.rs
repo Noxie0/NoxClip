@@ -9,6 +9,7 @@ pub mod go_to;
 pub mod let_go;
 pub(crate) mod photo;
 mod scrub_pictures;
+pub mod second_click;
 mod small_pictures;
 mod toast;
 mod viewer;
@@ -31,6 +32,7 @@ pub(crate) use viewer::compress::{
     saved_options as compress_options, size_now_mb, SIZES as COMPRESS_SIZES,
 };
 pub(crate) use viewer::film::FilmCache;
+pub(crate) use viewer::has_unsaved_edits;
 pub(crate) use viewer::full_motion::{sync_window, Cover, FullMotion};
 pub(crate) use viewer::scrub::ScrubView;
 pub(crate) use viewer::swap::ClipSwap;
@@ -38,7 +40,7 @@ pub(crate) use viewer::swap::ClipSwap;
 // The viewer, `toast` and `window_edges` start with `use super::*` and take
 // these names from here.
 use crate::art::{paint_empty_thumb_surface, paint_rounded_image};
-use crate::state::RewarpUiState;
+use crate::state::{Leaving, RewarpUiState};
 use eframe::egui::{
     self, Align, Color32, CursorIcon, FontId, Id, Key, Layout, Margin, Order, Pos2, Rect, Response,
     RichText, Rounding, Sense, Shadow, Stroke, TextureOptions, Ui, Vec2, ViewportCommand,
@@ -46,8 +48,9 @@ use eframe::egui::{
 use game_badge::paint_game_badge;
 use helpers::{
     ease_out_cubic, fit_text_width, format_m_ss, friendly_clip_title, reveal_clip_with_toast,
-    tr_ui, white_a,
+    white_a,
 };
+pub(crate) use helpers::tr_ui;
 use rewarp::ipc::Request;
 use rewarp::library::ClipRecord;
 use rewarp::ui_kit::theme::color;
@@ -57,9 +60,10 @@ use window_buttons::{window_ctrl_button, WindowButton};
 use layers::Layers;
 
 pub fn render_app(ctx: &egui::Context, state: &mut RewarpUiState) {
-    helpers::set_language(state.snapshot.config.app.language);
     let now = ctx.input(|i| i.time);
     state.poll_background_ipc(ctx, now);
+    // Not in the window for a single picture, or both would upload.
+    state.poll_uploads(now);
 
     let captured = hotkey_capture::run(ctx, state, now);
     if !captured {
@@ -70,11 +74,14 @@ pub fn render_app(ctx: &egui::Context, state: &mut RewarpUiState) {
     }
     state.ensure_app_icon(ctx);
 
-    let setup = Layers::of(state).setup;
+    let (setup, before) = (Layers::of(state).setup, layers::shown(state));
     draw_pages(ctx, state, now, setup);
     draw_on_top(ctx, state, now, setup);
     if setup {
         pages::render_setup(ctx, state, now);
+    }
+    if layers::shown(state) != before {
+        second_click::new_page(ctx);
     }
     hotkey_capture::listen(ctx, state.settings.rebind.is_some());
     keys::remember_typing(ctx);
@@ -82,7 +89,6 @@ pub fn render_app(ctx: &egui::Context, state: &mut RewarpUiState) {
 
 /// The window that has nothing but the photo editor in it. It ends with it.
 pub fn render_photo_window(ctx: &egui::Context, state: &mut RewarpUiState) {
-    helpers::set_language(state.snapshot.config.app.language);
     let now = ctx.input(|i| i.time);
     state.poll_background_ipc(ctx, now);
     // That recording goes on is a matter of the app. Asked about here, where
@@ -97,7 +103,7 @@ pub fn render_photo_window(ctx: &egui::Context, state: &mut RewarpUiState) {
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
-    toast::render_toast(ctx, state, now, false);
+    toast::render_toast(ctx, state, now);
     window_edges::render(ctx, state);
 }
 
@@ -128,10 +134,10 @@ fn draw_on_top(ctx: &egui::Context, state: &mut RewarpUiState, now: f64, setup: 
         pages::send_logs::render(ctx, state, now);
     }
     pages::deleting::render(ctx, state, now);
+    pages::cloud::render(ctx, state, now);
     modals::render_close_notice(ctx, state, now);
     editor::render_close_question(ctx, state);
-    let blocked = Layers::of(state).block_shell(state);
-    toast::render_toast(ctx, state, now, blocked);
+    toast::render_toast(ctx, state, now);
     modals::render_encoder_warning(ctx, &state.snapshot, now);
     start_overlay::render(ctx, state, now);
     import::render(ctx, state, now);

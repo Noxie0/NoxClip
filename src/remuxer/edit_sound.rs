@@ -4,13 +4,15 @@ use std::path::Path;
 
 use super::aac::silent_aac_packet;
 use super::edit::ClipEditSpec;
-use super::mp4_boxes::SOUND_RATE;
+use super::mp4_boxes::{is_uncompressed, SOUND_RATE};
 use super::mp4_parse::{boxes, present_samples, seconds, start_times, ParsedTrack};
 use super::remade_sound::{Layer, RemadeSound};
 use super::{is_mix_track_name, MuxedSample, MIX_TRACK_NAME};
 use crate::player::TrackSound;
 
 const UNNAMED_SOUND: &str = "Rewarp Audio";
+/// No packet of sound is this long. One that lasts longer ends with a pause.
+const PAUSE: f64 = 0.15;
 pub(super) const NO_SOUND: &str = "The clip's audio could not be read, so nothing was saved.";
 pub(super) const NO_SILENCE: &str = "The muted part could not be silenced, so nothing was saved.";
 
@@ -173,9 +175,10 @@ impl<'a> SoundCopy<'a> {
     }
 }
 
-/// The packets that overlap the pieces. How many follows the running total of the pieces'
-/// lengths: packets never fit a piece exactly, and over many cuts the differences would
-/// add up until sound and picture are out of step.
+/// The packets that belong to the pieces. How many follows the running total of the pieces'
+/// lengths, and each piece begins with the packet that fits best behind what is there already:
+/// packets never fit a piece exactly, and over many cuts the differences would add up until
+/// sound and picture are out of step.
 fn choose_packets(
     packets: &[MuxedSample],
     timescale: u32,
@@ -188,19 +191,37 @@ fn choose_packets(
         let (start, end) = (seconds(times[i], timescale), seconds(times[i + 1], timescale));
         muted_parts.iter().any(|(from, to)| start < *to && end > *from)
     };
+    let ends_with_pause = |i: usize| f64::from(packets[i].duration_ticks) > PAUSE * f64::from(timescale);
     let mut chosen: Vec<CopiedPacket> = Vec::new();
-    let mut written = 0;
+    let mut written = 0u64;
     let mut total = 0.0;
     let mut next = 0;
     for &(from, to) in pieces {
         fill_gap(&mut chosen, &mut written, ticks(total), timescale);
+        let place = ticks(from).saturating_add(written).saturating_sub(ticks(total));
         total += to - from;
-        // The packet that is playing when the piece begins.
-        let first = times.partition_point(|time| *time <= ticks(from)).saturating_sub(1);
+        let due = ticks(total);
+        let behind = times.partition_point(|time| *time <= place);
+        let playing = behind.saturating_sub(1);
+        let sooner = times.get(behind).is_some_and(|time| time - place < place - times[playing]);
+        let first = if sooner && !ends_with_pause(playing) { behind } else { playing };
+        if next == first + 1 && ends_with_pause(first) {
+            // The piece before has this packet already, but the rest of its pause belongs here.
+            let rest = times[next].saturating_sub(place).min(due.saturating_sub(written));
+            lengthen(&mut chosen, &mut written, rest);
+        }
         next = first.max(next);
-        while next < packets.len() && times[next] < ticks(to) && written < ticks(total) {
-            chosen.push(CopiedPacket { sample: packets[next].clone(), muted: is_muted(next) });
-            written += u64::from(packets[next].duration_ticks);
+        while next < packets.len() && written < due {
+            let mut sample = packets[next].clone();
+            if times[next] >= ticks(to).saturating_add(u64::from(sample.duration_ticks) / 2) {
+                break;
+            }
+            if ends_with_pause(next) {
+                let rest = times[next + 1].saturating_sub(times[next].max(place)).clamp(1, due - written);
+                sample.duration_ticks = u32::try_from(rest).unwrap_or(u32::MAX);
+            }
+            written = written.saturating_add(u64::from(sample.duration_ticks));
+            chosen.push(CopiedPacket { sample, muted: is_muted(next) });
             next += 1;
         }
     }
@@ -211,13 +232,17 @@ fn choose_packets(
 fn fill_gap(chosen: &mut [CopiedPacket], written: &mut u64, due: u64, timescale: u32) {
     let gap = due.saturating_sub(*written);
     // Less than 10 ms is rounding.
-    if gap <= u64::from(timescale) / 100 {
-        return;
+    if gap > u64::from(timescale) / 100 {
+        lengthen(chosen, written, gap);
     }
+}
+
+/// Nothing is heard for so long after the last packet.
+fn lengthen(chosen: &mut [CopiedPacket], written: &mut u64, by: u64) {
     if let Some(last) = chosen.last_mut() {
-        let gap = u32::try_from(gap).unwrap_or(u32::MAX);
-        last.sample.duration_ticks = last.sample.duration_ticks.saturating_add(gap);
-        *written = due;
+        let ticks = u32::try_from(by).unwrap_or(u32::MAX);
+        last.sample.duration_ticks = last.sample.duration_ticks.saturating_add(ticks);
+        *written = written.saturating_add(by);
     }
 }
 
@@ -230,13 +255,10 @@ impl Silence {
     /// `None` if there is no safe way to silence a packet of this track.
     fn for_track(track: &ParsedTrack) -> Option<Self> {
         match track.stsd_box.get(20..24)? {
-            b"sowt" | b"twos" | b"lpcm" | b"in24" | b"in32" | b"fl32" | b"fl64" | b"ipcm" => {
-                Some(Silence::Zeros)
-            }
             b"mp4a" if is_plain_stereo_aac(&track.stsd_box) => {
                 silent_aac_packet().map(Silence::Packet)
             }
-            _ => None,
+            _ => is_uncompressed(&track.stsd_box).then_some(Silence::Zeros),
         }
     }
 }
@@ -310,6 +332,41 @@ mod unit {
             let difference = chosen.len() as f64 * 1024.0 - total;
             assert!((-1.0..=1024.0).contains(&difference), "{difference}");
         }
+    }
+
+    #[test]
+    fn every_piece_begins_in_step() {
+        let packets = samples(5000, 1024, 1);
+        let pieces: Vec<_> = (0..100).map(|i| (f64::from(i) * 1.01, f64::from(i) * 1.01 + 0.333)).collect();
+        let chosen = choose_packets(&packets, 48_000, &[], &pieces);
+        let (mut at, mut before, mut seen) = (0.0, 0.0, 0);
+        for (from, to) in pieces {
+            let mut first = true;
+            while seen < chosen.len() && (first || at < before + to - from - 1e-9) {
+                let source = chosen[seen].sample.offset as f64 / 10.0 * 1024.0 / 48_000.0;
+                let late = at - (before + source - from);
+                assert!(late.abs() <= 512.5 / 48_000.0, "{late} s late");
+                (at, seen, first) = (at + 1024.0 / 48_000.0, seen + 1, false);
+            }
+            before += to - from;
+        }
+        assert_eq!(seen, chosen.len());
+    }
+
+    #[test]
+    fn a_pause_is_cut_to_the_piece() {
+        let mut packets = samples(20, 100, 1);
+        packets[5].duration_ticks = 1000; // sound until 0.6 s, then nothing until 1.5 s
+        let lasting = |pieces: &[(f64, f64)]| {
+            let chosen = choose_packets(&packets, 1000, &[], pieces);
+            chosen.iter().map(|p| (p.sample.offset / 10, p.sample.duration_ticks)).collect::<Vec<_>>()
+        };
+        assert_eq!(lasting(&[(1.2, 1.8)]), [(5, 300), (6, 100), (7, 100), (8, 100)]);
+        assert_eq!(lasting(&[(0.4, 0.9), (1.6, 1.8)]), [(4, 100), (5, 400), (7, 100), (8, 100)]);
+        // A cut within the pause: what follows it stays at its time.
+        assert_eq!(lasting(&[(0.4, 0.8), (1.2, 1.8)]), [(4, 100), (5, 600), (6, 100), (7, 100), (8, 100)]);
+        assert_eq!(lasting(&[(0.4, 0.8), (1.0, 1.2), (1.4, 1.7)]), [(4, 100), (5, 600), (6, 100), (7, 100)]);
+        assert_eq!(lasting(&[(0.4, 0.8), (1.0, 1.4)]), [(4, 100), (5, 700)]);
     }
 
     #[test]

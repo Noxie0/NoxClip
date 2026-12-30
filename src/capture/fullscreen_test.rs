@@ -344,8 +344,18 @@ fn every_kind_of_full_screen_is_recorded() {
             let monitor = crate::game_detector::monitor_for_hwnd(window);
             let mut sources = Sources::open(&device, Some(window), monitor, cursor, false);
             let mut pace = crate::pace::Pacer::new(60);
+            let (start, mut way, mut blacks, mut slowest) = (Instant::now(), "", Vec::new(), 0);
             let mut tick = |seen: &mut Seen| {
+                let (before, call) = (seen.black, Instant::now());
                 let got = sources.latest(true, |t| Some(seen.look(&device, &context, t)));
+                slowest = slowest.max(call.elapsed().as_millis());
+                if way != sources.name() {
+                    way = sources.name();
+                    println!("  at {} ms: {way}", start.elapsed().as_millis());
+                }
+                if seen.black > before {
+                    blacks.push(start.elapsed().as_millis());
+                }
                 pace.wait();
                 got.is_some()
             };
@@ -359,7 +369,9 @@ fn every_kind_of_full_screen_is_recorded() {
                 repeats = if tick(&mut seen) { 0 } else { repeats + 1 };
                 most = most.max(repeats);
             }
-            println!("  {}: {} of 240 new, {} black, {most} repeats in a row at most", sources.name(), seen.pictures, seen.black);
+            println!("  black at {blacks:?} ms; the slowest call took {slowest} ms; Windows says {:?}", SHQueryUserNotificationState());
+            let in_front = GetForegroundWindow().0 as isize == window;
+            println!("  {}: {} of 240 new, {} black, {most} repeats in a row at most, in front: {in_front}", sources.name(), seen.pictures, seen.black);
             assert!(seen.pictures >= if mode == Mode::Exclusive { 100 } else { 200 }, "only {} pictures", seen.pictures);
             assert_eq!(seen.foreign, 0);
             assert!(seen.black <= 2, "{} black pictures", seen.black);

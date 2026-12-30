@@ -89,7 +89,9 @@ wins; update this file in the same change.
   separated by `line-soft`. Descriptions are one short sentence.
 - **First-run setup**: steps listed on the left, one step's content on the
   right. No account, no sign-in.
-- **Notifications** (clip saved, export done): bottom centre.
+- **Notifications** (clip saved, export done): bottom centre. Cards on the desktop
+  (screenshot, capture on or off) are in the lower right corner of the screen,
+  one above the other (`corner` in the recorder); each kind can be turned off.
 
 ## Components (all in `src/ui_kit/`)
 
@@ -109,8 +111,7 @@ wins; update this file in the same change.
 - Buttons name the action: "Delete", "Discard", "Keep editing". Never "OK",
   "Yes" or "No".
 - Sentence case everywhere ("Start recording", not "Start Recording").
-- Every visible string goes through `tr_ui`; add German and Greek entries to
-  `src/i18n/texts.rs` in the same change.
+- Every visible string goes through `tr_ui`. Rewarp is in English only for now.
 
 ## Don'ts
 

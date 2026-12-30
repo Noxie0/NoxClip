@@ -114,8 +114,9 @@ pub fn warn_once(target: &str, msg: &str) {
 pub fn starting() {
     let version = env!("CARGO_PKG_VERSION");
     let text = format!(
-        "Rewarp {version} {} starting on {}",
+        "Rewarp {version} {}{} starting on {}",
         program_name(),
+        if crate::store::is_store_app() { " (Store)" } else { "" },
         windows_name()
     );
     info("start", &text);
@@ -148,9 +149,7 @@ pub fn install_panic_hook(component: &'static str) {
             component,
             &describe_panic(place.as_deref(), panic.payload()),
         );
-        if !is_test_program() {
-            leave_crash_mark();
-        }
+        leave_crash_mark();
         previous(panic);
     }));
 }
@@ -182,7 +181,11 @@ fn is_finished_log(name: &str) -> bool {
     name.starts_with("rewarp-") && name.ends_with(".log")
 }
 
-fn leave_crash_mark() {
+/// The window offers to send a report the next time it is opened.
+pub(crate) fn leave_crash_mark() {
+    if is_test_program() {
+        return;
+    }
     let dir = log_dir();
     let _ = fs::create_dir_all(&dir);
     let _ = File::create(dir.join(CRASH_MARK));
@@ -258,7 +261,7 @@ fn time_text(unix: i64) -> String {
 }
 
 /// The day a line begins with, if it begins with one.
-fn leading_day(line: &[u8]) -> Option<&str> {
+pub(crate) fn leading_day(line: &[u8]) -> Option<&str> {
     let day = line.get(..10)?;
     let fits = day.iter().enumerate().all(|(i, b)| match i {
         4 | 7 => *b == b'-',

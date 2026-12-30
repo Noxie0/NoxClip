@@ -22,6 +22,8 @@ mod worker;
 mod dev_checks;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod turned_test;
 
 pub use audio_decode::{AudioTrackInfo, TrackSound, decode_audio_tracks_for_export};
 pub use decoder::VideoDecoder;
@@ -29,6 +31,6 @@ pub use filmstrip::Filmstrip;
 pub use frame_pool::{free_frames, kept_frames_mb, recycle};
 pub(crate) use reel::Reel;
 pub use room::open_videos;
-pub use scrub::Scrubber;
+pub use scrub::{Scrubber, frame_secs};
 pub(crate) use stretch::Stretch;
 pub use stills::{decode_poster, extract_mp4_thumbnail_jpg, prewarm_device, prewarm_video};

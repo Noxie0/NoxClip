@@ -4,6 +4,7 @@
 //! The clip viewer, dialogs and toasts live in the sibling modules of
 //! `src/bin/rewarp/ui/`.
 
+pub(in crate::ui) mod cloud;
 mod folders;
 mod clip_audio;
 mod home;
@@ -30,6 +31,7 @@ pub(crate) mod widgets;
 
 
 pub(super) use settings::settings_slider;
+pub(super) use screens::recorded_size;
 pub(super) use shell::{render_shell, title_line};
 pub(super) use setup::render as render_setup;
 pub(super) use selection::render as render_selection_bar;
@@ -91,6 +93,7 @@ pub struct PagesState {
     pub quality_open: bool,
     /// "Empty trash" waiting for confirmation.
     pub confirm_empty_trash: bool,
+    pub confirm_restore_all: bool,
     /// Inline "new folder" name being typed in the library panel.
     /// Folder being renamed: (current name, edit buffer).
     pub rename_folder: Option<(String, String)>,
@@ -131,6 +134,7 @@ pub struct PagesState {
     pub screenshots: screenshots::Screenshots,
     /// Backups page of the settings.
     pub backups: settings::Backups,
+    pub cloud: cloud::Cloud,
     list_cache: library::ClipListCache,
     home_cache: library::ClipListCache,
     /// The sharp picture of the latest clip on Home.

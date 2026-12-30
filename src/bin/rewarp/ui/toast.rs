@@ -1,8 +1,10 @@
 //! The message at the bottom of the window: what just happened, with Undo
 //! after a delete, or how far compressing is. One card, one line, everything
-//! on its middle line.
+//! on its middle line. It is always in the middle at the bottom; what a view
+//! has there tells it with [`keep_to`], so that it covers no button.
 
 use rewarp::ipc::ClipChange;
+use super::helpers::glide;
 use super::*;
 use rewarp::ui_kit::theme::{color, radius, space, text};
 use rewarp::ui_kit::{close_button_at, icons};
@@ -24,6 +26,10 @@ enum Kind {
     Saving(u32),
     /// A recording is about to start.
     Counting,
+    /// Clips are on their way into the cloud storage.
+    Uploading,
+    /// Clips are copied into a folder.
+    Copying,
 }
 
 #[derive(Clone, PartialEq)]
@@ -31,85 +37,192 @@ struct Toast {
     text: String,
     kind: Kind,
     undo: Option<i64>,
+    /// Clips that can be shared with a link now.
+    links: Vec<i64>,
+}
+
+impl Toast {
+    fn new(text: impl Into<String>, kind: Kind) -> Self {
+        Self { text: text.into(), kind, undo: None, links: Vec::new() }
+    }
 }
 
 /// Messages are plain strings (many come from the daemon); the ones that
-/// report a failure all start alike.
+/// report a failure all start alike. What a clip or folder is called says
+/// nothing about that.
 fn is_problem(msg: &str) -> bool {
     const STARTS: [&str; 12] = [
         "Windows uses", "Hotkey already", "Saved, but not", "Could", "Failed", "Nothing was", "Cannot", "Can't", "No ", "Edits only", "Already", "Error",
     ];
-    // Those of the window itself are in its language.
-    const WITHIN: [&str; 14] = [
-        "failed", "cannot", "could not", "couldn't", "is in use", "there is no", "kein text", "konnte", "kann nicht", "wird gerade", "fehlgeschlagen", "es gibt kein", "δεν ", "απέτυχ",
-    ];
+    const WITHIN: [&str; 7] = ["failed", "cannot", "could not", "couldn't", "is in use", "there is no", "not found"];
+    let msg = rewarp::report::without_name(msg);
     let small = msg.to_lowercase();
     STARTS.iter().any(|s| msg.starts_with(s)) || WITHIN.iter().any(|w| small.contains(w))
 }
 
+/// What the user was told went wrong, once each, so that a report has it too.
+/// Names and what others said may follow the first words. Where it went wrong
+/// writes down the reason.
+fn log_problem(ctx: &egui::Context, msg: &str, at: f64) {
+    let id = Id::new("toast_logged");
+    let msg = rewarp::report::without_name(msg);
+    let text = msg.split_once(": ").map_or(msg, |(what, _)| what);
+    if ctx.data(|d| d.get_temp::<f64>(id)) != Some(at) {
+        ctx.data_mut(|d| d.insert_temp(id, at));
+        rewarp::log::warn("ui", &format!("message shown: {text}"));
+    }
+}
+
+/// What was said last, until its time is over.
+fn said(ctx: &egui::Context, state: &mut RewarpUiState, undo: Option<i64>, now: f64) -> Option<Toast> {
+    let (msg, at) = state.banner.as_ref()?;
+    let left = STAY_SECS - (now - at);
+    if left <= 0.0 {
+        state.banner = None;
+        return None;
+    }
+    ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.min(60.0)));
+    let deleted = undo.is_some() && msg.starts_with("Clip deleted");
+    let kind = match msg.as_str() {
+        _ if deleted => Kind::Deleted,
+        crate::state::UPLOADING => Kind::Uploading,
+        _ if is_problem(msg) || state.refused.as_deref() == Some(msg) => Kind::Problem,
+        _ => Kind::Done,
+    };
+    if kind == Kind::Problem {
+        log_problem(ctx, msg, *at);
+    }
+    let links = state.uploads.said(msg).map(<[i64]>::to_vec).unwrap_or_default();
+    Some(Toast { undo: undo.filter(|_| deleted), links, ..Toast::new(tr_ui(msg), kind) })
+}
+
 fn current(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) -> Option<Toast> {
+    let hidden = ctx.data(|d| d.get_temp::<i64>(Id::new(HIDDEN_UNDO)));
+    let undo = state.snapshot.library.undo.filter(|id| Some(*id) != hidden);
+    let said = said(ctx, state, undo, now);
+    // Before what is under way: its time would be over by then.
+    if said.as_ref().is_some_and(|toast| toast.kind == Kind::Problem) {
+        return said;
+    }
     if let Some(p) = &state.waiting.compress {
         let pct = p.load(std::sync::atomic::Ordering::Acquire).min(100);
         ctx.request_repaint_after(std::time::Duration::from_millis(80));
-        return Some(Toast { text: tr_ui("Compressing").to_owned(), kind: Kind::Working(pct), undo: None });
+        return Some(Toast::new(tr_ui("Compressing"), Kind::Working(pct)));
     }
     if let Some(job) = &state.editor_save {
         let pct = job.progress.load(std::sync::atomic::Ordering::Acquire).min(100);
         ctx.request_repaint_after(std::time::Duration::from_millis(80));
-        return Some(Toast { text: tr_ui("Saving your edit").to_owned(), kind: Kind::Saving(pct), undo: None });
+        return Some(Toast::new(tr_ui("Saving your edit"), Kind::Saving(pct)));
     }
     let left = state.snapshot.recording.countdown;
     if left > 0 && !state.snapshot.recording.on {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
-        return Some(Toast { text: format!("{} {left}", tr_ui("Recording starts in")), kind: Kind::Counting, undo: None });
+        return Some(Toast::new(format!("{} {left}", tr_ui("Recording starts in")), Kind::Counting));
     }
-    let hidden = ctx.data(|d| d.get_temp::<i64>(Id::new(HIDDEN_UNDO)));
-    let undo = state.snapshot.library.undo.filter(|id| Some(*id) != hidden);
-    if let Some((msg, at)) = &state.banner {
-        let left = STAY_SECS - (now - at);
-        if left > 0.0 {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.min(60.0)));
-            let deleted = undo.is_some() && msg.starts_with("Clip deleted");
-            let kind = if deleted { Kind::Deleted } else if is_problem(msg) { Kind::Problem } else { Kind::Done };
-            return Some(Toast { text: tr_ui(msg).to_owned(), kind, undo: undo.filter(|_| deleted) });
-        }
-        state.banner = None;
+    if said.is_some() {
+        return said;
     }
-    undo.map(|id| Toast { text: tr_ui("Clip deleted").to_owned(), kind: Kind::Deleted, undo: Some(id) })
+    if let Some(id) = undo {
+        return Some(Toast { undo: Some(id), ..Toast::new(tr_ui("Clip deleted"), Kind::Deleted) });
+    }
+    state.waiting.export.as_ref().map(|_| Toast::new(tr_ui("Copying clips to folder"), Kind::Copying))
 }
 
 const HIDDEN_UNDO: &str = "toast_hidden_undo";
+const PLACE: &str = "toast_place";
+
+/// Where the message may be.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::ui) struct Place {
+    pub middle: f32,
+    /// It ends here or higher.
+    pub bottom: f32,
+    /// Free room between buttons. It goes there when it fits.
+    pub gap: Rect,
+}
+
+/// Said by what is at the bottom of the window, in every frame it is there. The
+/// last one counts.
+pub(in crate::ui) fn keep_to(ctx: &egui::Context, place: Place) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(Id::new(PLACE), (pass, place)));
+}
+
+/// [`keep_to`] for something that begins at `top`.
+pub(in crate::ui) fn keep_above(ctx: &egui::Context, middle: f32, top: f32) {
+    keep_to(ctx, Place { middle, bottom: top - space::MD, gap: Rect::NOTHING });
+}
+
+/// [`keep_to`] for a bar with buttons at both ends of its `row`.
+pub(in crate::ui) fn keep_between(ctx: &egui::Context, bar: Rect, row: Rect, left: &Ui, right: &Ui) {
+    let gap = Rect::from_x_y_ranges(left.min_rect().right()..=right.min_rect().left(), row.y_range());
+    keep_to(ctx, Place { middle: row.center().x, bottom: bar.top() - space::MD, gap });
+}
+
+/// Middle and lower edge of a message this wide, in this frame.
+fn rest(ctx: &egui::Context, width: f32) -> Pos2 {
+    let screen = ctx.screen_rect();
+    let said = ctx.data(|d| d.get_temp::<(u64, Place)>(Id::new(PLACE)));
+    let place = match said {
+        Some((pass, place)) if pass == ctx.cumulative_pass_nr() => place,
+        _ => Place { middle: screen.center().x, bottom: screen.bottom() - space::XXL, gap: Rect::NOTHING },
+    };
+    let half = width / 2.0 + space::MD;
+    if place.gap.left() <= place.middle - half && place.middle + half <= place.gap.right() {
+        Pos2::new(place.middle, place.gap.center().y + H / 2.0)
+    } else {
+        Pos2::new(place.middle.clamp(screen.left() + half, (screen.right() - half).max(screen.left() + half)), place.bottom)
+    }
+}
+
+/// The card of messages and of the bar for what is chosen, full from the left
+/// up to `filled`.
+pub(in crate::ui) fn paint_card(p: &egui::Painter, card: Rect, filled: f32) {
+    let round = Rounding::same(radius::LG);
+    let shadow = Shadow { offset: Vec2::new(0.0, 8.0), blur: 28.0, spread: 0.0, color: Color32::from_black_alpha(140) };
+    p.add(shadow.as_shape(card, round));
+    p.rect_filled(card, round, color::MENU);
+    if filled > 0.0 {
+        let done = Rect::from_min_size(card.min, Vec2::new(card.width() * filled, card.height()));
+        p.with_clip_rect(done).rect_filled(card, round, color::ACCENT_SOFT);
+    }
+    p.rect_stroke(card, round, Stroke::new(1.0_f32, color::MENU_EDGE));
+}
 
 /// No Undo for this clip: it was deleted as one of many.
 pub(in crate::ui) fn hide_undo(ctx: &egui::Context, id: i64) {
     ctx.data_mut(|d| d.insert_temp(Id::new(HIDDEN_UNDO), id));
 }
 
-pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState, now: f64, modal_blocking: bool) {
+pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) {
     let last_id = Id::new("toast_last");
     let live = current(ctx, state, now);
     let shown = ctx.animate_bool_with_time(Id::new("toast_shown"), live.is_some(), 0.14);
-    if let Some(t) = &live {
-        ctx.data_mut(|d| d.insert_temp(last_id, t.clone()));
-    }
-    if shown <= 0.001 {
+    if shown <= 0.001 && live.is_none() {
+        ctx.data_mut(|d| d.remove::<Toast>(last_id));
         return;
     }
     // While it fades out, the last message stays readable.
-    let Some(toast) = live.clone().or_else(|| ctx.data(|d| d.get_temp::<Toast>(last_id))) else { return };
+    let before = ctx.data(|d| d.get_temp::<Toast>(last_id));
+    let fresh = before.is_none();
+    let Some(toast) = live.clone().or(before) else { return };
+    ctx.data_mut(|d| d.insert_temp(last_id, toast.clone()));
     if live.as_ref().is_some_and(|t| t.undo.is_some()) && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Z)) && !ctx.wants_keyboard_input() {
         undo(state, &toast, now);
     }
 
     let screen = ctx.screen_rect();
-    let rest = rest_y(ctx, state, screen, modal_blocking);
     let ease = 1.0 - (1.0 - shown) * (1.0 - shown);
     let label = ctx.fonts(|f| f.layout_no_wrap(toast.text.clone(), text::label(), color::TEXT));
     let action = match toast.kind {
         Kind::Working(_) | Kind::Saving(_) => Some(tr_ui("Stop")),
         Kind::Counting => Some(tr_ui("Cancel")),
         _ if toast.undo.is_some() => Some(tr_ui("Undo")),
-        _ => None,
+        _ => match toast.links.len() {
+            0 => None,
+            1 => Some(tr_ui("Copy link")),
+            _ => Some(tr_ui("Copy links")),
+        },
     };
     let action_g = action.map(|a| ctx.fonts(|f| f.layout_no_wrap(a.to_owned(), text::label(), color::TEXT)));
     // "100%" so the card keeps its width while counting.
@@ -117,35 +230,28 @@ pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState
     let pct_room = if matches!(toast.kind, Kind::Working(_) | Kind::Saving(_)) { space::SM + pct_w } else { 0.0 };
     let action_w = action_g.as_ref().map_or(0.0, |g| space::MD + 1.0 + space::SM + g.size().x + space::MD * 2.0);
     let pad = space::LG;
-    let close_w = if matches!(toast.kind, Kind::Working(_) | Kind::Saving(_) | Kind::Counting) { 0.0 } else { space::XS + BTN_H };
+    let close_w = if matches!(toast.kind, Kind::Working(_) | Kind::Saving(_) | Kind::Counting | Kind::Copying) { 0.0 } else { space::XS + BTN_H };
     let w = pad + ICON + space::SM + label.size().x + pct_room + action_w + close_w + if close_w > 0.0 || action_w > 0.0 { space::SM } else { space::LG };
     let w = w.min(screen.width() - space::XL * 2.0);
-    let mid_x = state.editor.as_ref().and_then(|_| ctx.data(|d| d.get_temp::<f32>(Id::new(MIDDLE_X)))).unwrap_or(screen.center().x);
+    // Measured from the window's edges, so it stays put while the window is
+    // made larger. A new one is there at once, others make way quickly.
+    let rest = rest(ctx, w);
+    let middle = screen.center().x + glide(ctx, Id::new("toast_middle"), rest.x - screen.center().x, fresh);
+    let bottom = screen.bottom() - glide(ctx, Id::new("toast_bottom"), screen.bottom() - rest.y, fresh);
     let rect = Rect::from_min_size(
-        Pos2::new((mid_x - w / 2.0).round(), (rest - H + (1.0 - ease) * 10.0).round()),
+        Pos2::new((middle - w / 2.0).round(), (bottom - H + (1.0 - ease) * 10.0).round()),
         Vec2::new(w, H),
     );
 
     let area = egui::Area::new(Id::new("status_toast")).order(Order::Tooltip).constrain(false).fixed_pos(rect.min);
     area.show(ctx, |ui| {
         ui.set_opacity(ease);
+        // Takes the clicks that would go to what is below it.
+        ui.allocate_rect(rect, Sense::click_and_drag());
         let mid = rect.center().y;
-        let round = Rounding::same(radius::LG);
         let p = ui.painter().clone();
-        let shadow = Shadow {
-            offset: Vec2::new(0.0, 8.0),
-            blur: 28.0,
-            spread: 0.0,
-            color: Color32::from_black_alpha(140),
-        };
-        p.add(shadow.as_shape(rect, round));
-        p.rect_filled(rect, round, color::MENU);
-        if let Kind::Working(pct) | Kind::Saving(pct) = toast.kind {
-            // The card fills up from the left as it gets there.
-            let done = Rect::from_min_size(rect.min, Vec2::new(rect.width() * pct as f32 / 100.0, H));
-            p.with_clip_rect(done).rect_filled(rect, round, color::ACCENT_SOFT);
-        }
-        p.rect_stroke(rect, round, Stroke::new(1.0_f32, color::MENU_EDGE));
+        let filled = if let Kind::Working(pct) | Kind::Saving(pct) = toast.kind { pct as f32 / 100.0 } else { 0.0 };
+        paint_card(&p, rect, filled);
 
         let (icon, fg) = match toast.kind {
             Kind::Done => (icons::CHECK, color::ACCENT_DEFAULT),
@@ -154,6 +260,8 @@ pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState
             Kind::Counting => (icons::RECORDING, color::DANGER),
             Kind::Saving(_) => (icons::CLIPS, color::ACCENT_DEFAULT),
             Kind::Working(_) => (icons::COMPRESS, color::ACCENT_DEFAULT),
+            Kind::Uploading => (icons::CLOUD_UP, color::TEXT_MUTED),
+            Kind::Copying => (icons::COPY, color::TEXT_MUTED),
         };
         icons::paint(&p, Pos2::new(rect.left() + pad + ICON / 2.0, mid), icon, ICON, fg);
         let x = rect.left() + pad + ICON + space::SM;
@@ -192,6 +300,7 @@ pub(in crate::ui) fn render_toast(ctx: &egui::Context, state: &mut RewarpUiState
                         }
                     }
                     Kind::Counting => state.dispatch_ipc(Request::Record, now),
+                    _ if !toast.links.is_empty() => state.copy_cloud_links(&toast.links),
                     _ => undo(state, &toast, now),
                 }
             }
@@ -206,37 +315,75 @@ fn undo(state: &mut RewarpUiState, toast: &Toast, now: f64) {
     }
 }
 
-/// Bottom edge of the card at rest: near the window's edge, above the
-/// selection bar, or clear of the viewer's buttons.
-fn rest_y(ctx: &egui::Context, state: &RewarpUiState, screen: Rect, modal_blocking: bool) -> f32 {
-    let target = if state.viewer.clip.is_some() || state.editor.is_some() {
-        ctx.data(|d| d.get_temp::<f32>(Id::new(CLEAR_BOTTOM))).unwrap_or(screen.bottom() - space::XXL)
-    } else if state.should_show_bulk_action_bar(modal_blocking) {
-        screen.bottom() - space::XXL - 56.0 - space::MD
-    } else {
-        screen.bottom() - space::XXL
-    };
-    ctx.animate_value_with_time(Id::new("toast_rest_y"), target, 0.14)
-}
-
-/// Memory key: where the open viewer wants the message to end.
-pub(in crate::ui) const CLEAR_BOTTOM: &str = "toast_clear_bottom";
-/// Memory key: the middle of the editor's video.
-pub(in crate::ui) const MIDDLE_X: &str = "toast_middle_x";
-
 #[cfg(test)]
 mod tests {
-    use super::is_problem;
+    use super::*;
+
+    #[test]
+    fn it_goes_where_no_button_is() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
+        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        let row = Rect::from_min_max(Pos2::new(24.0, 750.0), Pos2::new(1256.0, 784.0));
+        let gap = Rect::from_x_y_ranges(320.0..=1160.0, row.y_range());
+        let _ = ctx.run(input.clone(), |ctx| {
+            assert_eq!(rest(ctx, 200.0), Pos2::new(640.0, 800.0 - space::XXL));
+            keep_above(ctx, 668.0, 700.0);
+            assert_eq!(rest(ctx, 200.0), Pos2::new(668.0, 700.0 - space::MD));
+            keep_to(ctx, Place { middle: 640.0, bottom: 640.0, gap });
+            assert_eq!(rest(ctx, 200.0), Pos2::new(640.0, row.center().y + H / 2.0));
+            assert_eq!(rest(ctx, 700.0), Pos2::new(640.0, 640.0), "it does not fit between the buttons");
+            keep_above(ctx, 20.0, 700.0);
+            assert_eq!(rest(ctx, 200.0).x, 100.0 + space::MD, "not beside the window");
+        });
+        // What was there in another frame does not count any more.
+        let _ = ctx.run(input, |ctx| assert_eq!(rest(ctx, 200.0).y, 800.0 - space::XXL));
+    }
+
+    #[test]
+    fn what_the_recorder_refuses_is_a_problem() {
+        let ctx = egui::Context::default();
+        let kind = |msg: &str, refused: Option<&str>| {
+            let mut state = RewarpUiState::for_tests();
+            (state.banner, state.refused) = (Some((msg.to_owned(), 0.0)), refused.map(str::to_owned));
+            let mut toast = None;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| toast = current(ctx, &mut state, 1.0));
+            toast.unwrap().kind
+        };
+        let busy = "Save already in progress";
+        assert!(kind(busy, Some(busy)) == Kind::Problem);
+        assert!(kind(busy, None) == Kind::Done && kind("Clip renamed", Some(busy)) == Kind::Done);
+    }
+
+    #[test]
+    fn a_failure_does_not_wait_for_what_is_under_way() {
+        let ctx = egui::Context::default();
+        let mut state = RewarpUiState::for_tests();
+        state.waiting.compress = Some(std::sync::Arc::new(40.into()));
+        let mut kind = |msg: &str, now: f64| {
+            state.banner = Some((msg.to_owned(), 0.0));
+            let mut toast = None;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| toast = current(ctx, &mut state, now));
+            toast.unwrap().kind
+        };
+        assert!(kind("Could not rename the clip", 1.0) == Kind::Problem);
+        assert!(kind("Could not rename the clip", 1.0 + STAY_SECS) == Kind::Working(40));
+        assert!(kind("Clip saved", 1.0) == Kind::Working(40));
+    }
 
     #[test]
     fn failures_are_told_from_successes() {
         assert!(is_problem("Could not compress: disk full"));
         assert!(is_problem("Copied 3 clips, 1 failed"));
-        for msg in ["Hotkey already in use", "This picture cannot be read", "The clipboard is in use", "Dieses Bild kann nicht gelesen werden", "Δεν βρέθηκε κείμενο"] {
+        for msg in ["Hotkey already in use", "This picture cannot be read", "The clipboard is in use"] {
             assert!(is_problem(msg), "{msg}");
         }
         assert!(!is_problem("Clip deleted"));
+        assert!(is_problem("Restored 3 clips (1 from the backup were not found)"));
         assert!(!is_problem("Notes saved"));
+        for name in ["Moved to Failed attempts", "3 clips moved to Not found", "Saved clip: I cannot aim"] {
+            assert!(!is_problem(name), "{name}");
+        }
         assert!(!is_problem("Ready: 18.2 MB, copied. Paste it with Ctrl+V"));
     }
 }

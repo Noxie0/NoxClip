@@ -477,6 +477,7 @@ fn of_music(ui: &mut Ui, e: &mut Editor, mut m: Music) {
 fn remove(ui: &mut Ui, e: &mut Editor) {
     ui.add_space(space::SM);
     if ui.add(Button::secondary(tr_ui("Remove")).icon(icons::TRASH).full_width()).clicked() {
+        crate::ui::second_click::once(ui.ctx());
         e.delete();
     }
 }

@@ -6,7 +6,7 @@
 
 use super::paths::default_clips_folder;
 use super::{
-    ScreenshotCard, SnipBar, AppLanguage, AutoKeep, ClipLength, ContainerFormat, EcoMode,
+    ScreenshotCard, SnipBar, AutoKeep, ClipLength, ContainerFormat, EcoMode,
     FrameRate, Hotkey, RateControl, Resolution, SharpenLevel, UiSound, VideoCodec,
 };
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,7 @@ group! {
         games: GameSettings = GameSettings::default(),
         sharing: SharingSettings = SharingSettings::default(),
         screenshots: ScreenshotSettings = ScreenshotSettings::default(),
+        cloud: CloudSettings = CloudSettings::default(),
         app: AppSettings = AppSettings::default(),
         limits: LimitSettings = LimitSettings::default(),
         window: WindowSettings = WindowSettings::default(),
@@ -87,6 +88,13 @@ group! {
     /// When something is recorded, and how much of it is kept.
     ReplaySettings {
         on: bool = true,
+        /// Switched off by hand, so it stays off after the next start, too.
+        /// Before 2.6.0 this was not noted and the desktop switched it on.
+        kept_off: bool = false,
+        /// Says so when a game starts while the replay is off.
+        remind: bool = true,
+        /// Says so when the hotkey turns the replay on or off.
+        say_switched: bool = true,
         length: ClipLength = ClipLength::Sec30,
         /// Seconds kept after the key press.
         after_secs: u32 = 0,
@@ -256,8 +264,32 @@ group! {
 }
 
 group! {
+    /// The user's own cloud storage. Its secret key is not here, see
+    /// `cloud::secret`.
+    CloudSettings {
+        address: String = String::new(),
+        /// The storage said so. Empty = goes by the address.
+        region: String = String::new(),
+        /// Empty = no storage is connected.
+        bucket: String = String::new(),
+        key_id: String = String::new(),
+        /// In the bucket.
+        folder: String = "Rewarp".to_owned(),
+        /// Where everybody can open its files, if anywhere.
+        public_address: String = String::new(),
+        /// Clips from this moment on go there by themselves. 0 = none.
+        new_clips_from: i64 = 0,
+    }
+}
+
+impl CloudSettings {
+    pub fn is_connected(&self) -> bool {
+        !self.bucket.is_empty()
+    }
+}
+
+group! {
     AppSettings {
-        language: AppLanguage = AppLanguage::Windows,
         close_for_games: bool = false,
         /// The first run is over.
         welcomed: bool = false,
@@ -380,12 +412,12 @@ mod tests {
         let mut cfg = AppConfig::default();
         cfg.replay.length = ClipLength::Custom(90);
         cfg.video.resolution = Resolution::K4;
-        cfg.app.language = AppLanguage::Greek;
+        cfg.screenshots.card = ScreenshotCard::Minimal;
         let value = serde_json::to_value(cfg).unwrap();
         assert_eq!(value["replay"]["length"], serde_json::json!({ "Custom": 90 }));
         assert_eq!(value["video"]["resolution"], "K4");
         assert_eq!(value["video"]["fps"], "Fps60");
-        assert_eq!(value["app"]["language"], "Greek");
+        assert_eq!(value["screenshots"]["card"], "Minimal");
         assert!(value["window"]["page"].is_null());
     }
 }

@@ -61,7 +61,10 @@ impl Files {
         if original.exists() {
             let _ = files.tell.send(Done::HasOriginal);
         }
-        files.run(move || Done::Read(image::open(&path).ok().map(image::DynamicImage::into_rgba8)));
+        files.run(move || {
+            let read = image::open(&path).inspect_err(|e| rewarp::log::warn("screenshot", &format!("cannot be read: {e}")));
+            Done::Read(read.ok().map(image::DynamicImage::into_rgba8))
+        });
         files
     }
 
@@ -90,6 +93,9 @@ impl Files {
             let mut saved = std::fs::create_dir_all(&folder).is_ok() && photo::drawing(&rest).save(&file).is_ok();
             if !areas.is_empty() {
                 saved &= squares().save(folder.join(AREA)).is_ok();
+            }
+            if !saved {
+                rewarp::log::warn("editor", "what was drawn on a video could not be saved");
             }
             Done::Saved(saved.then_some(file))
         });

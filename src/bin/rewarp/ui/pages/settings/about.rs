@@ -1,4 +1,4 @@
-//! The About page: version, updates, where to find us and who made it.
+//! The About page: version, updates, help, where to find us and who made it.
 
 use egui::Ui;
 use rewarp::ui_kit::Button;
@@ -12,6 +12,9 @@ use crate::ui::tr_ui;
 const DISCORD: &str = "https://discord.gg/jTRsPrsqxh";
 
 pub(super) fn updates(ui: &mut Ui, state: &mut RewarpUiState) {
+    if rewarp::store::is_store_app() {
+        return updates_of_the_store(ui, state);
+    }
     card(ui, "Updates", |ui| {
         let status = match &state.settings.update {
             UpdateStatus::Idle => tr_ui("See if a newer version is out.").to_owned(),
@@ -48,9 +51,41 @@ pub(super) fn updates(ui: &mut Ui, state: &mut RewarpUiState) {
             });
         }
         divider(ui);
-        row(ui, "What's new", tr_ui("The latest changes."), |ui| {
-            if ui.add(Button::secondary(tr_ui("Open"))).clicked() {
-                state.pages.whats_new = Some(WhatsNew::all());
+        whats_new_row(ui, state);
+    });
+}
+
+fn updates_of_the_store(ui: &mut Ui, state: &mut RewarpUiState) {
+    card(ui, "Updates", |ui| {
+        row(ui, &format!("Rewarp v{CURRENT_VERSION}"), tr_ui("Updates come from the Microsoft Store."), |ui| {
+            if ui.add(Button::secondary(tr_ui("Open Store"))).clicked() {
+                rewarp::store::open_store_page();
+            }
+        });
+        divider(ui);
+        whats_new_row(ui, state);
+    });
+}
+
+fn whats_new_row(ui: &mut Ui, state: &mut RewarpUiState) {
+    row(ui, "What's new", tr_ui("The latest changes."), |ui| {
+        if ui.add(Button::secondary(tr_ui("Open"))).clicked() {
+            state.pages.whats_new = Some(WhatsNew::all());
+        }
+    });
+}
+
+pub(super) fn help(ui: &mut Ui, state: &mut RewarpUiState) {
+    card(ui, "Help", |ui| {
+        row(ui, "Report a problem", tr_ui("Tell us what went wrong. Your logs go with it."), |ui| {
+            if ui.add(Button::secondary(tr_ui("Report"))).clicked() {
+                state.pages.send_logs = Some(crate::ui::pages::send_logs::SendLogs::asked());
+            }
+        });
+        divider(ui);
+        row(ui, "Logs", tr_ui("Kept on this PC for 7 days."), |ui| {
+            if ui.add(Button::secondary(tr_ui("Open folder"))).clicked() {
+                rewarp::win_ffi::reveal_in_explorer(&rewarp::log::log_path().to_string_lossy());
             }
         });
     });
@@ -72,7 +107,7 @@ pub(super) fn credits(ui: &mut Ui) {
         divider(ui);
         link(ui, "License", "Free software under the GPL v3, without warranty.", "Open", &page("NOTICE.md"));
         divider(ui);
-        link(ui, "Privacy", "Your clips stay on your PC.", "Open", &page("docs/PRIVACY.md"));
+        link(ui, "Privacy", "Your clips stay on your PC unless you upload them.", "Open", &page("docs/PRIVACY.md"));
     });
 }
 

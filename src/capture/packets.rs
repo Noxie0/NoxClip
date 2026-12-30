@@ -90,8 +90,8 @@ fn count_down(ready: &mut Option<&mut usize>) {
 unsafe fn accept_format(encoder: &mut HardwareEncoder) -> Result<()> {
     let format = encoder.mft.GetOutputAvailableType(0, 0)?;
     encoder.mft.SetOutputType(0, &format, 0)?;
-    if let Some(header) = mf::sequence_header(&format) {
-        encoder.header = header;
+    if let Some(units) = mf::sequence_header(&format) {
+        encoder.setup.announced(units);
     }
     Ok(())
 }
@@ -128,13 +128,16 @@ impl Output {
         let sample = ManuallyDrop::take(&mut buffer.pSample);
         drop(ManuallyDrop::take(&mut buffer.pEvents));
 
-        match result.map_err(|e| e.code()) {
-            Ok(()) => Pulled::Finished(sample),
-            Err(MF_E_TRANSFORM_NEED_MORE_INPUT) => Pulled::WantsInput,
-            Err(MF_E_TRANSFORM_STREAM_CHANGE) => Pulled::NewFormat,
-            Err(MF_E_BUFFERTOOSMALL) => Pulled::BufferTooSmall,
-            Err(E_UNEXPECTED) => Pulled::NotReady,
-            Err(_) => Pulled::Failed,
+        let Err(e) = result else { return Pulled::Finished(sample) };
+        match e.code() {
+            MF_E_TRANSFORM_NEED_MORE_INPUT => Pulled::WantsInput,
+            MF_E_TRANSFORM_STREAM_CHANGE => Pulled::NewFormat,
+            MF_E_BUFFERTOOSMALL => Pulled::BufferTooSmall,
+            E_UNEXPECTED => Pulled::NotReady,
+            _ => {
+                crate::log::warn_once("capture", &format!("the encoder failed: {e}"));
+                Pulled::Failed
+            }
         }
     }
 
@@ -180,7 +183,7 @@ unsafe fn to_packet(
 ) -> Option<EncodedPacket> {
     let clean_point = sample.GetUINT32(&MFSampleExtension_CleanPoint).unwrap_or(0) != 0;
     let (data, is_key) = with_bytes(sample, |bytes| {
-        let (data, is_key) = finish_data(encoder.codec, bytes, clean_point, &mut encoder.header);
+        let (data, is_key) = finish_data(encoder.codec, bytes, clean_point, &mut encoder.setup);
         // The one copy: the encoder wants its memory back.
         (data.into_owned(), is_key)
     })?;
@@ -215,25 +218,75 @@ unsafe fn with_bytes<T>(sample: &IMFSample, read: impl FnOnce(&[u8]) -> T) -> Op
 
 /// The bytes to store, and whether they are a key frame.
 ///
-/// A key frame without decoder setup gets the known `header` in front, because
-/// a clip can start at any key frame. An empty `header` is learned on the way.
+/// A key frame without the whole decoder setup gets the known one in front,
+/// because a clip can start at any key frame.
 fn finish_data<'a>(
     codec: VideoCodec,
     bytes: &'a [u8],
     clean_point: bool,
-    header: &mut Vec<u8>,
+    setup: &mut Setup,
 ) -> (Cow<'a, [u8]>, bool) {
     let bytes = if codec == VideoCodec::Av1 { without_ivf(bytes) } else { bytes };
     let found = read_stream(codec, bytes);
     let is_key = found.is_key || clean_point;
-    let has_setup = !found.setup.is_empty() || (codec == VideoCodec::Av1 && av1_has_setup(bytes));
-    if header.is_empty() {
-        *header = found.setup;
-    }
-    if !is_key || has_setup || header.is_empty() {
+    let is_whole = if codec == VideoCodec::Av1 { av1_has_setup(bytes) } else { setup.learn(codec, &found.setup) };
+    if !is_key || is_whole || setup.units.is_empty() {
         return (Cow::Borrowed(bytes), is_key);
     }
-    (Cow::Owned([header.as_slice(), bytes].concat()), is_key)
+    (Cow::Owned([setup.units.as_slice(), bytes].concat()), is_key)
+}
+
+/// What a decoder has to know before the first picture: SPS and PPS, for HEVC
+/// also the VPS, each with its start code.
+#[derive(Default)]
+pub(super) struct Setup {
+    units: Vec<u8>,
+    /// They come from the video itself.
+    seen: bool,
+}
+
+impl Setup {
+    /// What the encoder says about its format. The video counts more: AMD's
+    /// can use another setup than the one it announced, and it leaves it out
+    /// of later key frames.
+    pub(super) fn announced(&mut self, units: Vec<u8>) {
+        if !self.seen {
+            self.units = units;
+        }
+    }
+
+    /// Takes over what the video has. A kind that is not in `found` stays as it
+    /// was. Returns whether `found` has everything.
+    fn learn(&mut self, codec: VideoCodec, found: &[u8]) -> bool {
+        let kinds: &[u8] = match codec {
+            _ if found.is_empty() => return false,
+            VideoCodec::H264 => &[7, 8],
+            VideoCodec::Hevc => &[32, 33, 34],
+            VideoCodec::Av1 => &[],
+        };
+        let mut all = Vec::with_capacity(self.units.len().max(found.len()));
+        for kind in kinds {
+            let before = all.len();
+            for units in [found, &self.units] {
+                if all.len() == before {
+                    units_of(codec, *kind, units, &mut all);
+                }
+            }
+        }
+        (self.units, self.seen) = (all, true);
+        self.units.len() == found.len()
+    }
+}
+
+/// Adds all units of this kind to `out`.
+fn units_of(codec: VideoCodec, kind: u8, data: &[u8], out: &mut Vec<u8>) {
+    let mut next = start_code(data, 0);
+    while let Some((begin, body)) = next {
+        next = start_code(data, body);
+        if data.get(body).is_some_and(|first| unit_type(codec, *first) == kind) {
+            out.extend_from_slice(&data[begin..next.map_or(data.len(), |(begin, _)| begin)]);
+        }
+    }
 }
 
 // ---- Reading the bit stream ----
@@ -251,19 +304,16 @@ enum Unit {
     Other,
 }
 
+fn unit_type(codec: VideoCodec, first_byte: u8) -> u8 {
+    if codec == VideoCodec::Hevc { (first_byte >> 1) & 0x3F } else { first_byte & 0x1F }
+}
+
 fn unit_kind(codec: VideoCodec, first_byte: u8) -> Unit {
-    match codec {
-        VideoCodec::H264 => match first_byte & 0x1F {
-            7 | 8 => Unit::Setup,
-            kind @ 1..=5 => Unit::Picture { key: kind == 5 },
-            _ => Unit::Other,
-        },
-        VideoCodec::Hevc => match (first_byte >> 1) & 0x3F {
-            32..=34 => Unit::Setup,
-            kind @ 0..=31 => Unit::Picture { key: (19..=21).contains(&kind) },
-            _ => Unit::Other,
-        },
-        VideoCodec::Av1 => Unit::Other,
+    match (codec, unit_type(codec, first_byte)) {
+        (VideoCodec::H264, 7 | 8) | (VideoCodec::Hevc, 32..=34) => Unit::Setup,
+        (VideoCodec::H264, kind @ 1..=5) => Unit::Picture { key: kind == 5 },
+        (VideoCodec::Hevc, kind @ 0..=31) => Unit::Picture { key: (19..=21).contains(&kind) },
+        _ => Unit::Other,
     }
 }
 
@@ -398,26 +448,60 @@ mod tests {
         for data in [&[][..], b"DKIF", &packet[..14]] {
             assert_eq!(without_ivf(data), data);
         }
-        assert_eq!(finish_data(VideoCodec::Av1, &first, true, &mut vec![9]), (Cow::Borrowed(&av1[..]), true));
+        assert_eq!(finish_data(VideoCodec::Av1, &first, true, &mut Setup { units: vec![9], seen: false }), (Cow::Borrowed(&av1[..]), true));
     }
 
     #[test]
     fn key_frames_always_carry_setup() {
-        let mut header = Vec::new();
+        let mut setup = Setup::default();
         let plain_key = [0, 0, 1, 0x65, 9];
         // Nothing known yet.
-        assert_eq!(finish_data(VideoCodec::H264, &plain_key, false, &mut header).0, &plain_key[..]);
+        assert_eq!(finish_data(VideoCodec::H264, &plain_key, false, &mut setup).0, &plain_key[..]);
         // Learned from the first packet that has it, which stays as it is.
-        assert_eq!(finish_data(VideoCodec::H264, KEY_H264, false, &mut header).0, KEY_H264);
-        assert_eq!(header, &KEY_H264[..12]);
+        assert_eq!(finish_data(VideoCodec::H264, KEY_H264, false, &mut setup).0, KEY_H264);
+        assert_eq!(setup.units, &KEY_H264[..12]);
         // From now on it is added to key frames only.
-        let (data, key) = finish_data(VideoCodec::H264, &plain_key, false, &mut header);
+        let (data, key) = finish_data(VideoCodec::H264, &plain_key, false, &mut setup);
         assert!(key);
         assert_eq!(data, [&KEY_H264[..12], &plain_key].concat());
         let ordinary = [0, 0, 1, 0x41, 9];
-        assert_eq!(finish_data(VideoCodec::H264, &ordinary, false, &mut header).0, &ordinary[..]);
+        assert_eq!(finish_data(VideoCodec::H264, &ordinary, false, &mut setup).0, &ordinary[..]);
         // The encoder's own word counts too.
-        assert!(finish_data(VideoCodec::H264, &ordinary, true, &mut header).1);
+        assert!(finish_data(VideoCodec::H264, &ordinary, true, &mut setup).1);
+    }
+
+    #[test]
+    fn the_setup_in_the_video_counts_more_than_the_announced_one() {
+        let (sps, pps) = (|n: u8| vec![0, 0, 0, 1, 0x67, n], |n: u8| vec![0, 0, 0, 1, 0x68, n]);
+        let key = vec![0, 0, 0, 1, 0x65, 9];
+        let mut setup = Setup::default();
+        setup.announced([sps(1), pps(1)].concat());
+        let mut stored = |parts: &[&Vec<u8>]| {
+            let bytes: Vec<u8> = parts.iter().flat_map(|part| part.iter().copied()).collect();
+            finish_data(VideoCodec::H264, &bytes, false, &mut setup).0.into_owned()
+        };
+        assert_eq!(stored(&[&key]), [sps(1), pps(1), key.clone()].concat(), "nothing else is known");
+        let first = [sps(2), pps(2), key.clone()].concat();
+        assert_eq!(stored(&[&sps(2), &pps(2), &key]), first);
+        assert_eq!(stored(&[&key]), first);
+        // Only one of them is new: the other one is added.
+        assert_eq!(stored(&[&pps(3), &key]), [sps(2), pps(3), pps(3), key.clone()].concat());
+        assert_eq!(stored(&[&key]), [sps(2), pps(3), key.clone()].concat());
+        // A new format does not bring the old mistake back.
+        setup.announced([sps(1), pps(1)].concat());
+        assert_eq!(setup.units, [sps(2), pps(3)].concat());
+    }
+
+    #[test]
+    fn hevc_setup_keeps_its_order() {
+        let unit = |kind: u8, n: u8| vec![0, 0, 1, kind << 1, 1, n];
+        let mut setup = Setup::default();
+        setup.announced([unit(32, 1), unit(33, 1), unit(34, 1)].concat());
+        assert!(!setup.learn(VideoCodec::Hevc, &unit(33, 2)));
+        assert_eq!(setup.units, [unit(32, 1), unit(33, 2), unit(34, 1)].concat());
+        assert!(setup.learn(VideoCodec::Hevc, &[unit(32, 3), unit(33, 3), unit(34, 3), unit(34, 4)].concat()));
+        assert!(!setup.learn(VideoCodec::Hevc, &[]));
+        assert_eq!(setup.units.len(), 24);
     }
 
     #[test]
@@ -462,7 +546,7 @@ mod tests {
                 nv12: true,
                 full_range: false,
                 software: true,
-                header: Vec::new(),
+                setup: Setup::default(),
             };
             let (mut times, mut packets) = (VecDeque::new(), Vec::new());
             for i in 0..60 {
@@ -482,7 +566,7 @@ mod tests {
             assert_eq!(packets.len(), 60);
             assert!(times.is_empty());
             assert!(packets[0].is_idr_keyframe);
-            assert!(!encoder.header.is_empty());
+            assert!(!encoder.setup.units.is_empty());
             for (i, packet) in packets.iter().enumerate() {
                 assert_eq!(packet.pts_100ns, 1000 + i as i64 * FRAME);
                 if packet.is_idr_keyframe {
@@ -542,14 +626,14 @@ mod tests {
             let set = if output { mft.SetOutputType(0, &t, 0) } else { mft.SetInputType(0, &t, 0) };
             set.unwrap();
         }
-        let scaling = Scaling { from: (640, 360), to: (1280, 720), fps: 60, nv12: true, full_range: false };
+        let scaling = Scaling { from: (640, 360), to: (1280, 720), shown: (1280, 720), fps: 60, nv12: true, full_range: false };
         let pool = Pool::new(device, context, scaling).unwrap();
         let black = surface::black_picture(device, context, (640, 360)).unwrap();
         let events: IMFMediaEventGenerator = mft.cast().unwrap();
         mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0).unwrap();
         mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0).unwrap();
         let mut encoder =
-            HardwareEncoder { mft, events: None, codec, nv12: true, full_range: false, software: false, header: Vec::new() };
+            HardwareEncoder { mft, events: None, codec, nv12: true, full_range: false, software: false, setup: Setup::default() };
         let (mut times, mut packets) = (VecDeque::new(), Vec::new());
         let (mut fed, mut ready) = (0, 0usize);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);

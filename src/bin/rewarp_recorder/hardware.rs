@@ -12,7 +12,6 @@ use rewarp::capture::{detect_hardware, detect_hardware_anew, probe_encode_budget
 use rewarp::config::{AppConfig, EncoderSpeed, FrameRate, Resolution, VideoCodec};
 use rewarp::gpu::CardWatch;
 use rewarp::log;
-use rewarp::recorder::RecordingSpooler;
 
 use super::core::{hold, Core, DaemonCore};
 use super::lifecycle::{catching, sleep_unless_stopped, stopped, Claim, Signal, VIDEO_CHANGE};
@@ -57,15 +56,19 @@ pub(super) fn config_for_card(config: &AppConfig, card: &mut HardwareInfo) -> Ap
 
 /// For the log. A report takes the name of the card from the start of it.
 pub(super) fn describe(hardware: &HardwareInfo, config: &AppConfig) -> String {
-    let yes_no = |able: bool| if able { "yes" } else { "no" };
+    let able = |codec, able: bool| match able {
+        true => "yes",
+        false if hardware.needs_extension(codec) => "no (extension missing)",
+        false => "no",
+    };
     let cards: Vec<_> = hardware.cards.iter().map(|card| card.name.as_str()).collect();
     format!(
         "{} ({} MB), video encoders: H.264 {}, HEVC {}, AV1 {}; capture {} at {} fps, {}; chosen: {}; all graphics cards: {}",
         hardware.gpu.name,
         hardware.gpu.vram_mb,
-        yes_no(hardware.codecs.h264),
-        yes_no(hardware.codecs.hevc),
-        yes_no(hardware.codecs.av1),
+        able(VideoCodec::H264, hardware.codecs.h264),
+        able(VideoCodec::Hevc, hardware.codecs.hevc),
+        able(VideoCodec::Av1, hardware.codecs.av1),
         config.video.resolution.label(),
         config.video.fps.as_u32(),
         config.video.codec.short_name(),
@@ -120,11 +123,8 @@ fn limit_for_processor(config: &mut AppConfig, budget: u64) {
             Resolution::P720 => Resolution::P720,
             _ => Resolution::P1080,
         };
-        let fps = match config.video.fps {
-            FrameRate::Fps120 => FrameRate::Fps60,
-            slower => slower,
-        };
-        config.video.set_size(resolution, fps);
+        let fps = config.video.fps;
+        config.video.set_size(resolution, if fps.is_high() { FrameRate::Fps60 } else { fps });
     } else if config.video.resolution == Resolution::Native {
         // The screen may be 4K. If that is too much, 1440p is still the same
         // picture on every screen up to that size.
@@ -132,7 +132,7 @@ fn limit_for_processor(config: &mut AppConfig, budget: u64) {
             video: rewarp::config::VideoSettings { resolution: Resolution::K4, ..config.video.clone() },
             ..config.clone()
         };
-        if !largest.fits_encode_budget(budget) {
+        if !largest.fits_encode_budget(budget, (0, 0)) {
             config.video.set_size(Resolution::P1440, config.video.fps);
         }
     }
@@ -140,7 +140,8 @@ fn limit_for_processor(config: &mut AppConfig, budget: u64) {
 
 /// Whether both settings give the same video.
 pub(super) fn same_stream(a: &AppConfig, b: &AppConfig) -> bool {
-    (a.video.resolution, a.video.fps, a.video.codec) == (b.video.resolution, b.video.fps, b.video.codec)
+    let of = |config: &AppConfig| (config.video.resolution, config.video.fps.as_u32(), config.video.codec);
+    of(a) == of(b)
 }
 
 /// Memory for the replay buffer at the size of the video, (0, 0) while that
@@ -181,27 +182,19 @@ fn note_budget(config: &mut AppConfig, hardware: &HardwareInfo, h264_120fps: boo
     config.speed.h264_at_120 = h264_120fps;
 }
 
-/// Puts a measurement to use. A running recording goes on in the new format,
-/// so there is never one to hand back; the kept callers expect the type.
-pub(super) fn apply_encode_budget(
-    core: &mut DaemonCore,
-    hardware: HardwareInfo,
-) -> Option<RecordingSpooler> {
-    put_measurement_to_use(core, hardware, true)
+/// Puts a measurement to use. A running recording goes on in the new format.
+pub(super) fn apply_encode_budget(core: &mut DaemonCore, hardware: HardwareInfo) {
+    put_measurement_to_use(core, hardware, true);
 }
 
 /// `lower_settings`: the user's own are to fit this card from now on. Not for
 /// one that may only stand in for a while; then just the capture is limited.
-fn put_measurement_to_use(
-    core: &mut DaemonCore,
-    hardware: HardwareInfo,
-    lower_settings: bool,
-) -> Option<RecordingSpooler> {
+fn put_measurement_to_use(core: &mut DaemonCore, hardware: HardwareInfo, lower_settings: bool) {
     let before = core.config.clone();
     let h264_120fps = hold(&MEASURED_H264_120FPS).take().unwrap_or(before.speed.h264_at_120);
     if core.hardware.measured_as() != hardware.measured_as() {
         // Another card was chosen meanwhile. That one is measured next.
-        return None;
+        return;
     }
     note_budget(&mut core.config, &hardware, h264_120fps);
     // Only the speed: the list of cards may be newer than this copy.
@@ -218,7 +211,6 @@ fn put_measurement_to_use(
         event += &format!(" — switched to {size} {fps}");
     }
     core.push_event(event);
-    None
 }
 
 const FIRST_LOOK_AFTER: Duration = Duration::from_secs(2);
@@ -399,6 +391,13 @@ mod tests {
             gpu: Gpu { vendor: NVIDIA, ..Default::default() },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_log_tells_a_missing_extension_from_a_missing_encoder() {
+        let line = |need_extension| describe(&HardwareInfo { need_extension, ..card() }, &AppConfig::default());
+        assert!(line(vec![VideoCodec::Av1]).contains("HEVC yes, AV1 no (extension missing);"));
+        assert!(line(Vec::new()).contains("HEVC yes, AV1 no;"));
     }
 
     fn config(resolution: Resolution, fps: FrameRate, codec: VideoCodec) -> AppConfig {
@@ -599,7 +598,7 @@ mod tests {
         hardware.pixels_per_sec = 500_000_000;
         *hold(&MEASURED_H264_120FPS) = Some(true);
 
-        assert!(apply_encode_budget(&mut core.hold(), hardware).is_none());
+        apply_encode_budget(&mut core.hold(), hardware);
         let c = core.hold();
         assert_eq!(c.config.speed.pixels_per_sec, 500_000_000);
         assert_eq!(c.config.speed.measured_on, c.hardware.gpu.name);
@@ -615,7 +614,7 @@ mod tests {
         let weak = HardwareInfo { pixels_per_sec: 130_000_000, ..core.hold().hardware.clone() };
         core.hold().config.video.resolution = Resolution::P1440;
         core.hold().recording_active.store(true, Ordering::Release);
-        assert!(apply_encode_budget(&mut core.hold(), weak).is_none());
+        apply_encode_budget(&mut core.hold(), weak);
         assert!(core.hold().is_recording());
         assert_eq!(
             core.events()[0],

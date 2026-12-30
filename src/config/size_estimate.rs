@@ -3,7 +3,7 @@
 use super::normalize::{allowed_post_buffer, QP_RANGE};
 use super::video::{pixels, FULL_HD};
 use crate::ring_buffer::Room;
-use super::{AppConfig, FrameRate, RateControl, Resolution, VideoCodec, VideoSettings};
+use super::{AppConfig, RateControl, Resolution, VideoCodec, VideoSettings};
 
 const BYTES_PER_MB: u64 = 1024 * 1024;
 /// Room for everything that is neither picture nor sound.
@@ -86,7 +86,7 @@ impl VideoSettings {
             RateControl::Cqp => {
                 let rate = 24.0
                     * size_factor(self.resolution, source)
-                    * fps_factor(self.fps)
+                    * self.fps.grown(0.65, 1.55)
                     * codec_factor(self.codec)
                     * quality_factor(self.quality);
                 rate.clamp(4.0, 120.0)
@@ -119,14 +119,6 @@ fn size_factor(resolution: Resolution, source: (u32, u32)) -> f32 {
     }
 }
 
-fn fps_factor(fps: FrameRate) -> f32 {
-    match fps {
-        FrameRate::Fps30 => 0.65,
-        FrameRate::Fps60 => 1.0,
-        FrameRate::Fps120 => 1.55,
-    }
-}
-
 fn codec_factor(codec: VideoCodec) -> f32 {
     match codec {
         VideoCodec::Hevc => 1.0,
@@ -145,7 +137,7 @@ fn quality_factor(qp: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::ClipLength;
+    use crate::config::{ClipLength, FrameRate};
 
     const GB: u64 = 1024 * BYTES_PER_MB;
 
@@ -174,6 +166,8 @@ mod tests {
         check(|c| c.video.resolution = Resolution::K4, 283, 310, 876);
         check(|c| c.video.fps = FrameRate::Fps30, 66, 93, 225);
         check(|c| c.video.fps = FrameRate::Fps120, 157, 184, 498);
+        check(|c| c.video.fps = FrameRate::Custom(120), 157, 184, 498);
+        check(|c| c.video.fps = FrameRate::Custom(240), 243, 270, 756);
         check(|c| c.video.codec = VideoCodec::Av1, 81, 108, 270);
         check(|c| c.video.codec = VideoCodec::H264, 136, 163, 435);
         check(|c| c.replay.length = ClipLength::Min2, 404, 465, 1273);
@@ -185,13 +179,14 @@ mod tests {
 
     #[test]
     fn the_whole_quality_range_counts() {
+        check(|c| c.video.quality = 10, 286, 313, 885);
         check(|c| c.video.quality = 14, 180, 207, 567);
         check(|c| c.video.quality = 32, 23, 50, 96);
         let sizes: Vec<u32> = QP_RANGE
             .map(|qp| with(|c| c.video.quality = qp).estimated_clip_mb(FULL_HD))
             .collect();
         assert!(sizes.windows(2).all(|pair| pair[0] > pair[1]));
-        assert_eq!(with(|c| c.video.quality = 0).estimated_clip_mb(FULL_HD), 180);
+        assert_eq!(with(|c| c.video.quality = 0).estimated_clip_mb(FULL_HD), 286);
         assert_eq!(with(|c| c.video.quality = 99).estimated_clip_mb(FULL_HD), 23);
     }
 

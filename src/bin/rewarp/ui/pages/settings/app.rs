@@ -1,7 +1,6 @@
 //! Storage and General.
 
 use egui::{Ui, Vec2};
-use rewarp::config::AppLanguage;
 use rewarp::ipc::Request;
 use rewarp::library::Layout as Order;
 use rewarp::ui_kit::theme::{color, space};
@@ -212,22 +211,6 @@ fn startup_settings_open_only_when_enabling_did_not_take_effect() {
     assert!(!needs_windows(None, false));
 }
 
-/// Language picker, used in Settings and in setup.
-pub(in crate::ui::pages) fn language_dropdown(ui: &mut Ui, id: &str, width: f32, state: &mut RewarpUiState, now: f64) {
-    let lang = rewarp::i18n::spoken(state.snapshot.config.app.language);
-    kit::dropdown(ui, id, lang.label(), width, width, |ui| {
-        let mut picked = false;
-        for l in AppLanguage::ALL.into_iter().filter(|l| *l != AppLanguage::Windows) {
-            if kit::option(ui, l.label(), lang == l) {
-                state.snapshot.config.app.language = l;
-                commit(state, now);
-                picked = true;
-            }
-        }
-        picked
-    });
-}
-
 pub(super) fn discord_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     row(ui, "Show activity on Discord", tr_ui("Shows the game you're playing."), |ui| {
         if ui.add(Toggle::new(&mut state.snapshot.config.app.discord, color::ACCENT_DEFAULT)).changed() {
@@ -293,8 +276,6 @@ fn drive(ui: &mut Ui, state: &mut RewarpUiState) {
 
 pub(super) fn general(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     card(ui, "App", |ui| {
-        row(ui, "Language", "", |ui| language_dropdown(ui, "language", DD_W, state, now));
-        divider(ui);
         start_with_windows_row(ui, state, now);
         divider(ui);
         row(
@@ -312,7 +293,25 @@ pub(super) fn general(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     });
 }
 
-pub(super) fn help(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
+/// The small cards in the corner of the screen. That of a screenshot has its
+/// settings on the page for screenshots.
+pub(super) fn notifications(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
+    card(ui, "Notifications", |ui| {
+        let replay = &mut state.snapshot.config.replay;
+        let mut changed = false;
+        let mut switch = |ui: &mut Ui, name, about, on| {
+            row(ui, name, tr_ui(about), |ui| changed |= ui.add(Toggle::new(on, color::ACCENT_DEFAULT)).changed());
+        };
+        switch(ui, "Reminder when capture is disabled", "Appears when you start a game.", &mut replay.remind);
+        divider(ui);
+        switch(ui, "Capture turned on or off", "Appears when you press the hotkey.", &mut replay.say_switched);
+        if changed {
+            commit(state, now);
+        }
+    });
+}
+
+pub(super) fn setup(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     card(ui, "Setup", |ui| {
         row(ui, "Run setup again", tr_ui("Opens the first-time setup again."), |ui| {
             if ui.add(Button::secondary(tr_ui("Start setup"))).clicked() {
@@ -325,19 +324,6 @@ pub(super) fn help(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         row(ui, "Reset settings", tr_ui("Your clips and folders stay."), |ui| {
             if ui.add(Button::new(tr_ui("Reset"), ButtonKind::Danger)).clicked() {
                 state.pages.confirm_reset = true;
-            }
-        });
-    });
-    card(ui, "Help", |ui| {
-        row(ui, "Report a problem", tr_ui("Tell us what went wrong. Your logs go with it."), |ui| {
-            if ui.add(Button::secondary(tr_ui("Report"))).clicked() {
-                state.pages.send_logs = Some(crate::ui::pages::send_logs::SendLogs::asked());
-            }
-        });
-        divider(ui);
-        row(ui, "Logs", tr_ui("Kept on this PC for 7 days."), |ui| {
-            if ui.add(Button::secondary(tr_ui("Open folder"))).clicked() {
-                rewarp::win_ffi::reveal_in_explorer(&rewarp::log::log_path().to_string_lossy());
             }
         });
     });

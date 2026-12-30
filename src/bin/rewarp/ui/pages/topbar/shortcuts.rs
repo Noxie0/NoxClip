@@ -5,7 +5,7 @@ use super::*;
 
 /// Keycaps followed by a label, in a chip.
 pub(super) fn shortcut_chip(ui: &mut Ui, room: Room, combo: &str, label: &str, open: bool, fg: Color32) -> (Rect, egui::Response) {
-    let has_key = room == Room::All && !combo.trim().is_empty() && !combo.eq_ignore_ascii_case("none");
+    let has_key = room == Room::All && widgets::has_hotkey(combo);
     let key_w = if has_key { widgets::keycap_width(ui, combo) + space::SM + 2.0 } else { 0.0 };
     let g = ui.painter().layout_no_wrap(label.to_owned(), text::nav(), fg);
     let (rect, resp) = chip(ui, key_w + g.size().x + 22.0, open);
@@ -64,18 +64,16 @@ pub(super) fn clips_popout(ctx: &egui::Context, state: &mut RewarpUiState, ancho
     let mut manage = false;
     let close = widgets::popout(ctx, id, anchor, 400.0, |ui| {
         manage |= heading_with_hotkeys(ui, "Clips");
+        let ready = state.snapshot.config.replay.on;
         ui.horizontal_wrapped(|ui| {
             icons::paint(ui.painter(), ui.cursor().left_top() + Vec2::new(7.0, 9.0), icons::INFO, 13.0, color::TEXT_DIM);
             ui.add_space(18.0);
-            ui.label(
-                RichText::new(format!(
-                    "{} {}.",
-                    tr_ui("Saves the last"),
-                    tr_ui(state.snapshot.config.replay.length.settings_label()),
-                ))
-                    .font(text::caption())
-                    .color(color::TEXT_MUTED),
-            );
+            let note = if ready {
+                format!("{} {}.", tr_ui("Saves the last"), tr_ui(state.snapshot.config.replay.length.settings_label()))
+            } else {
+                tr_ui("Turn on instant replay to save clips.").to_owned()
+            };
+            ui.label(RichText::new(note).font(text::caption()).color(color::TEXT_MUTED));
         });
         ui.horizontal(|ui| {
             let total = ui.available_width();
@@ -120,7 +118,6 @@ pub(super) fn clips_popout(ctx: &egui::Context, state: &mut RewarpUiState, ancho
             });
         }
         ui.add_space(space::XS);
-        let ready = state.snapshot.config.replay.on;
         let fg = if ready { color::TEXT } else { color::TEXT_DIM };
         let fills = if ready { GREY } else { [color::GREY_BUTTON; 2] };
         let save = solid_button(ui, tr_ui("Save clip"), fg, fills, |p, at| {
@@ -147,9 +144,11 @@ pub(super) fn clips_popout(ctx: &egui::Context, state: &mut RewarpUiState, ancho
 /// the bottom.
 pub(super) fn record_popout(ctx: &egui::Context, state: &mut RewarpUiState, anchor: Rect, now_secs: f64) {
     let id = Id::new("page_record_popout");
-    let mut go_settings = false;
+    let mut go_to = None;
     let close = widgets::popout(ctx, id, anchor, 360.0, |ui| {
-        go_settings |= heading_with_hotkeys(ui, "Recording");
+        if heading_with_hotkeys(ui, "Recording") {
+            go_to = Some(SettingsCategory::Hotkeys);
+        }
         ui.label(
             RichText::new(tr_ui("Ends when you want, or 15 seconds after your game closes."))
                 .font(text::caption())
@@ -172,13 +171,13 @@ pub(super) fn record_popout(ctx: &egui::Context, state: &mut RewarpUiState, anch
         }
         let quality = state.snapshot.config.top_bar_quality_label();
         if popout_row(ui, icons::QUALITY, "Quality", &quality, Some(icons::GO)).clicked() {
-            go_settings = true;
+            go_to = Some(SettingsCategory::Capture);
         }
         ui.add_space(space::XS);
         record_button(ui, state, active, now_secs);
     });
-    if go_settings {
-        state.open_settings(SettingsCategory::Hotkeys, 0);
+    if let Some(page) = go_to {
+        state.open_settings(page, 0);
         state.pages.record_open = false;
         ctx.data_mut(|d| d.remove::<f64>(id.with("t0")));
     } else if close && state.settings.rebind != Some(Hotkey::Record) {
@@ -220,24 +219,36 @@ pub(super) fn quality_popout(ctx: &egui::Context, state: &mut RewarpUiState, anc
         }
         ui.add_space(space::XS);
         popout_heading(ui, "Frame rate");
-        // Frame rate: three buttons, the chosen one green.
+        // Frame rate: a button each, the chosen one green.
+        let fps_now = state.snapshot.config.video.fps;
         ui.horizontal(|ui| {
+            const PRESET_W: f32 = 58.0;
             ui.spacing_mut().item_spacing.x = space::XS;
-            let w = (ui.available_width() - space::XS * 2.0) / 3.0;
-            for fps in FrameRate::ALL {
-                let sel = state.snapshot.config.video.fps == fps;
+            for fps in FrameRate::ALL.into_iter().chain([FrameRate::Custom(fps_now.as_u32())]) {
+                let sel = fps_now == fps;
+                let (w, label) = match fps {
+                    FrameRate::Custom(_) => (ui.available_width(), tr_ui("Custom")),
+                    preset => (PRESET_W, preset.compact_label()),
+                };
                 let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::click());
                 let hov = resp.hovered();
                 let fill = if sel { color::ACCENT_SOFT } else if hov { color::HOVER } else { color::INSET };
                 ui.painter().rect_filled(r, Rounding::same(radius::SM), fill);
                 let fg = if sel { color::ACCENT_DEFAULT } else if hov { color::TEXT } else { color::TEXT_MUTED };
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, fps.compact_label(), text::label(), fg);
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, label, text::label(), fg);
                 if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() && !sel {
                     state.snapshot.config.video.choose_size(res_now, fps);
                     state.push_config_update(now_secs);
                 }
             }
         });
+        if fps_now.is_custom() {
+            let smooth = super::super::screens::smooth_rates(ui.ctx(), &state.snapshot.config, now_secs);
+            if let Some(fps) = widgets::fps_stepper(ui, Id::new("page_q_fps"), fps_now.as_u32(), &smooth, field) {
+                state.snapshot.config.video.choose_size(res_now, FrameRate::Custom(fps));
+                super::super::settings::commit_soon(ui, state, now_secs);
+            }
+        }
         ui.add_space(space::SM);
         if popout_row(ui, icons::SETTINGS, "More quality settings", "", Some(icons::GO)).clicked() {
             more = true;

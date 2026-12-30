@@ -1,5 +1,6 @@
 //! Video, Clips and Hotkeys. Sound is in `audio`.
 
+use rewarp::capture::HardwareInfo;
 use rewarp::config::Hotkey;
 use egui::{Ui, Vec2};
 use rewarp::config::{
@@ -11,12 +12,11 @@ use rewarp::ui_kit::Toggle;
 
 use super::kit::{self, card, divider, row};
 use super::{commit, commit_soon};
-use crate::ui::pages::screens::recorded_size;
+use crate::ui::pages::screens::{recorded_hz, recorded_size};
 use crate::state::{RewarpUiState};
 use crate::ui::{format_kbps, tr_ui};
 
 pub(super) const SLIDER_W: f32 = 220.0;
-const VALUE_W: f32 = 64.0;
 /// Room for "150,000 kbps".
 const KBPS_W: f32 = 96.0;
 const GPU_MENU_W: f32 = 320.0;
@@ -76,12 +76,13 @@ pub(super) fn encoding(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         });
         divider(ui);
         let codec = state.snapshot.config.video.codec;
-        row(ui, "Video codec", tr_ui("HEVC and AV1 make smaller files than H.264."), |ui| {
+        row(ui, "Video codec", tr_ui(about_codecs(&hw)), |ui| {
             kit::dropdown(ui, "codec", tr_ui(codec.label()), DD_W, 240.0, |ui| {
                 let mut picked = false;
                 for c in VideoCodec::ALL {
-                    if !state.snapshot.hardware.is_codec_supported(c) {
-                        kit::option_disabled(ui, c.label(), "Not on this GPU");
+                    if !hw.is_codec_supported(c) {
+                        let why = if hw.needs_extension(c) { "Extension missing" } else { "Not on this GPU" };
+                        kit::option_disabled(ui, c.label(), why);
                     } else if kit::option(ui, c.label(), codec == c) {
                         state.snapshot.config.video.codec = c;
                         commit(state, now);
@@ -132,7 +133,8 @@ pub(super) fn encoding(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
             };
             let mut v = state.snapshot.config.video.quality as f32;
             row(ui, "CQ level", &desc, |ui| {
-                kit::value_label(ui, &format!("{}", v.round()), VALUE_W + 8.0);
+                // As wide as for the bitrate, so the two sliders are in line.
+                kit::value_label(ui, &format!("{}", v.round()), KBPS_W);
                 if kit::slider(ui, "cqp", &mut v, *QP_RANGE.start() as f32..=*QP_RANGE.end() as f32, SLIDER_W) {
                     state.snapshot.config.video.quality = v.round() as u32;
                     commit_soon(ui, state, now);
@@ -165,6 +167,16 @@ pub(super) fn encoding(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
             }
         });
     });
+}
+
+/// Says what to install where only that keeps a format from being chosen.
+fn about_codecs(hardware: &HardwareInfo) -> &'static str {
+    match [VideoCodec::Hevc, VideoCodec::Av1].map(|c| hardware.needs_extension(c)) {
+        [true, true] => "For HEVC and AV1, install their extensions from the Microsoft Store, then restart your PC.",
+        [true, false] => "For HEVC, install \"HEVC Video Extensions\" from the Microsoft Store, then restart your PC.",
+        [false, true] => "For AV1, install \"AV1 Video Extension\" from the Microsoft Store, then restart your PC.",
+        [false, false] => "HEVC and AV1 make smaller files than H.264.",
+    }
 }
 
 fn full_name(mode: RateControl) -> &'static str {
@@ -219,7 +231,8 @@ pub(super) fn resolution_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
 pub(super) fn fps_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     let budget = state.snapshot.hardware.pixels_per_sec;
     let (res, fps) = (state.snapshot.config.video.resolution, state.snapshot.config.video.fps);
-    let over = budget > 0 && !state.snapshot.config.fits_encode_budget(budget);
+    let source = recorded_size(ui.ctx(), &state.snapshot.config, now);
+    let over = budget > 0 && !state.snapshot.config.fits_encode_budget(budget, source);
     let on_processor = !state.snapshot.hardware.has_encoder();
     let fps_desc = if on_processor {
         tr_ui("Your processor records, so more can slow down games.")
@@ -228,8 +241,9 @@ pub(super) fn fps_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     } else {
         tr_ui("Higher is smoother, with bigger files.")
     };
+    let shown = if fps.is_custom() { "Custom" } else { fps.label() };
     row(ui, "Frame rate", fps_desc, |ui| {
-        kit::dropdown(ui, "fps", tr_ui(fps.label()), DD_W, 230.0, |ui| {
+        kit::dropdown(ui, "fps", tr_ui(shown), DD_W, 230.0, |ui| {
             let mut picked = false;
             for f in FrameRate::ALL {
                 if kit::option(ui, f.label(), fps == f) {
@@ -238,9 +252,43 @@ pub(super) fn fps_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
                     picked = true;
                 }
             }
+            if kit::option(ui, "Custom", fps.is_custom()) {
+                if !fps.is_custom() {
+                    state.snapshot.config.video.choose_size(res, FrameRate::Custom(fps.as_u32()));
+                    commit(state, now);
+                }
+                picked = true;
+            }
             picked
         });
     });
+    if fps.is_custom() {
+        divider(ui);
+        custom_fps_row(ui, state, now);
+    }
+}
+
+fn custom_fps_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
+    let (res, fps) = (state.snapshot.config.video.resolution, state.snapshot.config.video.fps);
+    let hz = recorded_hz(ui.ctx(), &state.snapshot.config, now).unwrap_or(0);
+    let smooth = FrameRate::smooth_rates(hz);
+    row(ui, "Custom frame rate", &what_suits(hz, &smooth), |ui| {
+        let size = Vec2::new(DD_W, 36.0);
+        if let Some(fps) = crate::ui::pages::widgets::fps_stepper(ui, egui::Id::new("page_set_fps"), fps.as_u32(), &smooth, size) {
+            state.snapshot.config.video.choose_size(res, FrameRate::Custom(fps));
+            commit_soon(ui, state, now);
+        }
+    });
+}
+
+/// The frame rates that look best on a screen of `hz`, in words.
+fn what_suits(hz: u32, smooth: &[u32]) -> String {
+    let Some((most, less)) = smooth.split_last() else {
+        return tr_ui("15 to 240 fps.").to_owned();
+    };
+    let less: Vec<String> = less.iter().map(u32::to_string).collect();
+    let rates = if less.is_empty() { most.to_string() } else { format!("{} {} {most}", less.join(", "), tr_ui("or")) };
+    format!("{} {hz} {}: {rates} fps.", tr_ui("Smoothest on your"), tr_ui("Hz screen"))
 }
 
 /// Preset tiles (resolution + frame rate).
@@ -259,8 +307,8 @@ pub(super) fn quality_tiles(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         for &q in row {
             let (res, fps) = q.parts();
             let cfg = &state.snapshot.config;
-            let selected = cfg.video.resolution == res && cfg.video.fps == fps;
-            let fits = fits(q) && (fps != FrameRate::Fps120 || cfg.can_use_120fps());
+            let selected = cfg.video.resolution == res && cfg.video.fps.as_u32() == fps.as_u32();
+            let fits = fits(q) && (!fps.is_high() || cfg.can_use_high_fps());
             let (title, detail) = q.title();
             let tile = kit::ChoiceTile {
                 title,
@@ -288,7 +336,7 @@ pub(super) fn quality_tiles(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
 
 /// RAM the replay buffer needs at the current settings.
 pub(super) fn ram_label(ui: &Ui, state: &RewarpUiState, now: f64) -> String {
-    let mb = state.snapshot.config.replay_ram_estimate_mb(recorded_size(ui, state, now));
+    let mb = state.snapshot.config.replay_ram_estimate_mb(recorded_size(ui.ctx(), &state.snapshot.config, now));
     if mb >= 1024 { format!("{:.1} GB", mb as f64 / 1024.0) } else { format!("{mb} MB") }
 }
 
@@ -296,8 +344,9 @@ fn clip_length_rows(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     let ram = ram_label(ui, state, now);
     let len = state.snapshot.config.replay.length;
     let desc = format!("{} {ram} {}", tr_ui("Length of saved clips. Uses about"), tr_ui("of RAM."));
+    let shown = if len.is_custom() { "Custom" } else { len.settings_label() };
     row(ui, "Clip length", &desc, |ui| {
-        kit::dropdown(ui, "clip_length", tr_ui(len.settings_label()), DD_W, DD_W, |ui| {
+        kit::dropdown(ui, "clip_length", tr_ui(shown), DD_W, DD_W, |ui| {
             let mut picked = false;
             for l in ClipLength::ALL {
                 if kit::option(ui, l.settings_label(), len == l) {
@@ -507,6 +556,18 @@ mod tests {
             let mut replay = ReplaySettings::default();
             one.set(&mut replay);
             assert_eq!(Records::of(&replay), one);
+        }
+    }
+
+    #[test]
+    fn the_rates_that_suit_a_screen_are_named() {
+        for (hz, says) in [
+            (240, "Smoothest on your 240 Hz screen: 60, 120 or 240 fps."),
+            (144, "Smoothest on your 144 Hz screen: 72 or 144 fps."),
+            (75, "Smoothest on your 75 Hz screen: 75 fps."),
+            (0, "15 to 240 fps."),
+        ] {
+            assert_eq!(what_suits(hz, &FrameRate::smooth_rates(hz)), says);
         }
     }
 

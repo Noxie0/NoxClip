@@ -6,15 +6,26 @@ use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificL
 
 /// A unix time as local (year, month, day, hour, minute, second).
 pub fn local_datetime_parts(unix: i64) -> Option<(u16, u16, u16, u16, u16, u16)> {
+    let mut t = SYSTEMTIME::default();
+    // SAFETY: reads and writes the two structures only.
+    unsafe { SystemTimeToTzSpecificLocalTime(None, &utc(unix)?, &mut t) }.ok()?;
+    Some((t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond))
+}
+
+/// Like `local_datetime_parts`, but the same everywhere in the world.
+pub fn utc_datetime_parts(unix: i64) -> Option<(u16, u16, u16, u16, u16, u16)> {
+    let t = utc(unix)?;
+    Some((t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond))
+}
+
+fn utc(unix: i64) -> Option<SYSTEMTIME> {
     // Windows counts 100 ns steps since 1601.
     let ticks = (unix.max(0) as u64 + 11_644_473_600).checked_mul(10_000_000)?;
     let file_time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
-    let (mut utc, mut t) = (SYSTEMTIME::default(), SYSTEMTIME::default());
-    unsafe {
-        FileTimeToSystemTime(&file_time, &mut utc).ok()?;
-        SystemTimeToTzSpecificLocalTime(None, &utc, &mut t).ok()?;
-    }
-    Some((t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond))
+    let mut utc = SYSTEMTIME::default();
+    // SAFETY: reads and writes the two structures only.
+    unsafe { FileTimeToSystemTime(&file_time, &mut utc) }.ok()?;
+    Some(utc)
 }
 
 /// A unix time as local date and time, e.g. "19 Dec 2026, 14:05".

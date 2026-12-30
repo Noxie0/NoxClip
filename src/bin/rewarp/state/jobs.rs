@@ -12,7 +12,7 @@ use rewarp::remuxer::ClipEditSpec;
 use rewarp::transcoder::CompressOptions;
 use rewarp::updater::ReleaseInfo;
 
-use super::{RewarpUiState, UpdateStatus};
+use super::{RewarpUiState, Unfinished, UpdateStatus};
 
 const LOOK_FOR_UPDATES_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 
@@ -58,6 +58,9 @@ fn photo_window_is_open() -> bool {
 
 impl RewarpUiState {
     pub fn trigger_update_check(&mut self, manual: bool) {
+        if rewarp::store::is_store_app() || self.only_photo {
+            return;
+        }
         // A look at the server must not hide a download that is running.
         if matches!(self.settings.update, UpdateStatus::Downloading(_)) {
             return;
@@ -110,7 +113,9 @@ impl RewarpUiState {
 
     pub(super) fn update_check_due(&self) -> bool {
         use UpdateStatus::*;
-        matches!(self.settings.update, Idle | UpToDate | CheckFailed(_))
+        !rewarp::store::is_store_app()
+            && !self.only_photo
+            && matches!(self.settings.update, Idle | UpToDate | CheckFailed(_))
             && self.updates.last_check.elapsed() >= LOOK_FOR_UPDATES_EVERY
     }
 
@@ -155,6 +160,16 @@ impl RewarpUiState {
         }
     }
 
+    /// What would be broken off if the window closed now.
+    pub fn unfinished(&self) -> Unfinished {
+        Unfinished {
+            export: self.waiting.export.is_some(),
+            compress: self.waiting.compress.is_some(),
+            copy: self.waiting.copy.is_some(),
+            upload: self.uploads.asked_for() > 0,
+        }
+    }
+
     /// What an update that is ready waits for, in English. The installer ends
     /// this program, and with it whatever is under way.
     pub fn update_waits_for(&self) -> Option<&'static str> {
@@ -165,6 +180,12 @@ impl RewarpUiState {
         let recording = &self.snapshot.recording;
         if recording.on || recording.countdown > 0 {
             return Some("Waits until your recording is stopped.");
+        }
+        if self.uploads.asked_for() > 0 {
+            return Some("Waits until your upload is finished.");
+        }
+        if crate::ui::has_unsaved_edits(self) {
+            return Some("Waits until the open clip is saved or closed.");
         }
         let changed = self.photo.as_ref().is_some_and(|photo| photo.is_changed());
         (changed || photo_window_is_open()).then_some("Waits until the screenshot editor is closed. Keep Rewarp open.")
@@ -198,7 +219,10 @@ impl RewarpUiState {
         self.waiting.copy = None;
         match result {
             Ok(()) => self.show_banner("Edited clip copied", now_secs),
-            Err(error) => self.show_banner(format!("Nothing was copied: {error}"), now_secs),
+            Err(error) => {
+                rewarp::log::warn("ui", &format!("the edited clip was not copied: {error}"));
+                self.show_banner(format!("Nothing was copied: {error}"), now_secs);
+            }
         }
     }
 }
@@ -267,6 +291,8 @@ impl CompressJob {
             ),
             Muting::CutFirst => {
                 let cut = out.with_extension("cut.mp4");
+                // One that was left behind is not replaced.
+                let _ = std::fs::remove_file(&cut);
                 let result = self
                     .cut_silent(&cut)
                     .and_then(|secs| self.encode(&cut, &out, None, secs, None));
@@ -391,7 +417,10 @@ impl RewarpUiState {
         let (text, extra_secs) = match result {
             Ok(done) => (compressed_text(&done), 2.5),
             Err(error) if error == "Cancelled" => ("Stopped".to_owned(), 2.0),
-            Err(error) => (format!("Could not compress: {error}"), 2.0),
+            Err(error) => {
+                rewarp::log::warn("ui", &format!("not compressed: {error}"));
+                (format!("Could not compress: {error}"), 2.0)
+            }
         };
         self.show_banner(text, now_secs + extra_secs);
     }

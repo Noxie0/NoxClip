@@ -237,16 +237,12 @@ struct Answer {
 
 impl Answer {
     fn accepted(&self) -> bool {
-        let is_error = match serde_json::from_str::<Value>(&self.text) {
-            Ok(json) => json["evt"] == "ERROR",
-            Err(_) => true,
-        };
-        let accepted = self.kind == KIND_MESSAGE && !is_error;
+        let json = serde_json::from_str::<Value>(&self.text).unwrap_or_default();
+        let accepted = self.kind == KIND_MESSAGE && json.is_object() && json["evt"] != "ERROR";
         if !accepted {
-            crate::log::warn(
-                "discord",
-                &format!("not accepted ({}): {}", self.kind, self.text),
-            );
+            // The rest of it is another one every time.
+            let why = json["data"]["message"].as_str().or(json["message"].as_str()).unwrap_or("it does not say why");
+            crate::log::warn_once("discord", &format!("the status was refused ({}): {why}", self.kind));
         }
         accepted
     }

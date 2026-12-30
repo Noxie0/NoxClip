@@ -133,7 +133,7 @@ pub(in crate::ui) fn render(ctx: &egui::Context, state: &mut RewarpUiState, now:
 }
 
 /// An icon tile, the title and one line under it.
-fn head(ui: &mut Ui, icon: &str, title: &str, under: &str) {
+pub(super) fn head(ui: &mut Ui, icon: &str, title: &str, under: &str) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 48.0), Sense::hover());
     let tile = Rect::from_min_size(r.min, Vec2::splat(48.0));
     let p = ui.painter();

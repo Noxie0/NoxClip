@@ -113,7 +113,7 @@ impl Clock {
             pcm.drain(..twice * FRAME);
             late += length(twice);
             if late < -50 * MS_100NS {
-                super::stream::skipped("ahead of the clock");
+                super::stream::skipped(&format!("{:?}", self.kind), "ahead of the clock");
                 // The rest of it still fits, out of the silence before it.
                 let early = frames_in(-late).min(pcm.len() / FRAME);
                 pcm.drain(..early * FRAME);

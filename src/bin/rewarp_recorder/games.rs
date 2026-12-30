@@ -1,12 +1,13 @@
 //! The game watch: which game runs, which one is recorded, and what a game
 //! starting or closing changes.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rewarp::game_detector::{
-    choose_capture_game, detect_foreground_game, enumerate_running_games, is_window_alive,
-    resolve_pid_exe_name, shown_pid, DetectedGame,
+    choose_capture_game, describe_window, detect_foreground_game, enumerate_running_games, is_full_screen_program, is_window_alive,
+    resolve_pid_exe_name, shown_pid, window_in_front, DetectedGame,
 };
 use rewarp::local_game_icons::queue_exe_icon;
 use rewarp::log;
@@ -16,14 +17,15 @@ use super::core::{hold, Core, DaemonCore, DESKTOP};
 use super::lifecycle::{stopped, GAME_CHANGE};
 use super::recording::{end_recording_in_trouble, stop_recording_locked};
 use super::requests::finish_recording;
-use super::window;
+use super::{notice, window};
 
 /// The user pinned another game or none.
 pub(super) static PREFERRED_GAME_CHANGED: AtomicBool = AtomicBool::new(false);
 
 const LOOK_EVERY: Duration = Duration::from_millis(350);
 const LIST_EVERY: Duration = Duration::from_secs(2);
-/// Some games close and open their window while starting.
+/// Some games close and open their window while starting, or when their
+/// resolution changes.
 const REOPENS_WITHIN: Duration = Duration::from_secs(2);
 /// A recording waits this long for its game to come back.
 const RECORDING_WAITS: Duration = Duration::from_secs(15);
@@ -54,8 +56,11 @@ struct GameWatch {
     looked_before: bool,
     /// We switched from Desktop to a game, not the user.
     left_desktop: bool,
-    /// We asked the window to close for the game that runs now.
+    /// We asked the window to close for a game, and it is not back yet.
     closed_window: bool,
+    /// The window in front at the last look, and what was logged as no game.
+    front: isize,
+    no_games: BTreeSet<String>,
 }
 
 /// What the state says before a look at the windows.
@@ -95,11 +100,8 @@ impl GameWatch {
         let mut known = Known::read(&hold(core));
 
         if known.hwnd.is_some_and(|hwnd| !is_window_alive(hwnd)) {
-            let reopen = self.game_closed(&mut hold(core));
+            self.game_closed(&mut hold(core));
             known.hwnd = None;
-            if reopen {
-                window::open();
-            }
         }
         self.drop_ignored(core, &mut known, is_ignored);
 
@@ -117,14 +119,36 @@ impl GameWatch {
 
         let front = detect_foreground_game(&known.custom, &known.ignored);
         super::hotkeys::game_in_front(front.is_some());
+        self.log_what_is_no_game(front.is_some());
         let chosen = choose_capture_game(known.pinned.as_deref(), front, &self.running);
         // Without a game in front the tracked one stays: its window is alive.
         if let Some(game) = chosen.filter(|game| known.hwnd != Some(game.hwnd)) {
+            // A report leaves out the name of one we do not know, so the program is in it too.
+            log::info("game", &format!("found {}: {}", game.display_name, describe_window(game.hwnd)));
             let window_open = is_rewarp_ui_open();
-            self.game_found(&mut hold(core), &game, pin_changed, window_open);
+            let launched = self.game_found(&mut hold(core), &game, pin_changed, window_open);
+            if launched {
+                notice::game_started(core, &game);
+            }
+        }
+        if self.window_comes_back(&hold(core), Instant::now()) {
+            window::open();
         }
         self.end_left_recording(core, Instant::now());
         self.looked_before = true;
+    }
+
+    /// "My game is not found" is a common question, so the log has every program
+    /// that filled a screen and was not taken for a game.
+    fn log_what_is_no_game(&mut self, is_game: bool) {
+        let front = window_in_front();
+        if std::mem::replace(&mut self.front, front) == front || is_game || !is_full_screen_program(front) {
+            return;
+        }
+        let what = describe_window(front);
+        if self.no_games.insert(what.clone()) {
+            log::info("game", &format!("not a game: {what}"));
+        }
     }
 
     /// A program that was just ignored is let go, although its window is still
@@ -138,13 +162,14 @@ impl GameWatch {
         self.listed_at = None;
         if known.hwnd.is_some_and(|hwnd| is_ignored(hwnd, &known.ignored)) {
             self.game_closed(&mut hold(core));
+            self.closed_window = false;
             known.hwnd = None;
         }
     }
 
     /// Ends and saves a recording whose game closed and did not come back.
     fn end_left_recording(&mut self, core: &Core, now: Instant) {
-        let spooler = {
+        let recording = {
             let mut c = hold(core);
             if !c.is_recording() || c.recorded_game().is_some() || c.area.is_some() {
                 self.recording_waits_since = None;
@@ -157,11 +182,18 @@ impl GameWatch {
             stop_recording_locked(&mut c)
         };
         self.recording_waits_since = None;
-        finish_recording(core, spooler);
+        finish_recording(core, recording);
     }
 
-    /// True if the Rewarp window should come back.
-    fn game_closed(&mut self, core: &mut DaemonCore) -> bool {
+    /// True once, when the Rewarp window should come back after a game. Not
+    /// right away: the game may only change its window, and ours would lie on it.
+    fn window_comes_back(&mut self, core: &DaemonCore, now: Instant) -> bool {
+        core.active_game.is_none()
+            && self.closed_at.is_some_and(|t| now.duration_since(t) >= REOPENS_WITHIN)
+            && std::mem::take(&mut self.closed_window)
+    }
+
+    fn game_closed(&mut self, core: &mut DaemonCore) {
         if let Some(name) = &core.active_game {
             log::info("game", &format!("closed {name}"));
         }
@@ -169,12 +201,13 @@ impl GameWatch {
         let was_recorded = core.recorded_game().is_some() && core.recording_target.as_deref() != Some(DESKTOP);
         core.forget_game();
         let back = std::mem::take(&mut self.left_desktop) || core.config.replay.desktop;
-        if back {
+        if back && was_recorded && core.is_recording() {
+            core.desktop_after_recording = true;
+        } else if back {
             core.return_to_desktop();
         }
         self.closed_at = Some(Instant::now());
         self.recording_waits_since = self.closed_at.filter(|_| was_recorded);
-        std::mem::take(&mut self.closed_window)
     }
 
     fn listed(&mut self, core: &mut DaemonCore, running: Vec<DetectedGame>) {
@@ -196,15 +229,15 @@ impl GameWatch {
         }
     }
 
+    /// True if the game was started just now.
     fn game_found(
         &mut self,
         core: &mut DaemonCore,
         game: &DetectedGame,
         just_pinned: bool,
         window_open: bool,
-    ) {
+    ) -> bool {
         let same_game = core.active_game.as_deref() == Some(&game.display_name);
-        log::info("game", &format!("found {} ({})", game.display_name, game.exe_name));
         // The desktop comes first when there is a switch, so that the game is
         // remembered as what is recorded.
         if !same_game && core.config.replay.follow_games && core.leave_desktop() {
@@ -221,6 +254,7 @@ impl GameWatch {
             core.auto_close_ui_counter += 1;
             self.closed_window = true;
         }
+        launched
     }
 }
 
@@ -316,9 +350,38 @@ mod tests {
         core.hold().track_game(&game(1, "Quake"));
         toggle_recording(&core.arc()).unwrap();
         watch.game_closed(&mut core.hold());
-        assert!(core.hold().records_desktop());
+        assert!(!core.hold().has_capture_source(), "it has nothing but the game");
         watch.end_left_recording(&core.arc(), Instant::now() + RECORDING_WAITS);
         assert!(!core.hold().is_recording());
+        assert!(core.hold().records_desktop());
+        core.wait_for_saves();
+
+        // The same when it is stopped by hand meanwhile.
+        watch.game_found(&mut core.hold(), &game(2, "Quake"), false, false);
+        toggle_recording(&core.arc()).unwrap();
+        watch.game_closed(&mut core.hold());
+        assert!(!core.hold().has_capture_source());
+        toggle_recording(&core.arc()).unwrap();
+        assert!(core.hold().records_desktop());
+        core.wait_for_saves();
+    }
+
+    #[test]
+    fn a_game_that_comes_back_to_its_recording_leaves_the_desktop_again() {
+        let _turn = one_at_a_time();
+        let core = TestCore::new();
+        let mut watch = watching();
+        // Chosen by hand, not in the settings.
+        core.hold().manual_source = Some(DESKTOP.into());
+        watch.game_found(&mut core.hold(), &game(1, "Quake"), false, false);
+        toggle_recording(&core.arc()).unwrap();
+        watch.game_closed(&mut core.hold());
+        watch.game_found(&mut core.hold(), &game(2, "Quake"), false, false);
+        assert_eq!(core.hold().source_name(), Some("Quake"));
+        toggle_recording(&core.arc()).unwrap();
+        assert_eq!(core.hold().source_name(), Some("Quake"), "the game goes on");
+        watch.game_closed(&mut core.hold());
+        assert!(core.hold().records_desktop());
         core.wait_for_saves();
     }
 
@@ -396,12 +459,28 @@ mod tests {
         watch.game_found(&mut c, &game(1, "Quake"), false, true);
         watch.game_found(&mut c, &game(2, "Quake"), false, true);
         assert_eq!(c.auto_close_ui_counter, 1);
-        assert!(watch.game_closed(&mut c), "the window comes back");
+        watch.game_closed(&mut c);
+        assert!(!watch.window_comes_back(&c, Instant::now()), "the game may come back");
 
         // Reopened at once: still the same launch.
-        watch.game_found(&mut c, &game(3, "Quake"), false, true);
+        watch.game_found(&mut c, &game(3, "Quake"), false, false);
         assert_eq!(c.auto_close_ui_counter, 1);
-        assert!(!watch.game_closed(&mut c));
+        assert!(!watch.window_comes_back(&c, Instant::now() + REOPENS_WITHIN), "it did");
+
+        watch.game_closed(&mut c);
+        assert!(watch.window_comes_back(&c, Instant::now() + REOPENS_WITHIN));
+        assert!(!watch.window_comes_back(&c, Instant::now() + REOPENS_WITHIN), "only once");
+    }
+
+    #[test]
+    fn the_window_does_not_come_back_when_it_was_not_closed_for_a_game() {
+        let core = TestCore::new();
+        let mut c = core.hold();
+        let mut watch = watching();
+        assert!(!watch.window_comes_back(&c, Instant::now()));
+        watch.game_found(&mut c, &game(1, "Quake"), false, true);
+        watch.game_closed(&mut c);
+        assert!(!watch.window_comes_back(&c, Instant::now() + REOPENS_WITHIN));
     }
 
     #[test]

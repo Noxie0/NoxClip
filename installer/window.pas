@@ -24,7 +24,7 @@ const
   CardWidth = 392;
 
 var
-  Cover, FolderCard, SwitchCard, Track, Fill: TPanel;
+  Cover, Middle, FolderCard, SwitchCard, Track, Fill: TPanel;
   Heading, Detail, FolderPath: TNewStaticText;
   Change, Go: TBitmapButton;
   Switches: array[0..2] of TBitmapButton;
@@ -113,7 +113,7 @@ function AddCard(Y, Height: Integer): TPanel;
 var
   Picture: TBitmapImage;
 begin
-  Result := AddPanel(Cover, CardLeft, Y, CardWidth, Height, ColorCard);
+  Result := AddPanel(Middle, CardLeft, Y, CardWidth, Height, ColorCard);
   Picture := TBitmapImage.Create(WizardForm);
   Picture.Parent := Result;
   Picture.SetBounds(0, 0, Result.Width, Result.Height);
@@ -270,25 +270,33 @@ end;
 
 procedure MakeWindow;
 var
-  GoTop: Integer;
+  GoTop, Height: Integer;
 begin
   { An update has no choices, so it needs less room. }
   if Updates then
     GoTop := 216
   else
     GoTop := 392;
+  Height := GoTop + 40 + 24;
+  WizardForm.BorderStyle := bsSizeable;
+  WizardForm.BorderIcons := [biSystemMenu, biMinimize, biMaximize];
   WizardForm.ClientWidth := Px(WindowWidth);
-  WizardForm.ClientHeight := Px(GoTop + 40 + 24);
+  WizardForm.ClientHeight := Px(Height);
+  WizardForm.Constraints.MinWidth := WizardForm.Width;
+  WizardForm.Constraints.MinHeight := WizardForm.Height;
 
-  Cover := AddPanel(WizardForm, 0, 0, WindowWidth, GoTop + 40 + 24, ColorBack);
+  Cover := AddPanel(WizardForm, 0, 0, WindowWidth, Height, ColorBack);
   Cover.Align := alClient;
+  { Without anchors it stays in the middle of a larger window. }
+  Middle := AddPanel(Cover, 0, 0, WindowWidth, Height, ColorBack);
+  Middle.Anchors := [];
 
-  WizardForm.WizardSmallBitmapImage.Parent := Cover;
+  WizardForm.WizardSmallBitmapImage.Parent := Middle;
   WizardForm.WizardSmallBitmapImage.BackColor := clNone;
   WizardForm.WizardSmallBitmapImage.SetBounds(Px((WindowWidth - 72) div 2), Px(28), Px(72), Px(72));
-  Heading := AddText(Cover, '', 'Segoe UI Semibold', 20, ColorText, CardLeft, 112, CardWidth, 28);
+  Heading := AddText(Middle, '', 'Segoe UI Semibold', 20, ColorText, CardLeft, 112, CardWidth, 28);
   Heading.Alignment := taCenter;
-  Detail := AddText(Cover, '', 'Segoe UI', 13, ColorMuted, CardLeft, 142, CardWidth, 38);
+  Detail := AddText(Middle, '', 'Segoe UI', 13, ColorMuted, CardLeft, 142, CardWidth, 38);
   Detail.Alignment := taCenter;
 
   FolderCard := AddCard(180, 52);
@@ -304,9 +312,9 @@ begin
   AddSwitch(StartMenuSwitch, 'Start menu shortcut');
   AddSwitch(StartupSwitch, 'Start with Windows');
 
-  Go := AddButton(Cover, CardLeft, GoTop, CardWidth, 40);
+  Go := AddButton(Middle, CardLeft, GoTop, CardWidth, 40);
   Go.OnClick := @GoClick;
-  Track := AddPanel(Cover, CardLeft, GoTop + 18, CardWidth, 4, ColorOff);
+  Track := AddPanel(Middle, CardLeft, GoTop + 18, CardWidth, 4, ColorOff);
   Fill := AddPanel(Track, 0, 0, 0, 4, ColorAccent);
 
   { The covered ones are not for the Tab key. Enter still presses Next, or Back

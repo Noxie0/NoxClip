@@ -10,7 +10,7 @@ pub(super) struct Picture {
 }
 
 /// A screenshot and a look at the words, and one more of each.
-pub(super) const MOST_READINGS: usize = 4;
+pub(super) const MOST_WANTED: usize = 4;
 
 /// Everything that happens to a picture between the source and the encoder.
 pub(super) struct Stage {
@@ -18,6 +18,9 @@ pub(super) struct Stage {
     pub(super) slots: Arc<Slots>,
     /// `from` is the size of the source right now.
     pub(super) scaling: Scaling,
+    /// The video a source of some size would get, for its shape. Without it
+    /// every source fills the video.
+    pub(super) wanted_size: Option<Box<dyn Fn((u32, u32)) -> (u32, u32)>>,
     pub(super) sharpen_strength: f32,
     pub(super) sharpen: Effect,
     pub(super) tone_map: Effect,
@@ -30,9 +33,10 @@ pub(super) struct Stage {
     pub(super) part: Option<ID3D11Texture2D>,
     /// New source size the pipeline has not heard of yet.
     pub(super) resized: Option<(u32, u32)>,
+    /// How often the encoder still had all places of the pool.
+    pub(super) found_no_place: u32,
     /// Who wants the next picture, or a part of it.
     pub(super) wanted: Vec<(FrameSender, Option<Area>)>,
-    pub(super) reading: Vec<GpuReadback>,
     pub(super) context: ID3D11DeviceContext,
     pub(super) device: ID3D11Device,
 }
@@ -55,6 +59,7 @@ impl Stage {
             pool: None,
             slots: Arc::new(Slots::new(0)),
             scaling,
+            wanted_size: None,
             sharpen_strength,
             sharpen: Effect::default(),
             tone_map: Effect::default(),
@@ -64,8 +69,8 @@ impl Stage {
             area: None,
             part: None,
             resized: None,
+            found_no_place: 0,
             wanted: Vec::new(),
-            reading: Vec::new(),
             context,
             device,
         }
@@ -93,6 +98,7 @@ impl Stage {
     /// Takes a new picture from the source. The outer `None` means it was not
     /// usable at all; the inner one that it could not be put into the pool.
     pub(super) fn take_in(&mut self, tex: &ID3D11Texture2D) -> Option<Option<Picture>> {
+        lap("the next picture");
         let whole = desc_of(tex);
         if !usable((whole.Width, whole.Height)) {
             return None;
@@ -103,10 +109,14 @@ impl Stage {
         self.seen_any = true;
         if size != self.scaling.from {
             self.scaling.from = size;
+            let to = self.scaling.to;
+            self.scaling.shown = self.wanted_size.as_ref().map_or(to, |wanted| shown_in(to, wanted(even(size))));
             self.resized = Some(size);
             self.open_pool();
         }
-        self.start_reading(tex);
+        lap("a new size");
+        self.copy_for_others(tex);
+        lap("copying for a screenshot");
         let tex = self.improve(tex, &desc);
         if let Some(spare) = &mut self.spare {
             spare.waiting = false;
@@ -115,6 +125,7 @@ impl Stage {
         if picture.is_none() {
             self.keep_for_later(&tex);
         }
+        lap("scaling");
         Some(picture)
     }
 
@@ -162,7 +173,8 @@ impl Stage {
         let slot = self.slots.take(self.last.as_ref().map(|(_, index)| *index))?;
         match pool.fill(&self.context, tex, slot.index) {
             Ok(tex) => Some(self.remember(tex, slot)),
-            Err(_) => {
+            Err(e) => {
+                crate::log::warn_once("capture", &format!("a picture could not be made the right size: {e}"));
                 self.slots.give_back(slot);
                 None
             }
@@ -211,7 +223,10 @@ impl Stage {
     /// Nothing while all places are taken: without one of its own, a newer
     /// picture could be put there before the encoder gets to it.
     pub(super) fn send_again(&mut self, last: ID3D11Texture2D, index: usize) -> Option<Picture> {
-        let slot = self.slots.take(Some(index))?;
+        let Some(slot) = self.slots.take(Some(index)) else {
+            self.found_no_place += 1;
+            return None;
+        };
         let place = self.pool.as_ref().and_then(|pool| pool.picture(slot.index)).cloned();
         match place {
             Some(place) if slot.index != index => {
@@ -230,23 +245,14 @@ impl Stage {
         self.put(&tex)
     }
 
-    pub(super) fn start_reading(&mut self, tex: &ID3D11Texture2D) {
+    pub(super) fn copy_for_others(&mut self, tex: &ID3D11Texture2D) {
         for (tx, part) in std::mem::take(&mut self.wanted) {
             // SAFETY: `tex` is on this device and alive during the call.
-            self.reading.extend(unsafe { begin_readback(&self.device, &self.context, tex, part, tx) });
+            if let Some(read) = unsafe { start_copy(&self.device, &self.context, tex, part) } {
+                // They may have stopped waiting.
+                let _ = tx.send(read);
+            }
         }
-    }
-
-    pub(super) fn poll_readings(&mut self) {
-        if self.reading.is_empty() {
-            return;
-        }
-        // SAFETY: the same context they were started with.
-        let look = |reading: GpuReadback| match unsafe { reading.poll(&self.context) } {
-            ReadbackPoll::Pending(reading) => Some(reading),
-            ReadbackPoll::Done => None,
-        };
-        self.reading = std::mem::take(&mut self.reading).into_iter().filter_map(look).collect();
     }
 }
 

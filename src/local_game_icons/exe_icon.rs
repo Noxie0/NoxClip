@@ -1,8 +1,8 @@
 //! Reads icons out of programs, libraries and icon files.
 
-use std::ffi::c_void;
-use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::ffi::{c_void, OsString};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 
 use image::RgbaImage;
 use windows::Win32::Graphics::Gdi::{
@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Gdi::{
     DIB_RGB_COLORS, HBITMAP, HDC,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, GetIconInfo, PrivateExtractIconsW, HICON, ICONINFO,
+    DestroyIcon, GetIconInfoExW, PrivateExtractIconsW, HICON, ICONINFOEXW,
 };
 
 /// The most characters Windows takes here, with the 0 at the end.
@@ -28,14 +28,32 @@ pub(super) fn read_icon(file: &Path, index: i32, size: i32) -> Option<RgbaImage>
         return None;
     }
     let icon = Icon::load(file, index, size)?;
-    let bitmaps = icon.bitmaps()?;
+    Some(read_loaded(icon.0)?.picture)
+}
+
+/// An icon that is loaded already.
+pub(super) struct Loaded {
+    pub(super) picture: RgbaImage,
+    /// The file it is from, and its number there, as far as Windows knows them.
+    pub(super) from: Option<(PathBuf, Option<u16>)>,
+}
+
+/// The icon stays with whoever loaded it. None if nothing in it can be seen.
+pub(super) fn read_loaded(icon: HICON) -> Option<Loaded> {
+    let mut info = ICONINFOEXW { cbSize: size_of::<ICONINFOEXW>() as u32, ..Default::default() };
+    // SAFETY: a valid out-pointer; an icon that is gone gives an error.
+    unsafe { GetIconInfoExW(icon, &mut info) }.ok().ok()?;
+    // The two bitmaps are ours.
+    let bitmaps = Bitmaps { colour: Bitmap(info.hbmColor), mask: Bitmap(info.hbmMask) };
     let picture = if bitmaps.colour.0.is_invalid() {
         black_and_white(&bitmaps.mask)?
     } else {
         coloured(&bitmaps)?
     };
     let visible = picture.pixels().any(|pixel| pixel.0[3] != 0);
-    visible.then_some(picture)
+    let file: Vec<u16> = info.szModName.into_iter().take_while(|unit| *unit != 0).collect();
+    let from = (!file.is_empty()).then(|| (OsString::from_wide(&file).into(), (info.wResID != 0).then_some(info.wResID)));
+    visible.then_some(Loaded { picture, from })
 }
 
 struct Icon(HICON);
@@ -57,16 +75,6 @@ impl Icon {
         let [icon] = icons;
         // u32::MAX means the file was not found.
         (count != u32::MAX && !icon.is_invalid()).then_some(Self(icon))
-    }
-
-    fn bitmaps(&self) -> Option<Bitmaps> {
-        let mut info = ICONINFO::default();
-        // SAFETY: a valid icon and out-pointer. The two bitmaps are ours.
-        unsafe { GetIconInfo(self.0, &mut info) }.ok()?;
-        Some(Bitmaps {
-            colour: Bitmap(info.hbmColor),
-            mask: Bitmap(info.hbmMask),
-        })
     }
 }
 
@@ -119,7 +127,7 @@ impl Bitmap {
 impl Drop for Bitmap {
     fn drop(&mut self) {
         if !self.0.is_invalid() {
-            // SAFETY: GetIconInfo made it for us.
+            // SAFETY: GetIconInfoExW made it for us.
             let _ = unsafe { DeleteObject(self.0) };
         }
     }

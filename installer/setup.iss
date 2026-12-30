@@ -82,6 +82,8 @@ Source: "dist\rewarp.exe"; DestDir: "{app}"; DestName: "Rewarp.exe"; Flags: igno
 [Icons]
 Name: "{autodesktop}\Rewarp"; Filename: "{app}\Rewarp.exe"; WorkingDir: "{app}"; Check: OnDesktop
 Name: "{autoprograms}\Rewarp\Rewarp"; Filename: "{app}\Rewarp.exe"; WorkingDir: "{app}"; Check: InStartMenu
+; Opens a small window. With the ID it has its own place in the taskbar. Both are in src\screenshot\app.rs too.
+Name: "{autoprograms}\Rewarp\Rewarp Snipping Tool"; Filename: "{app}\Rewarp-Recorder.exe"; Parameters: "--snipping-tool"; WorkingDir: "{app}"; IconFilename: "{app}\Rewarp.exe"; AppUserModelID: "Rewarp.SnippingTool"; Check: SnippingInStartMenu
 
 [Registry]
 ; The same entry as the switch in Rewarp's settings makes.
@@ -99,9 +101,12 @@ Type: dirifempty; Name: "{autoprograms}\Rewarp"
 
 [Code]
 const
+  HadSnipping = 'SnippingShortcut';
   { The window and the recorder hold these while they run. }
   WindowRuns = 'Local\RewarpUiSingleInstance';
   RecorderRuns = 'Local\RewarpCaptureDaemonSingleton';
+  { The snipping tool, when it runs without the recorder. }
+  ToolRuns = 'Local\RewarpSnippingTool';
   { Up to 2.5.5 a hidden window as well, which goes after 20 seconds. }
   HiddenWindowRuns = 'Local\RewarpUiShow';
   { The entry that starts the recorder with Windows, and the task up to 2.5.1. }
@@ -137,6 +142,8 @@ function SetEvent(Event: THandle): Boolean;
   external 'SetEvent@kernel32.dll stdcall';
 function CloseHandle(Handle: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
+function CredDelete(Name: String; Kind, Flags: Cardinal): Boolean;
+  external 'CredDeleteW@advapi32.dll stdcall uninstallonly';
 
 { ---- Which Rewarp it is about ---- }
 
@@ -206,6 +213,18 @@ begin
   Result := GetsShortcut(StartMenuSwitch, '{autoprograms}\Rewarp\Rewarp.lnk');
 end;
 
+{ Versions up to 2.5.6 did not have it, so an update from them brings it. }
+function SnippingInStartMenu: Boolean;
+begin
+  Result := InStartMenu and ((GetPreviousData(HadSnipping, '') = '') or
+    FileExists(ExpandConstant('{autoprograms}\Rewarp\Rewarp Snipping Tool.lnk')));
+end;
+
+procedure RegisterPreviousData(PreviousDataKey: Integer);
+begin
+  SetPreviousData(PreviousDataKey, HadSnipping, '1');
+end;
+
 { An update leaves the entry as it is. }
 function StartsWithWindows: Boolean;
 begin
@@ -259,9 +278,14 @@ end;
 function AskToClose(Mutex: String): Boolean;
 var
   Quit: THandle;
-  Recorder: HWND;
+  Recorder, Tool: HWND;
 begin
-  if Mutex = WindowRuns then begin
+  if Mutex = ToolRuns then begin
+    { What it shows in the corner goes too. }
+    PostMessage(FindWindowByClassName('RewarpSnipCard'), WM_CLOSE, 0, 0);
+    Tool := FindWindowByClassName('RewarpSnippingTool');
+    Result := (Tool <> 0) and PostMessage(Tool, WM_CLOSE, 0, 0);
+  end else if Mutex = WindowRuns then begin
     Quit := OpenEvent(EVENT_MODIFY_STATE, False, 'Local\RewarpUiQuit');
     Result := Quit <> 0;
     if Result then begin
@@ -293,13 +317,28 @@ end;
 
 { The window goes first, as it would start a new recorder. The recorder saves
   what it works on. }
-function CloseRewarp: Boolean;
+function CloseAll: Boolean;
 begin
   Result := CloseOne(WindowRuns, 10);
+  if Result then
+    Result := CloseOne(ToolRuns, 10);
   if Result then
     Result := CloseOne(RecorderRuns, 120);
   if Result then
     Result := IsGone(HiddenWindowRuns, 22);
+end;
+
+{ Looks once more at the end: a window that was only just starting holds
+  nothing yet, and somebody may have opened Rewarp again. }
+function CloseRewarp: Boolean;
+var
+  Rounds: Integer;
+begin
+  Rounds := 3;
+  repeat
+    Result := CloseAll;
+    Rounds := Rounds - 1;
+  until not Result or (Rounds = 0) or not (IsHeld(WindowRuns) or IsHeld(ToolRuns) or IsHeld(RecorderRuns));
 end;
 
 { ---- The task up to 2.5.1 ---- }
@@ -526,20 +565,29 @@ begin
   end;
 end;
 
-{ Whether the clips are in there as well. No other folder is in the settings. }
+{ Whether the clips are in there as well, or may be: without settings that can
+  be read nobody knows. No other folder is in the settings. }
 function HoldsClips(Data: String): Boolean;
 var
-  Lines: TArrayOfString;
-  I: Integer;
+  Names, Lines: TArrayOfString;
+  I, Line: Integer;
+  IsKnown: Boolean;
 begin
   Result := False;
-  if LoadStringsFromFile(Data + 'settings.toml', Lines) or LoadStringsFromFile(Data + 'config.toml', Lines) then
-    for I := 0 to GetArrayLength(Lines) - 1 do begin
-      StringChangeEx(Lines[I], '\\', '\', True);
-      StringChangeEx(Lines[I], '/', '\', True);
-      if Pos(Lowercase(RemoveBackslash(Data)), Lowercase(Lines[I])) > 0 then
-        Result := True;
-    end;
+  IsKnown := False;
+  Names := StringSplit('settings.toml|settings.json|config.toml|config.json', ['|'], stExcludeEmpty);
+  for I := 0 to GetArrayLength(Names) - 1 do
+    if LoadStringsFromFile(Data + Names[I], Lines) then
+      for Line := 0 to GetArrayLength(Lines) - 1 do begin
+        StringChangeEx(Lines[Line], '\\', '\', True);
+        StringChangeEx(Lines[Line], '/', '\', True);
+        if Pos('folder', Lines[Line]) > 0 then
+          IsKnown := True;
+        if Pos(Lowercase(RemoveBackslash(Data)), Lowercase(Lines[Line])) > 0 then
+          Result := True;
+      end;
+  if not IsKnown then
+    Result := True;
 end;
 
 { Only what Rewarp made. }
@@ -549,6 +597,8 @@ var
   Names: TArrayOfString;
   I: Integer;
 begin
+  { The secret key of the cloud storage, which only Windows has. }
+  CredDelete('Rewarp cloud storage', 1, 0);
   Data := ExpandConstant('{userappdata}\Rewarp\');
   if HoldsClips(Data) then
     exit;
@@ -557,7 +607,7 @@ begin
     DelTree(Data + Names[I], True, True, True);
   { Of the videos in there only the compressed copies: Ace_7_10mb.mp4,
     Ace_7_10mb_720p.mp4, and Ace_7_10mb.1-1.tmp.mp4 if one was not finished. }
-  Names := StringSplit('exports\*_*_*mb.mp4|exports\*_*_*mb_*.mp4|exports\*_*_*mb.*.mp4|settings.*|config.*|clips.db*|screenshots.json|snip.json|seen_version|report_id|show_screenshots|recording-folders.txt|.fullscreen_active', ['|'], stExcludeEmpty);
+  Names := StringSplit('exports\*_*_*mb.mp4|exports\*_*_*mb_*.mp4|exports\*_*_*mb.*.mp4|settings.*|config.*|clips.db*|screenshots.json|snip.json|uploads.json*|seen_version|report_id|show_screenshots|recording-folders.txt|.fullscreen_active', ['|'], stExcludeEmpty);
   for I := 0 to GetArrayLength(Names) - 1 do
     DelTree(Data + Names[I], False, True, False);
   RemoveDir(Data + 'exports');

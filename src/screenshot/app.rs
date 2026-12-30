@@ -7,13 +7,13 @@ use std::path::Path;
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::Shell::{
-    AssocQueryStringW, SHChangeNotify, ASSOCF_NONE, ASSOCSTR, ASSOCSTR_PROGID, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
+    AssocQueryStringW, SHChangeNotify, ASSOCF_NONE, ASSOCSTR, ASSOCSTR_APPID, ASSOCSTR_PROGID, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
 };
 use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
 use crate::ipc::{self, Request};
-use crate::log;
 use crate::win_ffi::{open_windows_settings, reg_set_string, reg_string};
+use crate::{log, store};
 
 const LINK: &str = "ms-screenclip:";
 /// Windows only shows a hint with this one.
@@ -22,6 +22,10 @@ const ID: &str = "Rewarp.Screenshot";
 const APP: &str = r"Software\Rewarp";
 const APPS: &str = r"Software\RegisteredApplications";
 const CHOICE: &str = "ms-settings:defaultapps?registeredAppUser=Rewarp";
+/// The argument in the shortcut of the snipping tool, and the shortcut's own
+/// name for Windows. Both are in installer/setup.iss too.
+pub const TOOL: &str = "--snipping-tool";
+pub const TOOL_ID: &str = "Rewarp.SnippingTool";
 
 fn command(recorder: &Path) -> String {
     format!("\"{}\" \"%1\"", recorder.display())
@@ -38,6 +42,10 @@ fn is_offered(recorder: &Path) -> bool {
 /// Puts Rewarp on the list in the Windows settings. Only when
 /// the user asks for it. `recorder` is the program Windows is to start.
 fn offer(recorder: &Path) {
+    if store::is_store_app() {
+        // The package says so itself, see tools/store.xml.
+        return;
+    }
     if is_offered(recorder) && reg_string(HKEY_CURRENT_USER, APPS, "Rewarp").is_some() {
         return;
     }
@@ -68,6 +76,9 @@ fn offer(recorder: &Path) {
 
 /// Whether the user chose Rewarp.
 pub fn is_chosen() -> bool {
+    if let Some(family) = store::family() {
+        return current(ASSOCSTR_APPID).is_some_and(|app| app.starts_with(family));
+    }
     current(ASSOCSTR_PROGID).is_some_and(|id| id == ID)
 }
 
@@ -84,38 +95,63 @@ fn current(what: ASSOCSTR) -> Option<String> {
     found.is_ok().then(|| String::from_utf16_lossy(text))
 }
 
+/// What the taskbar knows Rewarp by. A program that gives itself no other name goes by its path.
+pub fn taskbar_id(window: &Path) -> String {
+    store::family().map_or_else(|| window.display().to_string(), |family| format!("{family}!Rewarp"))
+}
+
 /// The page of the Windows settings where the user chooses.
 pub fn open_choice() {
     std::thread::spawn(|| {
         if let Ok(me) = std::env::current_exe() {
             offer(&me.with_file_name(ipc::RECORDER_EXE));
         }
-        open_windows_settings(CHOICE);
+        match store::family() {
+            Some(family) => open_windows_settings(&format!("ms-settings:defaultapps?registeredAUMID={family}!Rewarp")),
+            None => open_windows_settings(CHOICE),
+        }
     });
 }
 
-/// Whether Windows started this program to take a screenshot.
-pub fn is_asked(mut args: impl Iterator<Item = String>) -> bool {
-    args.any(|arg| arg.get(..LINK.len()).is_some_and(|start| start.eq_ignore_ascii_case(LINK)))
+/// What this program was started for, if not as the recorder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wish {
+    /// A screenshot right away, for Windows.
+    Snip,
+    /// The window of the snipping tool, from the Start menu.
+    Tool,
 }
 
-/// Has the recorder open the screenshot bar; starts it if there is none. Any
-/// page on the web can open such a link, so nothing else in it counts.
-pub fn pass_on(mut args: impl Iterator<Item = String>) {
-    if args.any(|arg| arg.to_ascii_lowercase().starts_with(HINT)) {
-        return;
-    }
+pub fn wish(mut args: impl Iterator<Item = String>) -> Option<Wish> {
+    args.find_map(|arg| {
+        let link = arg.get(..LINK.len()).is_some_and(|start| start.eq_ignore_ascii_case(LINK));
+        if arg == TOOL { Some(Wish::Tool) } else { link.then_some(Wish::Snip) }
+    })
+}
+
+/// Whether it only asks for the hint of Windows, which Rewarp does not have.
+pub fn is_hint(mut args: impl Iterator<Item = String>) -> bool {
+    args.any(|arg| arg.to_ascii_lowercase().starts_with(HINT))
+}
+
+/// Has the recorder that runs do it. Any page on the web can open such a link,
+/// so nothing else in it counts.
+pub fn pass_on(wish: Wish) {
+    let request = match wish {
+        Wish::Snip => Request::Screenshot,
+        Wish::Tool => Request::SnippingTool,
+    };
     let ask = || {
         // SAFETY: lets the recorder put its window in front, as we now could.
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-        ipc::send_request(&Request::Screenshot)
+        ipc::send_request(&request)
     };
     if ask().is_ok() {
         return;
     }
     ipc::ensure_daemon_running();
     if let Err(e) = ask() {
-        log::warn("screenshot", &format!("the recorder does not open the screenshot tool: {e}"));
+        log::warn("screenshot", &format!("the recorder does not open the snipping tool: {e}"));
     }
 }
 
@@ -124,19 +160,30 @@ mod tests {
     use super::*;
     use crate::win_ffi::{reg_delete_key, reg_delete_value};
 
-    fn asked(arg: &str) -> bool {
-        is_asked(["--x", arg].map(str::to_owned).into_iter())
+    #[test]
+    fn only_the_link_of_windows_and_the_shortcut_count() {
+        let asked = |arg: &str| wish(["--x", arg].map(str::to_owned).into_iter());
+        for link in ["ms-screenclip:", "MS-ScreenClip:?source=HotKey", "ms-screenclip://capture/image", "ms-screenclip:--snipping-tool"] {
+            assert_eq!(asked(link), Some(Wish::Snip), "{link}");
+        }
+        for other in ["--restart", "ms-screen", "ms-settings:", "größe größe größe", "--snipping"] {
+            assert_eq!(asked(other), None, "{other}");
+        }
+        assert_eq!(asked(TOOL), Some(Wish::Tool));
     }
 
     #[test]
-    fn only_the_link_of_windows_counts() {
-        assert!(asked("ms-screenclip:") && asked("MS-ScreenClip:?source=HotKey") && asked("ms-screenclip://capture/image"));
-        assert!(!asked("--restart") && !asked("ms-screen") && !asked("ms-settings:") && !asked("größe größe größe"));
+    fn the_shortcut_starts_the_tool() {
+        let setup = include_str!("../../installer/setup.iss");
+        let line = setup.lines().find(|line| line.starts_with("Name:") && line.contains(r"\Rewarp Snipping Tool")).unwrap();
+        assert!(line.contains(&format!("Parameters: \"{TOOL}\"")) && line.contains(&format!("AppUserModelID: \"{TOOL_ID}\"")), "{line}");
     }
 
     #[test]
     fn windows_names_an_app() {
         assert_ne!(current(ASSOCSTR_PROGID).as_deref(), Some(""));
+        let app = current(ASSOCSTR_APPID);
+        println!("{app:?}");
         assert!(is_chosen() || current(ASSOCSTR_PROGID).as_deref() != Some(ID));
     }
 

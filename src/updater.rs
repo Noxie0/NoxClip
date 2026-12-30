@@ -14,7 +14,6 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use windows::core::{w, PCWSTR};
-use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -79,6 +78,7 @@ pub fn is_newer_version(remote_tag: &str, current: &str) -> bool {
 pub fn check_latest_release() -> Result<Option<ReleaseInfo>, String> {
     let accept = "Accept: application/vnd.github+json";
     let json = https::get(LATEST_RELEASE_API, accept, Patience { secs: 8, retries: 0 })
+        .inspect_err(|e| log::warn("updater", &format!("looking for updates failed: {e}")))
         .map_err(|_| "Unable to reach GitHub Releases")?;
     let release = parse_release(&json)?;
     Ok(release.filter(|release| is_newer_version(&release.tag, CURRENT_VERSION)))
@@ -110,6 +110,7 @@ impl CheckedInstaller {
     /// be under way that would be lost.
     pub fn start(self) -> Result<(), String> {
         let Self { path, file } = self;
+        log::info("updater", "the update is ready; starting Setup");
         let started = launch(&path, file);
         if let Err(why) = &started {
             log::warn("updater", why);
@@ -475,19 +476,9 @@ fn expected_sha256(
         .ok_or_else(|| "No matching SHA-256 entry in release checksum file".to_owned())
 }
 
-/// SHA-256 in small hexadecimal digits, computed by Windows.
+/// SHA-256 in small hexadecimal digits.
 fn sha256(data: &[u8]) -> Result<String, String> {
-    // The binding panics for lengths that don't fit into 32 bits.
-    if u32::try_from(data.len()).is_err() {
-        return Err("SHA-256: file too large".to_owned());
-    }
-    let mut hash = [0u8; 32];
-    // SAFETY: the algorithm handle is a constant of Windows 10 and later that
-    // needs no opening or closing; both slices are valid for the whole call,
-    // and `hash` has exactly the length of a SHA-256.
-    let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut hash) };
-    status.ok().map_err(|why| format!("SHA-256: {why}"))?;
-    Ok(hash.iter().map(|byte| format!("{byte:02x}")).collect())
+    crate::win_ffi::sha256(data).map(|sum| crate::win_ffi::hex(&sum))
 }
 
 /// The folder this program runs from.

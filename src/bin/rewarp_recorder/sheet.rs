@@ -1,6 +1,7 @@
 //! A small floating window that is drawn by us to the last pixel: round
 //! corners, a soft shadow, and any opacity while it comes and goes.
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use rewarp::canvas::Canvas;
@@ -94,8 +95,21 @@ impl Sheet {
 }
 
 /// A window for sheets: on top, without the keyboard, not in recordings. Its
-/// size comes with the first [`Sheet::show`].
+/// size comes with the first [`Sheet::show`], and it cannot be seen before.
 pub(super) fn open(class: PCWSTR, on_message: WNDPROC) -> windows::core::Result<HWND> {
+    let hwnd = open_plain(class, on_message)?;
+    keep_out(hwnd);
+    Ok(hwnd)
+}
+
+/// Not in recordings from now on.
+pub(super) fn keep_out(hwnd: HWND) {
+    // SAFETY: a window that is gone only gives an error.
+    let _ = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) };
+}
+
+/// The same, but recordings show it.
+pub(super) fn open_plain(class: PCWSTR, on_message: WNDPROC) -> windows::core::Result<HWND> {
     // SAFETY: the class name is constant, and the window procedure lives as
     // long as the program.
     unsafe {
@@ -112,7 +126,6 @@ pub(super) fn open(class: PCWSTR, on_message: WNDPROC) -> windows::core::Result<
         let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
         let hwnd = CreateWindowExW(style, class, windows::core::w!("Rewarp"), WS_POPUP, 0, 0, 1, 1, None, HMENU::default(), instance, None)?;
         leave_taskbar(hwnd);
-        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         Ok(hwnd)
     }
@@ -156,6 +169,8 @@ pub(super) fn run(mut step: impl FnMut() -> bool) {
 pub(super) struct Motion {
     began: Instant,
     leaves: Option<Instant>,
+    /// How much of it was there in the last picture.
+    drawn: Cell<f32>,
 }
 
 const COMES: f32 = 0.24;
@@ -163,7 +178,7 @@ const GOES: f32 = 0.16;
 
 impl Motion {
     pub(super) fn new() -> Self {
-        Self { began: Instant::now(), leaves: None }
+        Self { began: Instant::now(), leaves: None, drawn: Cell::new(f32::NAN) }
     }
 
     pub(super) fn leave(&mut self) {
@@ -174,17 +189,23 @@ impl Motion {
         self.leaves.is_some()
     }
 
-    /// How much of it is there, 0 to 1, and whether that still changes.
-    pub(super) fn now(&self) -> (f32, bool) {
+    fn there(&self) -> f32 {
         let came = (self.began.elapsed().as_secs_f32() / COMES).min(1.0);
-        let there = 1.0 - (1.0 - came).powi(3);
-        match self.leaves {
-            Some(since) => {
-                let gone = (since.elapsed().as_secs_f32() / GOES).min(1.0);
-                (there * (1.0 - gone * gone), gone < 1.0)
-            }
-            None => (there, came < 1.0),
-        }
+        let gone = self.leaves.map_or(0.0, |since| (since.elapsed().as_secs_f32() / GOES).min(1.0));
+        (1.0 - (1.0 - came).powi(3)) * (1.0 - gone * gone)
+    }
+
+    /// How much of it is there in the next picture, 0 to 1.
+    pub(super) fn draw(&self) -> f32 {
+        self.drawn.set(self.there());
+        self.drawn.get()
+    }
+
+    /// Whether another picture is needed. A game that starts can take the time
+    /// of all pictures in between, and the last one has to come all the same:
+    /// else the card stays pale and beside its place.
+    pub(super) fn moves(&self) -> bool {
+        self.there() != self.drawn.get()
     }
 
     pub(super) fn is_gone(&self) -> bool {
@@ -212,5 +233,20 @@ mod tests {
         assert_eq!(at(0, 0)[3], 0);
         // Colours are never stronger than their opacity.
         assert!(pixels.chunks_exact(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
+    }
+
+    #[test]
+    fn it_arrives_however_few_pictures_there_were() {
+        let mut motion = Motion::new();
+        assert!(motion.moves() && motion.draw() < 1.0, "nothing was drawn yet");
+        // The PC was busy for all of the way.
+        motion.began -= Duration::from_secs(1);
+        assert!(motion.moves());
+        assert_eq!((motion.draw(), motion.moves()), (1.0, false));
+        motion.leave();
+        assert!(!motion.is_gone());
+        motion.leaves = motion.leaves.map(|since| since - Duration::from_secs(1));
+        assert!(motion.moves() && motion.is_gone());
+        assert_eq!((motion.draw(), motion.moves()), (0.0, false));
     }
 }

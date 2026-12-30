@@ -28,6 +28,7 @@ $folder = "$env:LOCALAPPDATA\Programs\Rewarp"
 $settings = "$env:APPDATA\Rewarp"
 $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Rewarp.lnk'
 $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Rewarp\Rewarp.lnk'
+$snipping = Join-Path ([Environment]::GetFolderPath('Programs')) 'Rewarp\Rewarp Snipping Tool.lnk'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $appKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Rewarp_is1'
 
@@ -81,6 +82,7 @@ foreach ($name in 'Rewarp.exe', 'Rewarp-Recorder.exe') {
 }
 Confirm-That 'a desktop shortcut' (Test-Path $desktop)
 Confirm-That 'a Start menu shortcut' (Test-Path $startMenu)
+Confirm-That 'one for the snipping tool' (Test-Path $snipping)
 Confirm-That 'starts with Windows' ((Get-StartEntry) -eq "`"$folder\Rewarp-Recorder.exe`"")
 Confirm-That 'is in the list of apps' ((Get-ItemProperty $appKey).InstallLocation -eq "$folder\")
 Confirm-That 'the recorder runs' (Wait-Until { Get-Recorder })
@@ -88,13 +90,14 @@ Confirm-That 'the recorder has its folder' (Wait-Until { Test-Path $settings })
 Confirm-That 'the recorder follows links to folders' (Test-FollowsLinks (Get-Recorder))
 
 Write-Host 'Updating while it runs, without the shortcut and the start with Windows'
-Remove-Item $desktop
+Remove-Item $desktop, $snipping
 Remove-ItemProperty $runKey RewarpCaptureDaemon
 $before = (Get-Recorder).Id
 Confirm-That 'Setup ends well' ((Invoke-Program $setup "/SILENT /SUPPRESSMSGBOXES /NOCANCEL --dir `"$folder`"") -eq 0)
 Confirm-That 'a new recorder runs' (Wait-Until { $now = Get-Recorder; $now -and $now.Id -ne $before })
 Confirm-That 'the desktop shortcut stays away' (-not (Test-Path $desktop))
 Confirm-That 'the Start menu shortcut stays' (Test-Path $startMenu)
+Confirm-That 'the one for the snipping tool stays away' (-not (Test-Path $snipping))
 Confirm-That 'still does not start with Windows' (-not (Get-StartEntry))
 
 # The window of Rewarp is only just opening here and can't be asked to close yet.
@@ -136,6 +139,10 @@ Confirm-That 'Setup ends well' ((Invoke-Program $setup "/SILENT /SUPPRESSMSGBOXE
 Confirm-That 'the app is there again' (Test-Path "$portable\Rewarp.exe")
 Confirm-That 'nothing else was installed' (-not ((Test-Path $folder) -or (Test-Path $appKey)))
 
+# GitHub's PCs have no graphics card, so no window can open there.
+Write-Host 'Problems in the log of Rewarp:'
+Get-Content "$settings\logs\rewarp.log", "$portable\logs\rewarp.log" -ErrorAction SilentlyContinue |
+    Where-Object { $_ -match ' (WARN|ERROR) ' } | Select-Object -Last 20 | ForEach-Object { Write-Host "    $_" }
 if ($script:wrong) { Write-Host "$script:wrong of these are wrong." -ForegroundColor Red; Stop-Test 1 }
 Write-Host 'Setup works.' -ForegroundColor Green
 Stop-Test 0

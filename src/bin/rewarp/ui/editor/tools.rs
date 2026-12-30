@@ -42,6 +42,7 @@ fn edit(ui: &mut Ui, e: &mut Editor) {
         e.trim(false);
     }
     if parts::tool(ui, icons::TRASH, "Delete (Del)", can_delete).clicked() {
+        crate::ui::second_click::once(ui.ctx());
         e.delete();
     }
 }

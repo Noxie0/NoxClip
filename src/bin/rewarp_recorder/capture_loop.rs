@@ -5,6 +5,9 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 
 use super::*;
 
+#[cfg(test)]
+mod size_test;
+
 /// Set when a recording starts; the capture loop forwards it to the encoder.
 pub(super) static FORCE_IDR_REQUEST: AtomicBool = AtomicBool::new(false);
 
@@ -152,15 +155,11 @@ impl Live {
     }
 }
 
-fn nearly(a: (u32, u32), b: (u32, u32)) -> bool {
-    a.0.abs_diff(b.0) <= 16 && a.1.abs_diff(b.1) <= 16
-}
-
 /// Everything the capture pipeline is opened for. Another one needs a new one.
 #[derive(PartialEq)]
 struct OpenedFor {
     resolution: rewarp::config::Resolution,
-    fps: rewarp::config::FrameRate,
+    fps: u32,
     codec: VideoCodec,
     rate: (rewarp::config::RateControl, u32, u32, u32),
     /// The card can change by itself: laptops switch one off and on.
@@ -183,7 +182,7 @@ impl OpenedFor {
         let cfg = &live.cfg;
         Self {
             resolution: cfg.video.resolution,
-            fps: cfg.video.fps,
+            fps: cfg.video.fps.as_u32(),
             codec: cfg.video.codec,
             rate: (cfg.video.rate_control, cfg.video.quality, cfg.video.mbps, cfg.video.max_mbps),
             card: live.hardware.gpu.name.clone(),
@@ -208,6 +207,29 @@ const LOOK_FOR_SCREEN: Duration = Duration::from_secs(1);
 /// case one was missed.
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 const RETRY: Duration = Duration::from_secs(2);
+/// The game watch notices a closed game sooner than this, and only then it is
+/// known what to record instead. Until then the capture stays as it is.
+const WINDOW_GONE: Duration = Duration::from_secs(2);
+
+/// Since when the recorded window is gone.
+#[derive(Default)]
+struct Gone(Option<Instant>);
+
+impl Gone {
+    /// Whether a window that is gone still counts as there.
+    /// `was_there`: the capture runs and was opened for it.
+    fn just_now(&mut self, was_there: bool, is_there: bool, now: Instant) -> bool {
+        if is_there || !was_there {
+            self.0 = None;
+            return false;
+        }
+        now.duration_since(*self.0.get_or_insert(now)) < WINDOW_GONE
+    }
+}
+
+fn size_of(pipeline: &GpuCapturePipeline) -> (u32, u32) {
+    (pipeline.width, pipeline.height)
+}
 
 struct Capture {
     core: Arc<Mutex<DaemonCore>>,
@@ -228,6 +250,9 @@ struct Capture {
     /// The chosen card cannot copy the screen of this game, so this one, which
     /// shows it, records.
     screens_card: Option<HardwareInfo>,
+    gone: Gone,
+    /// The size the running recording has.
+    recorded_size: Option<(u32, u32)>,
     /// Size of the video, also while the pipeline is opened anew.
     dims: (u32, u32),
     /// Length and memory of the replay buffer.
@@ -263,7 +288,13 @@ pub(super) fn run_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &Arc<AtomicB
     let audio_thread = thread::spawn({
         let (core, stop, packets, over) = (core.clone(), stop.clone(), packets.clone(), over.0.clone());
         let stop = move || stop.load(Ordering::Acquire) || over.load(Ordering::Acquire);
-        move || run_audio_capture_loop(&core, &stop, &packets)
+        move || {
+            // After a crash in a sound driver the footage would be silent.
+            while !stop() && catching(|| Ok(run_audio_capture_loop(&core, &stop, &packets))).is_err() {
+                rewarp::log::warn("audio", "the sound capture had a problem and starts again");
+                thread::sleep(Duration::from_secs(1));
+            }
+        }
     });
 
     let overflow_thread = thread::spawn({
@@ -271,27 +302,13 @@ pub(super) fn run_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &Arc<AtomicB
         move || run_overflow(&core, &sink, || stop.load(Ordering::Acquire) || over.load(Ordering::Acquire))
     });
 
-    let _timer = rewarp::win_ffi::TimerPeriodGuard::acquire_1ms();
-    let mut capture = Capture {
-        core: core.clone(),
-        sink,
-        packets,
-        pipeline: None,
-        opened_for: None,
-        screen: None,
-        failed_at: None,
-        retry_after: RETRY,
-        resized_to: None,
-        resized_at: None,
-        screens_card: None,
-        dims: (0, 0),
-        buffer: None,
-        last_video: Instant::now(),
-        stall_limit: STALLED,
-        pace: Pacer::new(60),
-    };
+    // Windows' fast clock costs power, so only while there is something to capture.
+    let mut fast_clock = None;
+    let mut capture = Capture::new(core.clone(), sink, packets);
     let mut live: Option<Live> = None;
-    while !stop.load(Ordering::Acquire) {
+    // Without the thread that keeps the packets nothing would be recorded: the
+    // capture ends then and is started again.
+    while !stop.load(Ordering::Acquire) && !sink_thread.is_finished() {
         // The encoder is being measured, and has to be free for that.
         let measuring = PROBE_ACTIVE.load(Ordering::Acquire);
         if measuring {
@@ -307,13 +324,16 @@ pub(super) fn run_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &Arc<AtomicB
         match &live {
             None => thread::sleep(Duration::from_millis(50)),
             Some(live) if !live.capturing => {
+                fast_clock = None;
                 let expires = capture.rest(live).unwrap_or(LOOK_AGAIN);
                 VIDEO_CHANGE.wait(Some(expires.min(LOOK_AGAIN)));
             }
             Some(live) => {
+                fast_clock.get_or_insert_with(rewarp::win_ffi::TimerPeriodGuard::acquire_1ms);
                 if refreshed {
                     capture.fit_buffer(&live.cfg);
                 }
+                rewarp::capture::lap("the settings");
                 capture.tick(live);
             }
         }
@@ -327,9 +347,33 @@ pub(super) fn run_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &Arc<AtomicB
 }
 
 impl Capture {
+    fn new(core: Core, sink: Arc<Mutex<PacketSink>>, packets: SyncSender<SinkMsg>) -> Self {
+        Self {
+            core,
+            sink,
+            packets,
+            pipeline: None,
+            opened_for: None,
+            screen: None,
+            failed_at: None,
+            retry_after: RETRY,
+            resized_to: None,
+            resized_at: None,
+            screens_card: None,
+            gone: Gone::default(),
+            recorded_size: None,
+            dims: (0, 0),
+            buffer: None,
+            last_video: Instant::now(),
+            stall_limit: STALLED,
+            pace: Pacer::new(60),
+        }
+    }
+
     /// Nothing to capture. Footage of a game that was closed can be saved for
     /// a while.
     fn rest(&mut self, live: &Live) -> Option<Duration> {
+        self.follow_recording(live);
         let stopped = self.pipeline.take().is_some();
         if stopped {
             self.pace.restart();
@@ -350,6 +394,14 @@ impl Capture {
         remaining.map(|ticks| Duration::from_nanos((ticks as u64).saturating_mul(100)))
     }
 
+    /// The next recording has a size of its own. One that waits for its game
+    /// to come back goes on with the one it has.
+    fn follow_recording(&mut self, live: &Live) {
+        if !live.recording {
+            self.recorded_size = None;
+        }
+    }
+
     /// Gives the replay buffer the length that is set (a game can have its
     /// own) and the memory for it.
     fn fit_buffer(&mut self, cfg: &AppConfig) {
@@ -364,24 +416,33 @@ impl Capture {
 
     /// One frame.
     fn tick(&mut self, live: &Live) {
-        let wanted = OpenedFor::new(live, self.screen_of(live));
-        let changed = self.opened_for.as_ref() != Some(&wanted);
+        let mut wanted = OpenedFor::new(live, self.screen_of(live));
         let works = self.pipeline.as_ref().is_some_and(GpuCapturePipeline::has_hardware_encoder);
+        let had = self.opened_for.as_ref().filter(|had| works && had.window == wanted.window);
+        let was_there = had.is_some_and(|had| had.window_is_there);
+        wanted.window_is_there |= self.gone.just_now(was_there, wanted.window_is_there, Instant::now());
+        let changed = self.opened_for.as_ref() != Some(&wanted);
+        self.follow_recording(live);
         let retry = !works && self.failed_at.is_none_or(|t| t.elapsed() >= self.retry_after);
         if changed {
-            self.resized_to = None;
             self.screens_card = None;
             self.retry_after = RETRY;
         }
         if changed || retry {
+            self.resized_to = None;
             self.open(live, None);
             self.opened_for = Some(wanted);
+        }
+        if live.recording && self.recorded_size.is_none() {
+            self.recorded_size = self.pipeline.as_ref().map(size_of);
         }
         self.encode_frame();
         self.follow_size(live);
         self.restart_if_stalled();
         self.pace.set_fps(self.pipeline.as_ref().map_or(live.cfg.video.fps.as_u32(), |p| p.fps));
+        rewarp::capture::lap("the recorder");
         self.pace.wait();
+        rewarp::capture::lap("the clock");
     }
 
     /// The screen that is recorded, if it is not a window. Looked up once a
@@ -436,9 +497,13 @@ impl Capture {
             return;
         }
         let size = pipeline.reinit_dims;
-        // Another size begins another file. For a few pixels, as when a window
-        // gets or loses its frame, that waits until the recording is over.
-        if live.recording && pipeline.other_card.is_none() && size.is_some_and(|size| nearly((pipeline.width, pipeline.height), size)) {
+        // Without its window the size of the screen would count. The game may
+        // open another one.
+        if live.window.is_some_and(|hwnd| !is_window_alive(hwnd)) {
+            return;
+        }
+        // Waits until the recording is over.
+        if pipeline.other_card.is_none() && size.is_some() && self.recorded_size.is_some() && pipeline.suits_recording() {
             return;
         }
         if let Some(card) = pipeline.other_card.take() {
@@ -461,7 +526,9 @@ impl Capture {
     fn restart_if_stalled(&mut self) {
         let encodes = self.pipeline.as_ref().is_some_and(|p| p.has_hardware_encoder());
         if encodes && self.last_video.elapsed() >= self.stall_limit {
-            rewarp::log::warn("capture", &format!("no video for {} s; restarting capture", self.stall_limit.as_secs()));
+            let lost = self.pipeline.as_ref().and_then(GpuCapturePipeline::lost_card);
+            let why = lost.map_or(String::new(), |e| format!(" (the graphics driver stopped: {e})"));
+            rewarp::log::warn("capture", &format!("no video for {} s; restarting capture{why}", self.stall_limit.as_secs()));
             self.pipeline = None;
             self.failed_at = None;
             self.last_video = Instant::now();
@@ -477,12 +544,16 @@ impl Capture {
         let source = Source {
             window: live.window,
             size_hint: size,
+            recorded_size: self.recorded_size,
             area: live.area.as_ref().map(|area| area.rect),
             ..Source::default()
         };
         let own = self.screens_card.as_mut().map(|card| (config_for_card(&live.cfg, card), card));
         let (cfg, hardware) = own.as_ref().map_or((&live.cfg, &live.hardware), |(cfg, card)| (cfg, &**card));
         self.pipeline = GpuCapturePipeline::open(cfg, hardware, source);
+        if let (Some(size), Some(pipeline)) = (&mut self.recorded_size, &self.pipeline) {
+            *size = size_of(pipeline);
+        }
         let cfg = cfg.clone();
         let encodes = self.pipeline.as_ref().is_some_and(GpuCapturePipeline::has_hardware_encoder);
         self.failed_at = (!encodes).then(Instant::now);
@@ -528,5 +599,27 @@ impl Capture {
             g.capture_codec = Some(codec);
             news.into_iter().for_each(|n| g.push_event(n));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_that_just_closed_changes_nothing_yet() {
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        let mut gone = Gone::default();
+        assert!(!gone.just_now(true, true, start), "it is there");
+        assert!(gone.just_now(true, false, after(10)));
+        assert!(gone.just_now(true, false, after(1900)));
+        assert!(!gone.just_now(true, false, after(2010)), "nobody noticed: go on without it");
+        // The next one gets the same time.
+        assert!(!gone.just_now(false, false, after(2020)));
+        assert!(gone.just_now(true, false, after(5000)));
+        assert!(gone.just_now(true, false, after(6900)));
+        // Not one that was gone before the capture started.
+        assert!(!gone.just_now(false, false, after(7000)));
     }
 }

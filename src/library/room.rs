@@ -38,7 +38,6 @@ impl StorageWarning {
         }
     }
 
-    /// In English, for `i18n`.
     pub fn title(self) -> &'static str {
         match self {
             Self::NoDrive => "Clips drive not found",
@@ -48,7 +47,6 @@ impl StorageWarning {
         }
     }
 
-    /// In English, for `i18n`.
     pub fn advice(self) -> &'static str {
         match self {
             Self::NoDrive => "Connect it again, or choose another clips folder.",

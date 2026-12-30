@@ -6,7 +6,7 @@ mod names;
 mod processes;
 
 pub use apps::*;
-pub use names::normalize_game_entry;
+pub use names::{is_our_name, normalize_game_entry};
 pub use processes::*;
 
 use std::collections::HashMap;
@@ -27,9 +27,9 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindow, IsWindowVisible,
-    EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-    WS_EX_TOOLWINDOW,
+    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
+    EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GWL_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    WS_CAPTION, WS_EX_TOOLWINDOW,
 };
 
 use crate::win_ffi::{monitor_rect, window_pid};
@@ -153,22 +153,26 @@ fn class_of(hwnd: HWND) -> String {
     text(&class, len)
 }
 
+/// As one line, because it can get into the log and onto the screen.
 fn text(buffer: &[u16], len: i32) -> String {
     let len = usize::try_from(len).unwrap_or(0).min(buffer.len());
-    String::from_utf16_lossy(&buffer[..len]).trim().to_owned()
+    let text = String::from_utf16_lossy(&buffer[..len]);
+    text.replace(char::is_control, " ").trim().to_owned()
 }
 
 /// Visible and at least as big as its screen. Where it sits does not matter:
-/// some games are a few pixels off.
+/// some games are a few pixels off. An app that is only maximised does not
+/// count, also where no taskbar takes a part of the screen.
 fn fills_its_screen(hwnd: HWND) -> bool {
     let mut window = RECT::default();
     // SAFETY: these calls accept any handle value; `window` outlives them.
-    let shown = unsafe {
-        IsWindowVisible(hwnd).as_bool()
+    let (shown, maximized) = unsafe {
+        let shown = IsWindowVisible(hwnd).as_bool()
             && !IsIconic(hwnd).as_bool()
-            && GetWindowRect(hwnd, &mut window).is_ok()
+            && GetWindowRect(hwnd, &mut window).is_ok();
+        (shown, IsZoomed(hwnd).as_bool())
     };
-    if !shown {
+    if !shown || maximized && has_title_bar(hwnd.0 as isize) {
         return false;
     }
     monitor_size_of(hwnd.0 as isize).is_some_and(|(width, height)| {
@@ -206,6 +210,33 @@ pub fn detect_foreground_game(custom: &[String], ignored: &[String]) -> Option<D
         return None;
     }
     Window::read(hwnd).as_game(custom, ignored, true)
+}
+
+/// The window in front, whatever it is; 0 for none.
+pub fn window_in_front() -> isize {
+    // SAFETY: takes nothing; may return no window.
+    unsafe { GetForegroundWindow() }.0 as isize
+}
+
+/// A window for the log: why was it not taken for a game? Without its title, in
+/// which anything can stand.
+pub fn describe_window(hwnd: isize) -> String {
+    let window = Window::read(HWND(hwnd as *mut c_void));
+    let program = shown_pid(hwnd).and_then(resolve_pid_exe_name);
+    format!(
+        "{} ({}, window class {})",
+        program.as_deref().unwrap_or("an unknown program"),
+        if window.fullscreen { "full screen" } else { "in a window" },
+        window.class,
+    )
+}
+
+/// Whether a program of somebody else fills its screen. The desktop does too,
+/// but is none.
+pub fn is_full_screen_program(hwnd: isize) -> bool {
+    let window = HWND(hwnd as *mut c_void);
+    let is_program = |exe: String| !names::is_ours(&exe) && !names::is_desktop(&class_of(window));
+    fills_its_screen(window) && shown_pid(hwnd).and_then(resolve_pid_exe_name).is_some_and(is_program)
 }
 
 /// All open games, each name once.
@@ -246,6 +277,13 @@ pub fn is_window_alive(hwnd: isize) -> bool {
     unsafe { IsWindow(HWND(hwnd as *mut c_void)) }.as_bool()
 }
 
+/// Not a game that fills the screen.
+pub fn has_title_bar(hwnd: isize) -> bool {
+    // SAFETY: only reads; a window that is gone has no style.
+    let style = unsafe { GetWindowLongPtrW(HWND(hwnd as *mut c_void), GWL_STYLE) } as u32;
+    style & WS_CAPTION.0 == WS_CAPTION.0
+}
+
 /// The screen a window is mostly on, or the nearest one.
 pub fn monitor_for_hwnd(hwnd: isize) -> Option<HMONITOR> {
     if !is_window_alive(hwnd) {
@@ -274,6 +312,13 @@ mod tests {
 
     fn chosen(pinned: Option<&str>, front: Option<&DetectedGame>, running: &[DetectedGame]) -> Option<isize> {
         choose_capture_game(pinned, front.cloned(), running).map(|g| g.hwnd)
+    }
+
+    #[test]
+    fn a_title_is_one_line() {
+        let title: Vec<u16> = " Letter\r\nto\tAlice\n".encode_utf16().collect();
+        assert_eq!(text(&title, title.len() as i32), "Letter  to Alice");
+        assert_eq!((text(&title, 3), text(&title, 999).len(), text(&title, -1)), ("Le".into(), 16, String::new()));
     }
 
     #[test]

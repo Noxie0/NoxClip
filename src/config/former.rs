@@ -53,7 +53,6 @@ const PLACES: &[(&str, &str)] = &[
 
     ("compress_mb", "sharing.mb"), ("compress_height", "sharing.height"), ("compress_fps", "sharing.fps"),
 
-    ("language", "app.language"),
     ("close_ui_on_game_launch", "app.close_for_games"), ("onboarding_completed", "app.welcomed"),
     ("suppress_recording_close_prompt", "app.close_without_notice"), ("autoplay_clips", "app.autoplay"),
     ("ui_sounds", "app.sounds"), ("ui_sound_volume", "app.sound_volume"), ("sounds_off", "app.sounds_off"),
@@ -131,7 +130,9 @@ mod tests {
     }
 
     /// Settings there never was an old key for.
-    const NEW: [&str; 33] = [
+    const NEW: [&str; 43] = [
+        "replay.kept_off", "replay.remind", "replay.say_switched",
+        "cloud.address", "cloud.region", "cloud.bucket", "cloud.key_id", "cloud.folder", "cloud.public_address", "cloud.new_clips_from",
         "sound.game", "sound.rest_volume", "sound.third.app", "sound.third.on", "sound.third.volume", "sound.fourth.app", "sound.fourth.on", "sound.fourth.volume",
         "app.own_sounds", "limits.cpu_percent", "limits.editing_mb", "limits.replay_mb",
         "library.by_game", "screenshots.bar", "screenshots.card", "screenshots.card_secs", "screenshots.copy", "screenshots.edit",

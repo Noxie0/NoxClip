@@ -12,7 +12,7 @@ mod tests;
 pub(crate) use data::SECOND;
 pub use data::{EncodedPacket, PacketData, PacketTrack, StreamFormat};
 pub use overflow::Overflow;
-pub(crate) use parts::ROUNDING;
+pub(crate) use parts::{is_pause, same_setup, ROUNDING};
 pub use parts::{useful_parts, Footage, FootagePart, Gaps};
 
 use std::collections::VecDeque;

@@ -37,13 +37,9 @@ pub(super) fn trim(core: &Core, edit: &TrimEdit) -> Answer {
         track_volumes: &edit.track_volumes,
         cancel: None,
     };
-    let (meta, kept) = edit_mp4_with_segments(&from, &to, &spec).map_err(|e| {
-        rewarp::log::warn("trim", &format!("failed: {e}"));
-        if to != from {
-            let _ = std::fs::remove_file(&to);
-        }
-        e
-    })?;
+    // After an error there is no new file: one of that name is somebody else's.
+    let edited = edit_mp4_with_segments(&from, &to, &spec);
+    let (meta, kept) = edited.inspect_err(|e| rewarp::log::warn("trim", &format!("failed: {e}")))?;
     let marks = kept_bookmarks(&kept, &source.marks);
 
     if edit.overwrite {
@@ -84,21 +80,26 @@ pub(super) fn trim(core: &Core, edit: &TrimEdit) -> Answer {
     let _ = g.library.set_bookmarks(clip.id, &marks);
     g.clips_dirty = true;
     g.push_event(format!("Exported edited clip: {}", clip.title));
-    done(&mut g, format!("Saved {}", clip.title))
+    // Without its name, which can sound like an error.
+    done(&mut g, "Saved as a new clip".to_owned())
 }
 
-/// Where the edited file goes. Edits are always MP4, so a changed MKV gets a
-/// new file too.
+/// Where the edited file goes: over its clip, or to a name nothing has. Edits
+/// are always MP4, so a changed MKV gets a new file too.
 fn target(from: &Path, overwrite: bool, suffix: &str, now: i64) -> PathBuf {
     let stem = from.file_stem().and_then(|s| s.to_str()).unwrap_or("clip");
+    let free = |start: String| {
+        let mut names = (now..).map(|n| from.with_file_name(format!("{start}_{n}.mp4")));
+        names.find(|path| !path.exists()).expect("a free number")
+    };
     if !overwrite {
-        return from.with_file_name(format!("{stem}_{suffix}_{now}.mp4"));
+        return free(format!("{stem}_{suffix}"));
     }
     if !from.extension().is_some_and(|e| e.eq_ignore_ascii_case("mkv")) {
         return from.to_path_buf();
     }
     let same_name = from.with_extension("mp4");
-    if same_name.exists() { from.with_file_name(format!("{stem}_{now}.mp4")) } else { same_name }
+    if same_name.exists() { free(stem.to_owned()) } else { same_name }
 }
 
 /// Enters a file of the editor into the library, in the folder of its source.

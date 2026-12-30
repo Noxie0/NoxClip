@@ -64,7 +64,10 @@ pub(super) fn poll(state: &mut RewarpUiState, now: f64) {
             state.banner = Some((format!("{} {name}", tr_ui(NOT_ADDED)), now + 4.0));
         }
         Err(e) if e == CANCELLED => state.banner = Some(("Stopped".to_owned(), now)),
-        Err(e) => state.banner = Some((format!("Could not save the edit: {e}"), now)),
+        Err(e) => {
+            rewarp::log::warn("editor", &format!("not saved: {e}"));
+            state.banner = Some((format!("Could not save the edit: {e}"), now));
+        }
     }
 }
 

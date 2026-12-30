@@ -167,9 +167,14 @@ fn stem(p: &std::path::Path) -> String {
 impl Editor {
     /// A new edit of a clip.
     fn new(ctx: &egui::Context, clip: &ClipRecord) -> Self {
+        Self::of(ctx, clip, Project::new(media_of(clip, &clip_name(clip))))
+    }
+
+    /// A new edit that begins with this.
+    fn of(ctx: &egui::Context, clip: &ClipRecord, project: Project) -> Self {
         let auto = rewarp::library::is_auto_title(&clip.title, &clip.game);
         let name = if auto { String::new() } else { clip_name(clip) };
-        Self::open(ctx, drafts::new_id(), clip, name, Project::new(media_of(clip, &clip_name(clip))), None)
+        Self::open(ctx, drafts::new_id(), clip, name, project, None)
     }
 
     fn open(ctx: &egui::Context, id: String, clip: &ClipRecord, name: String, project: Project, note: Option<&'static str>) -> Self {
@@ -505,7 +510,10 @@ impl Editor {
                     self.h.settle();
                     self.sel = Some(id);
                 }
-                Err(e) => state.banner = Some((format!("Could not add the file: {e}"), now)),
+                Err(e) => {
+                    rewarp::log::warn("editor", &format!("file not added: {e}"));
+                    state.banner = Some((format!("Could not add the file: {e}"), now));
+                }
             }
         }
     }
@@ -588,6 +596,27 @@ pub(crate) fn keep_draft(state: &RewarpUiState) {
 /// Opens the editor with a new edit of a clip.
 pub(crate) fn open(ctx: &egui::Context, state: &mut RewarpUiState, clip: &ClipRecord) {
     show(state, Editor::new(ctx, clip));
+}
+
+/// Goes on with the clip in the viewer as it was trimmed there, and without
+/// the sounds that were switched off.
+pub(crate) fn go_on_with(ctx: &egui::Context, state: &mut RewarpUiState, clip: &ClipRecord) {
+    let media = media_of(clip, &clip_name(clip));
+    let kept = (f64::from(state.viewer.trim.from), f64::from(state.viewer.trim.to));
+    let mut project = Project::of_stretches(vec![(media.clone(), vec![kept])]).unwrap_or_else(|| Project::new(media));
+    if let Some(part) = project.parts.first_mut() {
+        state.viewer.muted_tracks.iter().for_each(|track| part.set_sound(*track, Some(0.0)));
+    }
+    let mut e = Editor::of(ctx, clip, project);
+    // That is work already.
+    e.saved_rev = 0;
+    show(state, e);
+}
+
+/// What is on the timeline.
+#[cfg(test)]
+pub(super) fn parts_of(state: &RewarpUiState) -> Vec<Part> {
+    state.editor.as_ref().map(|e| e.h.now().parts.clone()).unwrap_or_default()
 }
 
 fn show(state: &mut RewarpUiState, e: Editor) {
@@ -726,7 +755,6 @@ pub(super) fn render(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) -
         }
     }
     if close {
-        ctx.data_mut(|d| d.remove::<f32>(Id::new(super::toast::CLEAR_BOTTOM)));
         // Its threads and files are let go of in the background.
         std::thread::spawn(move || drop(e));
     } else {
@@ -792,8 +820,7 @@ fn layout(ui: &mut Ui, e: &mut Editor, state: &mut RewarpUiState, all: Rect) -> 
     let mark = Rect::from_center_size(grip.center(), egui::Vec2::new(44.0 + 52.0 * near, 4.0));
     ui.painter().rect_filled(mark, Rounding::same(2.0), crate::ui::pages::widgets::lerp(color::GREY_BUTTON_HOVER, color::TEXT, near));
     // Messages sit over the video, above the play buttons.
-    ui.data_mut(|d| d.insert_temp(Id::new(super::toast::MIDDLE_X), middle.center().x));
-    ui.data_mut(|d| d.insert_temp(Id::new(super::toast::CLEAR_BOTTOM), y1 - GAP));
+    super::toast::keep_to(ui.ctx(), super::toast::Place { middle: middle.center().x, bottom: y1 - GAP, gap: Rect::NOTHING });
     close
 }
 
@@ -802,22 +829,6 @@ fn child(ui: &mut Ui, r: Rect) -> Ui {
     let mut c = ui.new_child(egui::UiBuilder::new().max_rect(r));
     c.set_clip_rect(r.intersect(ui.clip_rect()));
     c
-}
-
-/// Free space that moves the window.
-pub(in crate::ui) fn drag_window(ui: &mut Ui, state: &mut RewarpUiState, r: Rect) {
-    if r.width() < 4.0 {
-        return;
-    }
-    let resp = ui.interact(r, Id::new("editor_drag"), Sense::click_and_drag());
-    if resp.drag_started_by(egui::PointerButton::Primary) {
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-    }
-    if resp.double_clicked() {
-        let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-        state.frame.want_maximized = Some(!max);
-        ui.ctx().request_repaint();
-    }
 }
 
 /// "0:07.4"

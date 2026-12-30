@@ -46,7 +46,7 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
     new.speed.measured_on = g.config.speed.measured_on.clone();
     new.speed.h264_at_120 = g.config.speed.h264_at_120;
     // Both have a request of their own; a hotkey may have changed them just now.
-    new.replay.on = g.config.replay.on;
+    new.replay.switch_like(&g.config.replay);
     new.sound.mic.on = g.config.sound.mic.on;
     let same_card = other_card.is_none();
     if let Some(mut found) = other_card {
@@ -72,12 +72,13 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
     let desktop_only = is.desktop && was.follow_games && !is.follow_games;
     let games_first = is.follow_games && !was.follow_games && g.active_game.is_some();
     let no_desktop = !is.desktop && was.desktop;
+    g.desktop_after_recording &= !no_desktop;
     if records_desktop && (no_desktop || games_first) {
         g.manual_source = None;
         g.game_since = std::time::Instant::now();
     } else if !records_desktop && (desktop_only || desktop_now && !(is.follow_games && g.active_game.is_some())) {
         g.manual_source = Some("Desktop".to_owned());
-        new.replay.on = true;
+        new.replay.switch(true);
     }
 
     let mut live = effective_config(&new, g.profile_game.as_deref(), &g.hardware);
@@ -122,10 +123,13 @@ pub(super) fn update(core: &Core, mut new: AppConfig) -> Answer {
     let limit = |c: &AppConfig| (c.library.limit_gb, c.library.delete_oldest);
     if other_folder || limit(&old) != limit(&new) {
         let core = core.clone();
-        thread::spawn(move || enforce_quota(&core, None));
+        thread::spawn(move || enforce_quota(&core, &[]));
     }
     if hotkeys(&old) != hotkeys(&new) {
         post_to_tray(WM_REBIND_HOTKEYS);
+    }
+    if old.screenshots.bar != new.screenshots.bar {
+        snip::restyle(new.screenshots.bar);
     }
     done(&mut *lock(core)?, lowered.unwrap_or_else(|| "Settings applied".to_owned()))
 }
@@ -152,17 +156,14 @@ pub(super) fn measure_encoder(core: &Core) -> Answer {
     };
     let measured = pause_capture_and_probe(&mut hardware, &mut config);
     let mut g = lock(core)?;
-    let recording = if measured { apply_encode_budget(&mut g, hardware) } else { None };
     let message = if measured {
+        apply_encode_budget(&mut g, hardware);
         let speed = g.hardware.pixels_per_sec as f64 / 1_000_000.0;
         format!("Encoder check: ~{speed:.0} Mpix/s ({})", g.hardware.gpu.name)
     } else {
         "Encoder check could not capture the desktop — try again while it is visible".to_owned()
     };
-    let answer = done(&mut g, message);
-    drop(g);
-    finish_recording(core, recording);
-    answer
+    done(&mut g, message)
 }
 
 #[cfg(test)]

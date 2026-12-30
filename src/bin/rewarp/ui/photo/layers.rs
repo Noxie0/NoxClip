@@ -342,6 +342,7 @@ fn row(ui: &mut Ui, e: &mut PhotoEditor, line: Line, sheet: &Sheet) -> Option<Wi
     }
     let bin = over && lift == 0.0 && !(only && empty) && button(ui, "bin", r.right() - 18.0, icons::TRASH, color::TEXT_DIM, "Remove");
     if bin {
+        crate::ui::second_click::once(ui.ctx());
         return Some(Wish::Remove(sheet.id));
     }
     if eye {

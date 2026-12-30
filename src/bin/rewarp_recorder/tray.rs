@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
+use std::time::Duration;
 
 use rewarp::app_icon::render_icon_rgba;
 use rewarp::log;
@@ -19,12 +20,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetMessageW, KillTimer, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     SetTimer, TranslateMessage, HICON, IDI_APPLICATION, MSG, MSGFLT_ALLOW, SW_SHOWNORMAL, WINDOW_EX_STYLE,
-    WM_APP, WM_CLOSE, WM_DESTROY, WM_DRAWITEM, WM_HOTKEY, WM_LBUTTONUP, WM_MEASUREITEM,
+    WM_APP, WM_CLOSE, WM_DESTROY, WM_DRAWITEM, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONUP, WM_MEASUREITEM,
     WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
 };
 
 use super::core::{hold, Core, DaemonCore};
 use super::hotkeys::{self, WM_GAME_HOTKEYS, WM_REBIND_HOTKEYS, WM_RETRY_HOTKEYS};
+use super::lifecycle::finish_saves;
 use super::menu::{self, Action};
 use super::recording::toggle_recording;
 use super::saving::trigger_save_clip;
@@ -36,6 +38,9 @@ const ICON_SIZE: u32 = 64;
 /// The timer that tries again to add the icon.
 const ICON_TIMER: usize = 1;
 const ICON_AGAIN_MS: u32 = 5000;
+
+/// Windows itself ends a program that takes 5 s.
+const SESSION_ENDS_WITHIN: Duration = Duration::from_secs(4);
 
 /// For the window procedure, which gets no data of ours.
 pub(super) static TRAY_CORE: OnceLock<Arc<Mutex<DaemonCore>>> = OnceLock::new();
@@ -245,6 +250,13 @@ unsafe extern "system" fn on_message(
                     } else {
                         hotkeys::retry_taken_hotkeys(hwnd, &config);
                     }
+                }
+            }
+            WM_ENDSESSION if wparam.0 != 0 => {
+                log::info("daemon", "exit: Windows shuts down or signs out");
+                super::crash::ENDING.store(true, Ordering::Release);
+                if core.is_some_and(|core| !finish_saves(core, SESSION_ENDS_WITHIN)) {
+                    log::warn("daemon", "there was no time to finish saving");
                 }
             }
             WM_CLOSE | WM_DESTROY => {

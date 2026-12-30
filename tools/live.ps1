@@ -3,7 +3,8 @@
 # and pipe than the installed one, no sounds and no shortcuts. Records the
 # screen for about 30 seconds into a temporary folder, which is removed again.
 #   powershell -ExecutionPolicy Bypass -File tools/live.ps1 [-Keep]
-param([switch]$Keep)
+# With -Test games_come_and_go a small game takes the screen, closes and comes back.
+param([switch]$Keep, [string]$Test = 'records_and_saves')
 $ErrorActionPreference = 'Stop'
 # Quick to build, nearly as fast as a release.
 $env:CARGO_PROFILE_RELEASE_LTO = 'off'
@@ -35,7 +36,7 @@ $( 'save_clip', 'toggle_mic', 'add_bookmark', 'toggle_recording', 'toggle_replay
 $env:REWARP_DEV_ALONE = '1'
 $recorder = Start-Process "$dir\rewarp-recorder.exe" -WindowStyle Hidden -PassThru
 try {
-    & "$dir\rewarp.exe" --ignored --nocapture --exact ipc::live::records_and_saves
+    & "$dir\rewarp.exe" --ignored --nocapture --exact "ipc::live::$Test"
     $failed = $LASTEXITCODE
     # Closes its window, like Setup does.
     taskkill /PID $recorder.Id | Out-Null

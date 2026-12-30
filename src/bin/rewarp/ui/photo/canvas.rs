@@ -327,7 +327,8 @@ fn stretching(ui: &Ui, e: &mut PhotoEditor, map: Map, pressed: Option<Pos2>, hel
                         let stays = if shift { middle } else { [middle[0] * 2.0 - from[0], middle[1] * 2.0 - from[1]] };
                         let far = |p: Point| (p[0] - stays[0]).hypot(p[1] - stays[1]);
                         let was = was.as_ref().map_or(mark.width, |m| m.width).max(1.0);
-                        mark.width = (was * far(p) / far(from).max(1.0)).clamp(8.0_f32.min(long), most);
+                        let least = 8.0_f32.min(long);
+                        mark.width = (was * far(p) / far(from).max(1.0)).clamp(least, most.max(least));
                         let by = mark.width / was;
                         mark.points = vec![[0, 1].map(|i| stays[i] + (middle[i] - stays[i]) * by)].into();
                     }

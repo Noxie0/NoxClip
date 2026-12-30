@@ -10,7 +10,7 @@ use rewarp::ui_kit::theme::{color, radius, space, text};
 use rewarp::ui_kit::{icons, Button};
 use rewarp::updater::{is_newer_version, open_url, CURRENT_VERSION, HOME_PAGE_URL, RELEASES_PAGE_URL};
 
-use crate::state::{NavTab, RewarpUiState};
+use crate::state::{NavTab, RewarpUiState, SettingsCategory};
 use crate::ui::tr_ui;
 
 struct News {
@@ -21,7 +21,13 @@ struct News {
     /// One short sentence.
     text: &'static str,
     /// Where it is; a click goes there.
-    at: Option<NavTab>,
+    at: Option<Place>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Page(NavTab),
+    Settings(SettingsCategory),
 }
 
 /// The large ones, each on a page of its own with a picture.
@@ -61,14 +67,73 @@ const PAGES: [Page; 2] = [
     },
 ];
 
+/// It is started from the Start menu, where the Store allows one entry.
+const NOT_IN_THE_STORE: &str = "Rewarp Snipping Tool";
+
 /// Newest first. Only what somebody notices.
-const NEWS: [News; 25] = [
+const NEWS: [News; 33] = [
+    News {
+        version: "2.6.0",
+        icon: icons::CLOUD,
+        title: "Cloud storage",
+        text: "Upload clips to your own cloud storage and share a link.",
+        at: Some(Place::Settings(SettingsCategory::Cloud)),
+    },
+    News {
+        version: "2.6.0",
+        icon: icons::VIDEO,
+        title: "Custom frame rate",
+        text: "Any frame rate from 15 to 240 fps, in Video settings.",
+        at: Some(Place::Settings(SettingsCategory::Capture)),
+    },
+    News {
+        version: "2.6.0",
+        icon: icons::SCREENSHOTS,
+        title: "Rewarp Snipping Tool",
+        text: "In the Start menu, with a New button and a delay.",
+        at: None,
+    },
+    News {
+        version: "2.6.0",
+        icon: icons::TRIM,
+        title: "Exact trims",
+        text: "Trims start exactly where you set them.",
+        at: Some(Place::Page(NavTab::AllClips)),
+    },
+    News {
+        version: "2.6.0",
+        icon: icons::AUDIO,
+        title: "Separate audio tracks",
+        text: "Browser and other apps have their own track, Other Audio.",
+        at: Some(Place::Settings(SettingsCategory::Audio)),
+    },
+    News {
+        version: "2.6.0",
+        icon: icons::RECORDING,
+        title: "Recordings stay in one video",
+        text: "Also when a game changes its resolution.",
+        at: None,
+    },
+    News {
+        version: "2.6.0",
+        icon: icons::AREA,
+        title: "Screenshots",
+        text: "Drag an area, click a window, or double-click for the full screen.",
+        at: Some(Place::Settings(SettingsCategory::Screenshots)),
+    },
+    News {
+        version: "2.6.0",
+        icon: icons::WINDOW,
+        title: "Open clips",
+        text: "Move, minimize and maximize the window while a clip is open.",
+        at: Some(Place::Page(NavTab::AllClips)),
+    },
     News {
         version: "2.5.6",
         icon: icons::MIC,
         title: "Reduce background noise",
         text: "Sounds cleaner now. Turn it on in Audio settings.",
-        at: Some(NavTab::Settings),
+        at: Some(Place::Settings(SettingsCategory::Audio)),
     },
     News {
         version: "2.5.6",
@@ -82,28 +147,28 @@ const NEWS: [News; 25] = [
         icon: icons::GAMES,
         title: "Hotkeys in games",
         text: "Keys like F8 also work while you hold Shift or Ctrl.",
-        at: Some(NavTab::Settings),
+        at: Some(Place::Settings(SettingsCategory::Hotkeys)),
     },
     News {
         version: "2.5.5",
         icon: icons::SCREENSHOTS,
         title: "Win + Shift + S",
         text: "Opens Rewarp only if it is your default app for screenshots in Windows.",
-        at: Some(NavTab::Settings),
+        at: Some(Place::Settings(SettingsCategory::Screenshots)),
     },
     News {
         version: "2.5.4",
         icon: icons::SCREENSHOTS,
         title: "Default app for screenshots",
         text: "Set Rewarp as the default for Win + Shift + S in Screenshots settings.",
-        at: Some(NavTab::Settings),
+        at: Some(Place::Settings(SettingsCategory::Screenshots)),
     },
     News {
         version: "2.5.4",
         icon: icons::STORAGE,
         title: "Storage warnings",
         text: "Rewarp tells you when your clips drive is almost full or your limit is reached.",
-        at: Some(NavTab::Home),
+        at: Some(Place::Page(NavTab::Home)),
     },
     News {
         version: "2.5.2",
@@ -159,14 +224,14 @@ const NEWS: [News; 25] = [
         icon: icons::PROJECTS,
         title: "Faster editors",
         text: "Also with lots of layers, and pictures export smoothly.",
-        at: Some(NavTab::Projects),
+        at: Some(Place::Page(NavTab::Projects)),
     },
     News {
         version: "2.2.1",
         icon: icons::PROJECTS,
         title: "A better video editor",
         text: "Smoother, with drawings, pictures and several clips at once.",
-        at: Some(NavTab::Projects),
+        at: Some(Place::Page(NavTab::Projects)),
     },
     News {
         version: "2.2.1",
@@ -180,7 +245,7 @@ const NEWS: [News; 25] = [
         icon: icons::FAVORITE,
         title: "All favorites in one place",
         text: "Starred screenshots are beside your starred clips.",
-        at: Some(NavTab::Favorites),
+        at: Some(Place::Page(NavTab::Favorites)),
     },
     News {
         version: "2.1.2",
@@ -253,6 +318,8 @@ pub struct WhatsNew {
     /// The newest screenshot, to try the photo editor with. Looked up in the
     /// background.
     newest: Option<Arc<OnceLock<Option<PathBuf>>>>,
+    /// Of the tallest page so far.
+    height: f32,
 }
 
 /// What is not out yet is left out, except where the app is being tried out.
@@ -265,7 +332,8 @@ fn pages_since(since: &str) -> Vec<&'static Page> {
 }
 
 fn news_since(since: &str) -> impl Iterator<Item = &'static News> + '_ {
-    NEWS.iter().filter(move |n| is_out(n.version)).filter(move |n| since.is_empty() || is_newer_version(n.version, since)).take(MOST)
+    let is_here = |n: &&News| n.title != NOT_IN_THE_STORE || !rewarp::store::is_store_app();
+    NEWS.iter().filter(is_here).filter(move |n| is_out(n.version)).filter(move |n| since.is_empty() || is_newer_version(n.version, since)).take(MOST)
 }
 
 fn seen_file(data: &Path) -> PathBuf {
@@ -291,7 +359,7 @@ impl WhatsNew {
     }
 
     fn since(since: String) -> Self {
-        Self { since, page: 0, pictures: Vec::new(), newest: None }
+        Self { since, page: 0, pictures: Vec::new(), newest: None, height: 0.0 }
     }
 
     fn picture(&mut self, ctx: &egui::Context, n: usize, page: &Page) -> Option<egui::TextureHandle> {
@@ -320,7 +388,7 @@ enum Turn {
     Next,
     Try,
     Done,
-    Go(NavTab),
+    Go(Place),
 }
 
 const WIDE: f32 = 540.0;
@@ -338,6 +406,7 @@ pub(in crate::ui) fn render(ctx: &egui::Context, state: &mut RewarpUiState) {
     let mut go = None;
     let (turn, dismissed) = rewarp::ui_kit::modal(ctx, Id::new("whats_new"), WIDE, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
+        let top = ui.cursor().top();
         match pages.get(now) {
             Some(page) => {
                 let wide = ui.available_width();
@@ -357,10 +426,17 @@ pub(in crate::ui) fn render(ctx: &egui::Context, state: &mut RewarpUiState) {
             }
             None => go = rest(ui, state, &new.since),
         }
-        ui.add_space(space::LG);
+        // The buttons stay in one place from page to page.
+        let height = ui.cursor().top() - top;
+        new.height = new.height.max(height);
+        ui.add_space(new.height - height + space::LG);
         let turn = foot(ui, now, count, pages.get(now).is_some());
         go.map_or(turn, Turn::Go)
     });
+    if turn != Turn::Stay {
+        // Or a double-click would leave out a page.
+        crate::ui::second_click::once(ctx);
+    }
     match turn {
         Turn::Back => new.page = now.saturating_sub(1),
         Turn::Next => new.page = now + 1,
@@ -369,7 +445,8 @@ pub(in crate::ui) fn render(ctx: &egui::Context, state: &mut RewarpUiState) {
                 try_out(ctx, state, page.trying, &new);
             }
         }
-        Turn::Go(tab) => state.navigate(tab),
+        Turn::Go(Place::Page(page)) => state.navigate(page),
+        Turn::Go(Place::Settings(page)) => state.open_settings(page, 0),
         Turn::Stay | Turn::Done => {}
     }
     if matches!(turn, Turn::Done | Turn::Go(_)) || dismissed {
@@ -399,7 +476,7 @@ fn try_out(ctx: &egui::Context, state: &mut RewarpUiState, what: Trying, new: &W
 
 /// Everything else that is new, one line each. Returns where to go, when one
 /// was clicked.
-fn rest(ui: &mut Ui, state: &RewarpUiState, since: &str) -> Option<NavTab> {
+fn rest(ui: &mut Ui, state: &RewarpUiState, since: &str) -> Option<Place> {
     let logo = state.pictures.app_icon.as_ref().map(egui::TextureHandle::id);
     let (head, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 48.0), Sense::hover());
     let mut x = head.left();

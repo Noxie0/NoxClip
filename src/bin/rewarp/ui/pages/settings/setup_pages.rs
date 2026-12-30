@@ -10,7 +10,7 @@ use rewarp::ui_kit::theme::{color, radius, space, text};
 use rewarp::ui_kit::Button;
 
 use super::kit::{self, divider, row};
-use super::{app, audio, commit, recording, screenshots};
+use super::{app, audio, cloud, commit, recording, screenshots};
 use crate::state::{RewarpUiState};
 use crate::ui::pages::widgets;
 use crate::ui::tr_ui;
@@ -83,27 +83,19 @@ pub(in crate::ui::pages) fn storage(ui: &mut Ui, state: &mut RewarpUiState, now:
         app::storage_limit_row(ui, state, now);
         divider(ui);
         app::auto_delete_row(ui, state, now);
+        divider(ui);
+        cloud::setup_row(ui, state);
     });
     ui.add_space(space::MD);
     restore_offer(ui, state, now);
 }
 
 pub(in crate::ui::pages) fn finish(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
-    let cfg = &state.snapshot.config;
-    let key = rewarp::win_ffi::hotkey_display_label(&cfg.keys.save_clip);
-    let len = tr_ui(cfg.replay.length.settings_label()).to_owned();
-    // The one thing to remember: press this key.
-    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 92.0), Sense::hover());
-    ui.painter().rect_filled(r, Rounding::same(radius::LG), color::SURFACE);
-    let w = widgets::keycap_width(ui, &key);
-    widgets::keycap(ui, Pos2::new(r.center().x - w * 0.5, r.top() + 34.0), &key);
-    ui.painter().text(
-        Pos2::new(r.center().x, r.bottom() - 24.0),
-        Align2::CENTER_CENTER,
-        format!("{} {len}", tr_ui("Press this in a game to save the last")),
-        text::body(),
-        color::TEXT_MUTED,
-    );
+    if widgets::has_hotkey(&state.snapshot.config.keys.save_clip) {
+        key_to_remember(ui, state);
+    } else {
+        panel(ui, |ui| recording::hotkey_row(ui, state, Hotkey::SaveClip));
+    }
     ui.add_space(space::MD);
     panel(ui, |ui| {
         app::start_with_windows_row(ui, state, now);
@@ -118,6 +110,24 @@ pub(in crate::ui::pages) fn finish(ui: &mut Ui, state: &mut RewarpUiState, now: 
     let folder = widgets::fit(ui, &cfg.library.folder, text::body(), 320.0);
     let summary = [tr_ui(cfg.video.resolution.label()), tr_ui(cfg.video.fps.label()), mic, folder.as_str()].join("  \u{b7}  ");
     note(ui, &summary);
+}
+
+/// The one thing to remember: press this key.
+fn key_to_remember(ui: &mut Ui, state: &RewarpUiState) {
+    let cfg = &state.snapshot.config;
+    let key = rewarp::win_ffi::hotkey_display_label(&cfg.keys.save_clip);
+    let len = tr_ui(cfg.replay.length.settings_label()).to_owned();
+    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 92.0), Sense::hover());
+    ui.painter().rect_filled(r, Rounding::same(radius::LG), color::SURFACE);
+    let w = widgets::keycap_width(ui, &key);
+    widgets::keycap(ui, Pos2::new(r.center().x - w * 0.5, r.top() + 34.0), &key);
+    ui.painter().text(
+        Pos2::new(r.center().x, r.bottom() - 24.0),
+        Align2::CENTER_CENTER,
+        format!("{} {len}", tr_ui("Press this in a game to save the last")),
+        text::body(),
+        color::TEXT_MUTED,
+    );
 }
 
 /// Small centred line under a panel.

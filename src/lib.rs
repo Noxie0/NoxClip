@@ -31,18 +31,20 @@ pub mod library;
 pub mod local_game_icons;
 
 // Between the programs, and with the world.
+pub mod cloud;
 pub mod discord_rpc;
 pub mod https;
 pub mod ipc;
 pub mod report;
+pub mod store;
 pub mod updater;
 
-// Look and language.
+// Look.
 pub mod app_icon;
-pub mod i18n;
 pub mod ui_kit;
 
 // Windows and the PC.
+pub mod crash;
 pub mod gpu;
 pub mod health;
 pub mod limits;
@@ -52,6 +54,7 @@ pub mod pace;
 pub mod redraw;
 pub mod screen;
 pub mod threads;
+pub mod turn;
 pub mod win_ffi;
 
 #[cfg(any(debug_assertions, feature = "dev"))]
@@ -71,3 +74,5 @@ pub mod scripted {
 }
 #[cfg(test)]
 mod test_dir;
+#[cfg(test)]
+mod test_server;

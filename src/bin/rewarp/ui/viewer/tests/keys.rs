@@ -11,17 +11,17 @@ fn esc_closes_the_innermost_thing_only() {
     v.state.viewer.compress_open = true;
     v.key(Key::Escape);
     assert!(!v.state.viewer.compress_open && v.state.viewer.fullscreen);
-    v.state.viewer.ask_discard = true;
+    v.state.viewer.ask_discard = Some(Leaving::Clip);
     v.key(Key::Escape);
-    assert!(!v.state.viewer.ask_discard && v.state.viewer.fullscreen);
+    assert!(v.state.viewer.ask_discard.is_none() && v.state.viewer.fullscreen);
     v.key(Key::Escape);
     assert!(!v.state.viewer.fullscreen);
     assert_eq!(v.open_id(), Some(2));
     // Unsaved edits: asks, Esc takes the question back.
     v.key(Key::Escape);
-    assert!(v.state.viewer.ask_discard);
+    assert_eq!(v.state.viewer.ask_discard, Some(Leaving::Clip));
     v.key(Key::Escape);
-    assert!(!v.state.viewer.ask_discard);
+    assert_eq!(v.state.viewer.ask_discard, None);
     v.state.viewer.trim.from = 0.0;
     v.key(Key::Escape);
     assert_eq!(v.open_id(), None);
@@ -68,7 +68,7 @@ fn arrow_keys_go_on_and_ask_with_edits() {
     v.trim();
     v.key(Key::ArrowLeft);
     assert_eq!(v.open_id(), Some(3));
-    assert_eq!((v.state.viewer.ask_discard, v.state.viewer.open_next), (true, Some(2)));
+    assert_eq!(v.state.viewer.ask_discard, Some(Leaving::ForClip(2)));
 }
 
 #[test]

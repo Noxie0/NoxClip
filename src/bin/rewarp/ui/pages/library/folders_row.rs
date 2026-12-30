@@ -58,12 +58,8 @@ pub(in crate::ui) fn folder_tile(ui: &mut Ui, state: &mut RewarpUiState, name: &
     if moving {
         carried_folder(ui, &label);
     }
-    // Empty folders show just their name; others say what is inside.
-    let n = folders::clip_count_in(state, name);
-    let subs = folders::children(state, Some(name)).len();
-    let name_y = if n == 0 && subs == 0 { rect.center().y } else { rect.center().y - 8.0 };
+    let name_y = inside(ui, state, name, Pos2::new(x, rect.center().y));
     ui.painter().text(Pos2::new(x, name_y), Align2::LEFT_CENTER, label, text::label(), color::TEXT);
-    folders::paint_inside(ui, Pos2::new(x, rect.center().y + 9.0), n, subs);
 
     if state.pages.folder_menu.as_ref().is_some_and(|(open, _)| open == name) {
         widgets::chosen_edge(ui.painter(), rect);
@@ -73,9 +69,7 @@ pub(in crate::ui) fn folder_tile(ui: &mut Ui, state: &mut RewarpUiState, name: &
         folders::move_clips(state, &payload.0, Some(name), now_secs);
         state.marked.clear();
     }
-    if resp.double_clicked() {
-        state.pages.rename_folder = Some((name.to_owned(), folders::leaf(name).to_owned()));
-    } else if resp.clicked() {
+    if resp.clicked() {
         state.pages.view = LibraryView::Folder(name.to_owned());
         state.marked.clear();
     }
@@ -89,6 +83,18 @@ pub(in crate::ui) fn folder_tile(ui: &mut Ui, state: &mut RewarpUiState, name: &
     if resp.hovered() && !moving {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
+}
+
+/// Says on the tile what is in the folder, and gives the height of its name:
+/// in the middle when there is nothing.
+fn inside(ui: &Ui, state: &RewarpUiState, name: &str, at: Pos2) -> f32 {
+    let clips = folders::clip_count_in(state, name);
+    let subs = folders::children(state, Some(name)).len();
+    if clips == 0 && subs == 0 {
+        return at.y;
+    }
+    folders::paint_inside(ui, at + Vec2::new(0.0, 9.0), clips, subs);
+    at.y - 8.0
 }
 
 /// While folder `held` is over the tile of `name`: a line shows the side it
@@ -141,20 +147,20 @@ pub(in crate::ui) fn name_tile(ui: &mut Ui, state: &mut RewarpUiState, now_secs:
     let (rect, _) = ui.allocate_exact_size(Vec2::new(TILE_W, TILE_H), Sense::hover());
     ui.painter().rect_filled(rect, Rounding::same(radius::MD), color::RAISED);
     icons::paint(ui.painter(), Pos2::new(rect.left() + 24.0, rect.center().y), icons::FOLDER, 20.0, color::TEXT_MUTED);
-    let edit_rect = Rect::from_min_max(
-        Pos2::new(rect.left() + 46.0, rect.center().y - 10.0),
-        Pos2::new(rect.right() - 10.0, rect.center().y + 10.0),
-    );
-    let buf = match state.pages.rename_folder.as_mut() {
-        Some((_, b)) => b,
-        None => return,
-    };
+    let Some((old, _)) = &state.pages.rename_folder else { return };
+    // Right where the name was.
+    let x = rect.left() + 46.0;
+    let y = inside(ui, state, old, Pos2::new(x, rect.center().y));
+    let row_h = ui.fonts(|f| f.row_height(&text::label()));
+    let edit_rect = Rect::from_min_size(Pos2::new(x, y - row_h / 2.0), Vec2::new(rect.right() - x - 10.0, row_h));
+    let Some((_, buf)) = state.pages.rename_folder.as_mut() else { return };
     let chars = buf.chars().count();
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(edit_rect));
     let resp = child.add(
         TextEdit::singleline(buf)
             .id(id)
             .frame(false)
+            .margin(egui::Margin::ZERO)
             .font(text::label())
             .text_color(color::TEXT)
             .desired_width(edit_rect.width()),
