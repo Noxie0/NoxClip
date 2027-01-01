@@ -1,7 +1,8 @@
 //! How much gameplay a clip holds: presets, own lengths, and typing one in.
 
 use serde::{Deserialize, Serialize};
-use std::sync::OnceLock;
+
+use super::labels::LabelCache;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClipLength {
@@ -14,6 +15,8 @@ pub enum ClipLength {
     /// file keeps what was written in it.
     Custom(u32),
 }
+
+const PLACES: usize = ClipLength::CUSTOM_MAX as usize + 1;
 
 impl ClipLength {
     pub const CUSTOM_MIN: u32 = 5;
@@ -81,8 +84,8 @@ impl ClipLength {
             Self::Min2 => "Clip 2m",
             Self::Min5 => "Clip 5m",
             Self::Custom(secs) => {
-                static KEPT: LabelCache = LabelCache::new();
-                KEPT.get(secs, short_text)
+                static KEPT: LabelCache<PLACES> = LabelCache::new();
+                KEPT.get(limit(secs), short_text)
             }
         }
     }
@@ -95,8 +98,8 @@ impl ClipLength {
             Self::Min2 => "2 minutes",
             Self::Min5 => "5 minutes",
             Self::Custom(secs) => {
-                static KEPT: LabelCache = LabelCache::new();
-                KEPT.get(secs, long_text)
+                static KEPT: LabelCache<PLACES> = LabelCache::new();
+                KEPT.get(limit(secs), long_text)
             }
         }
     }
@@ -125,7 +128,7 @@ fn number_or_zero(text: &str) -> Option<f64> {
 }
 
 /// Stricter than Rust's own parser, which also takes `inf`, `1e5` and signs.
-fn plain_number(text: &str) -> Option<f64> {
+pub(super) fn plain_number(text: &str) -> Option<f64> {
     if text.chars().all(|c| c.is_ascii_digit() || c == '.') {
         text.parse().ok()
     } else {
@@ -174,22 +177,6 @@ fn long_text(secs: u32) -> String {
         (1, 0) => "1 minute".to_owned(),
         (m, 0) => format!("{m} minutes"),
         (m, s) => format!("{m} min {s} s"),
-    }
-}
-
-/// Texts for own lengths, made on first use. Labels are asked for on every
-/// frame, so there is one fixed place per possible length: memory is bounded
-/// and no thread ever waits for a lock once a text exists.
-struct LabelCache([OnceLock<String>; ClipLength::CUSTOM_MAX as usize + 1]);
-
-impl LabelCache {
-    const fn new() -> Self {
-        Self([const { OnceLock::new() }; ClipLength::CUSTOM_MAX as usize + 1])
-    }
-
-    fn get(&'static self, secs: u32, make: fn(u32) -> String) -> &'static str {
-        let secs = limit(secs);
-        self.0[secs as usize].get_or_init(|| make(secs))
     }
 }
 

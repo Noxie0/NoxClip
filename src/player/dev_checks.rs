@@ -168,6 +168,7 @@ mod export_checks {
                 track_volumes: &[],
                 cancel: None,
             };
+            let _ = std::fs::remove_file(&tmp);
             let meta = crate::remuxer::edit_mp4_lossless(src, &tmp, &spec).expect("cut");
             let (made, _) = crate::transcoder::compress(
                 &tmp,
@@ -533,6 +534,46 @@ mod paused_resize {
             println!("{size:?} while playing after {:?}", wait_for(size));
             thread::sleep(Duration::from_millis(700));
         }
+    }
+}
+
+#[cfg(test)]
+mod paused_jumps {
+    use super::*;
+    /// What the player shows after a jump is what a trim from there begins with:
+    /// `REWARP_TEST_CLIP=<mp4> cargo test --lib paused_jumps -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn paused_jumps() {
+        let Ok(path) = std::env::var("REWARP_TEST_CLIP") else { return };
+        let path = Path::new(&path);
+        let d = VideoDecoder::open_with_ctx(path, 30.0, None).expect("open");
+        d.set_audio_gain(0.0);
+        d.set_playing(false);
+        d.set_target_dims(640, 360);
+        let mut reader = VideoReader::open(path).unwrap();
+        reader.set_target_dims(640, 360);
+        let (pool, go_on) = (FrameBufferPool::new(), AtomicBool::new(false));
+        let times = crate::remuxer::probe_mp4_frame_times(path);
+        let mut seq = 0;
+        let mut took = Vec::new();
+        for i in 1..16 {
+            let at = times[(i * 7919 + 13) % times.len()] as f32 + 0.003;
+            let right = reader.seek_and_land(at, Duration::from_secs(9), &pool, &go_on, None).unwrap().picture;
+            let began = Instant::now();
+            d.seek(at);
+            while !d.seek_landed() {
+                assert!(began.elapsed() < Duration::from_secs(9), "never got to {at} s");
+                thread::sleep(Duration::from_millis(2));
+            }
+            took.push(began.elapsed().as_millis());
+            let shown = d.take_latest_frame(&mut seq).expect("a picture");
+            assert_eq!(shown.size, right.size);
+            let off: u64 = shown.pixels.iter().zip(&right.pixels).map(|(a, b)| u64::from(a.g().abs_diff(b.g()))).sum();
+            let off = off as f64 / right.pixels.len() as f64;
+            assert!(off < 0.5, "another picture at {at} s: {off}");
+        }
+        println!("{took:?} ms");
     }
 }
 

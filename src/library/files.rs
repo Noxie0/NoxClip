@@ -85,7 +85,7 @@ impl ClipLibrary {
         if !old.exists() {
             return Err("Clip file is missing on disk".to_owned());
         }
-        fs::rename(old, target).map_err(|e| format!("move file: {e}"))?;
+        crate::win_ffi::rename_new(old, target).map_err(|e| format!("move file: {e}"))?;
         let mut picture = PathBuf::from(&clip.picture);
         if let Some(root) = picture.parent().and_then(Path::parent) {
             let moved = thumb_path_for(root, target);
@@ -116,7 +116,7 @@ impl ClipLibrary {
                 let target = unique_path(&dir, stem, extension(&file), &file);
                 match clip {
                     Some(clip) => self.relocate(clip, &target),
-                    None => fs::rename(&file, &target).map_err(|e| e.to_string()),
+                    None => crate::win_ffi::rename_new(&file, &target).map_err(|e| e.to_string()),
                 }
             });
             match moved {

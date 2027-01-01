@@ -12,6 +12,8 @@ pub struct Monitor {
     pub name: String,
     pub width: u32,
     pub height: u32,
+    /// Pictures per second it is set to; 0 is unknown.
+    pub hz: u32,
     pub main: bool,
     /// What its maker calls it, like "LG ULTRAGEAR".
     pub model: Option<String>,
@@ -61,6 +63,8 @@ pub fn monitors() -> Vec<Monitor> {
     let mut list = plain_monitors();
     let models = monitor_models();
     for m in &mut list {
+        let name: Vec<u16> = m.name.encode_utf16().chain([0]).collect();
+        m.hz = refresh_hz(PCWSTR(name.as_ptr())).unwrap_or(0);
         if let Some((_, model, built_in)) = models.iter().find(|x| x.0 == m.name) {
             (m.model, m.built_in) = (model.clone(), *built_in);
         }
@@ -68,7 +72,7 @@ pub fn monitors() -> Vec<Monitor> {
     list
 }
 
-/// The same without `model` and `built_in`, which take longer to find out.
+/// The same without `hz`, `model` and `built_in`, which take longer to find out.
 fn plain_monitors() -> Vec<Monitor> {
     use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC};
 
@@ -85,6 +89,7 @@ fn plain_monitors() -> Vec<Monitor> {
                 name,
                 width: (r.right - r.left) as u32,
                 height: (r.bottom - r.top) as u32,
+                hz: 0,
                 main,
                 model: None,
                 built_in: false,

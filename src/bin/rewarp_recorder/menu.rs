@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 
 use rewarp::ui_kit::theme::color;
+use rewarp::win_ffi::hotkey_hint;
 use windows::Win32::Foundation::{COLORREF, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush, DeleteDC, DeleteObject,
@@ -76,7 +77,7 @@ impl Status {
             let secs = (unix_now_secs() - start).max(0);
             (format!("Recording {:02}:{:02}", secs / 60, secs % 60), color::RECORD)
         } else if !cfg.replay.on {
-            ("Replay is off".to_owned(), color::WARNING)
+            ("Capture is disabled".to_owned(), color::TEXT_DIM)
         } else if health() == Health::Broken {
             ("Not recording".to_owned(), color::DANGER)
         } else if let Some(game) = g.recorded_game() {
@@ -86,14 +87,13 @@ impl Status {
         } else {
             ("No game detected".to_owned(), color::TEXT_DIM)
         };
-        let key = |k: &str| if k.is_empty() { String::new() } else { rewarp::win_ffi::hotkey_display_label(k) };
         Self {
             text,
             light,
             recording,
             replay: cfg.replay.on,
-            save_key: key(&cfg.keys.save_clip),
-            record_key: key(&cfg.keys.record),
+            save_key: hotkey_hint(&cfg.keys.save_clip),
+            record_key: hotkey_hint(&cfg.keys.record),
         }
     }
 
@@ -503,7 +503,7 @@ mod tests {
         let menus = [
             status("Valorant", color::ACCENT_DEFAULT, false, true),
             status("Recording 01:24", color::RECORD, true, true),
-            status("Replay is off", color::WARNING, false, false),
+            status("Capture is disabled", color::TEXT_DIM, false, false),
         ];
         let mut sheet = image::RgbaImage::from_pixel(1500, 720, image::Rgba([60, 60, 64, 255]));
         for (i, m) in menus.iter().enumerate() {

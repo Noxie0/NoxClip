@@ -22,6 +22,11 @@ pub(super) fn chosen() -> Chosen {
     opens_with(known.or_else(|| read(&file())))
 }
 
+/// For the window of the snipping tool, which stays open: also a video or text.
+pub(super) fn same() -> Chosen {
+    LAST.lock().ok().and_then(|last| *last).unwrap_or_else(chosen)
+}
+
 /// The key is for screenshots: a video or text is chosen anew each time.
 fn opens_with(last: Option<Chosen>) -> Chosen {
     (Take::Photo, last.map_or(Shape::Area, |(_, shape)| shape))

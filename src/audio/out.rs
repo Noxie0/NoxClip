@@ -284,27 +284,31 @@ fn default_id(en: &IMMDeviceEnumerator) -> Option<String> {
 }
 
 fn open_device(en: &IMMDeviceEnumerator) -> Option<Device> {
+    let opened = try_open(en);
+    opened.inspect_err(|e| crate::log::warn_once("player", &format!("nothing can be heard, the speakers do not open: {e}"))).ok()
+}
+
+fn try_open(en: &IMMDeviceEnumerator) -> windows::core::Result<Device> {
     unsafe {
-        let dev = en.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
-        let client: IAudioClient = dev.Activate(CLSCTX_ALL, None).ok()?;
+        let dev = en.GetDefaultAudioEndpoint(eRender, eConsole)?;
+        let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
         let flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK
             | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
             | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
         let fmt = crate::audio::f32_48k(2);
         // 30 ms: enough to ride out a busy PC, short enough to feel instant.
-        client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 300_000, 0, &fmt, None).ok()?;
-        let event = CreateEventW(None, false, false, None).ok()?;
+        client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 300_000, 0, &fmt, None)?;
+        let event = CreateEventW(None, false, false, None)?;
         let frames = client.SetEventHandle(event).and_then(|()| client.GetBufferSize());
-        let render = client.GetService::<IAudioRenderClient>();
-        let (Ok(frames), Ok(render)) = (frames, render) else {
+        let parts = frames.and_then(|frames| Ok((frames, client.GetService::<IAudioRenderClient>()?)));
+        let (frames, render) = parts.inspect_err(|_| {
             let _ = CloseHandle(event);
-            return None;
-        };
+        })?;
         let d = Device { client, render, event, frames, id: default_id(en).unwrap_or_default() };
-        d.client.Start().ok()?;
+        d.client.Start()?;
         let extra = d.client.GetStreamLatency().unwrap_or(0) * 48 / 10_000;
         engine().latency.store(d.frames + extra.clamp(0, 9_600) as u32, Ordering::Relaxed);
-        Some(d)
+        Ok(d)
     }
 }
 

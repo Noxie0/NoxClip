@@ -2,7 +2,6 @@
 //! The core is only locked to look things up and to enter the result.
 
 use rewarp::ipc::TrimEdit;
-use rewarp::library::ClipRecord;
 use rewarp::remuxer::{edit_mp4_with_segments, kept_bookmarks, probe_mp4_metadata, ClipEditSpec};
 
 use super::*;
@@ -13,6 +12,7 @@ fn source_of(core: &Core, id: i64) -> Result<(Option<ClipRecord>, PathBuf), Stri
 }
 
 pub(super) fn trim(core: &Core, edit: &TrimEdit) -> Answer {
+    let _in_use = limit::InUse::begin(core, edit.id);
     let (source, root) = source_of(core, edit.id)?;
     let source = source.ok_or("Source clip not found")?;
     let from = PathBuf::from(&source.file);
@@ -37,13 +37,9 @@ pub(super) fn trim(core: &Core, edit: &TrimEdit) -> Answer {
         track_volumes: &edit.track_volumes,
         cancel: None,
     };
-    let (meta, kept) = edit_mp4_with_segments(&from, &to, &spec).map_err(|e| {
-        rewarp::log::warn("trim", &format!("failed: {e}"));
-        if to != from {
-            let _ = std::fs::remove_file(&to);
-        }
-        e
-    })?;
+    // After an error there is no new file: one of that name is somebody else's.
+    let edited = edit_mp4_with_segments(&from, &to, &spec);
+    let (meta, kept) = edited.inspect_err(|e| rewarp::log::warn("trim", &format!("failed: {e}")))?;
     let marks = kept_bookmarks(&kept, &source.marks);
 
     if edit.overwrite {
@@ -67,6 +63,7 @@ pub(super) fn trim(core: &Core, edit: &TrimEdit) -> Answer {
             .update_clip_after_edit(edit.id, &meta, size)
             .map_err(|e| format!("Update clip metadata: {e}"))?;
         let _ = g.library.set_bookmarks(edit.id, &marks);
+        g.room.keep(edit.id);
         g.clips_dirty = true;
         let message = format!("Saved edits to {}", source.title);
         g.push_event(message.clone());
@@ -78,31 +75,39 @@ pub(super) fn trim(core: &Core, edit: &TrimEdit) -> Answer {
     rewarp::library::ensure_thumbnail(&to, &rewarp::library::thumb_path_for(&root, &to), meta.duration_secs);
     let mut g = lock(core)?;
     let clip = g
-        .library
-        .enter_clip(&to, &root, &title, &source.game, &meta, now)
+        .enter_own_clip(&to, &root, &title, &source.game, &meta, now)
         .map_err(|e| format!("The clip was saved as {} but could not be added to the library: {e}", to.display()))?;
     let _ = g.library.set_bookmarks(clip.id, &marks);
     g.clips_dirty = true;
     g.push_event(format!("Exported edited clip: {}", clip.title));
-    done(&mut g, format!("Saved {}", clip.title))
+    // Without its name, which can sound like an error.
+    let answer = done(&mut g, "Saved as a new clip".to_owned());
+    drop(g);
+    limit::make_room_soon(core, vec![clip.id, source.id]);
+    answer
 }
 
-/// Where the edited file goes. Edits are always MP4, so a changed MKV gets a
-/// new file too.
+/// Where the edited file goes: over its clip, or to a name nothing has. Edits
+/// are always MP4, so a changed MKV gets a new file too.
 fn target(from: &Path, overwrite: bool, suffix: &str, now: i64) -> PathBuf {
     let stem = from.file_stem().and_then(|s| s.to_str()).unwrap_or("clip");
+    let free = |start: String| {
+        let mut names = (now..).map(|n| from.with_file_name(format!("{start}_{n}.mp4")));
+        names.find(|path| !path.exists()).expect("a free number")
+    };
     if !overwrite {
-        return from.with_file_name(format!("{stem}_{suffix}_{now}.mp4"));
+        return free(format!("{stem}_{suffix}"));
     }
     if !from.extension().is_some_and(|e| e.eq_ignore_ascii_case("mkv")) {
         return from.to_path_buf();
     }
     let same_name = from.with_extension("mp4");
-    if same_name.exists() { from.with_file_name(format!("{stem}_{now}.mp4")) } else { same_name }
+    if same_name.exists() { free(stem.to_owned()) } else { same_name }
 }
 
 /// Enters a file of the editor into the library, in the folder of its source.
-pub(super) fn add_edited(core: &Core, path: &Path, source_id: i64, title: &str) -> Answer {
+/// The clips in it are `used`.
+pub(super) fn add_edited(core: &Core, path: &Path, source_id: i64, title: &str, used: Vec<i64>) -> Answer {
     let failed = |e| format!("Could not add the edited clip: {e}");
     let meta = probe_mp4_metadata(path).map_err(failed)?;
     let (source, root) = source_of(core, source_id)?;
@@ -111,13 +116,16 @@ pub(super) fn add_edited(core: &Core, path: &Path, source_id: i64, title: &str) 
     rewarp::library::ensure_thumbnail(path, &rewarp::library::thumb_path_for(&root, path), meta.duration_secs);
 
     let mut g = lock(core)?;
-    let clip = g.library.enter_clip(path, &root, &title, game, &meta, unix_now_secs()).map_err(failed)?;
+    let clip = g.enter_own_clip(path, &root, &title, game, &meta, unix_now_secs()).map_err(failed)?;
     if let Some(folder) = source.as_ref().and_then(|s| s.collection.as_deref()) {
         let _ = g.library.set_collection(clip.id, Some(folder));
     }
     g.clips_dirty = true;
     g.push_event(format!("Edited clip saved: {}", clip.title));
-    done(&mut g, "Your edit is in the library".to_owned())
+    let answer = done(&mut g, "Your edit is in the library".to_owned());
+    drop(g);
+    limit::make_room_soon(core, [vec![clip.id, source_id], used].concat());
+    answer
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! Deleted screenshots, for the page of the Trash.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use egui::{Id, Pos2, Rect, Sense, Ui, Vec2};
 
@@ -13,24 +13,75 @@ use crate::ui::tr_ui;
 
 /// How often the folder is looked at while the page is open.
 const LOOK: f64 = 4.0;
+const RESTORED: &str = "Screenshot restored";
+
+/// When the folder was looked at. What was found before something was deleted
+/// or restored does not count any more.
+#[derive(Default)]
+pub(super) struct Look {
+    number: u64,
+    /// When the newest one was asked for, and whether it is still under way.
+    asked: Option<f64>,
+    waits: bool,
+}
+
+impl Look {
+    pub(super) fn out_of_date(&mut self) {
+        *self = Self { number: self.number + 1, ..Self::default() };
+    }
+
+    /// Whether what this look found still counts.
+    pub(super) fn is_up_to_date(&mut self, number: u64) -> bool {
+        let counts = number == self.number;
+        self.waits &= !counts;
+        counts
+    }
+
+    /// The number of the next look, when it is time for one.
+    fn next(&mut self, now: f64) -> Option<u64> {
+        if self.waits || self.asked.is_some_and(|at| now - at < LOOK) {
+            return None;
+        }
+        (self.asked, self.waits) = (Some(now), true);
+        Some(self.number)
+    }
+}
 
 impl Screenshots {
     pub(in crate::ui::pages) fn deleted(&self) -> &[Shot] {
         self.deleted.as_deref().unwrap_or_default()
     }
 
+    /// Whether the folder was looked at.
+    pub(in crate::ui::pages) fn deleted_are_known(&self) -> bool {
+        self.deleted.is_some()
+    }
+
     pub(in crate::ui::pages) fn delete_forever(&mut self, paths: Vec<PathBuf>) {
-        if let Some(list) = &mut self.deleted {
-            list.retain(|s| !paths.contains(&s.path));
-        }
+        self.take_deleted(&paths);
         self.ask(Job::Forever(paths));
     }
 
-    fn restore(&mut self, path: PathBuf) {
-        if let Some(list) = &mut self.deleted {
-            list.retain(|s| s.path != path);
+    /// `says` when it worked.
+    pub(in crate::ui::pages) fn restore(&mut self, paths: Vec<PathBuf>, says: &'static str) {
+        self.take_deleted(&paths);
+        self.ask(Job::Restore(paths, says));
+    }
+
+    /// `folder`: that of the screenshots. True when it was asked for.
+    pub(super) fn look_again(&mut self, folder: &Path, now: f64) -> bool {
+        let next = self.look.next(now);
+        if let Some(look) = next {
+            self.ask(Job::Deleted(folder.to_owned(), look));
         }
-        self.ask(Job::Restore(path));
+        next.is_some()
+    }
+
+    fn take_deleted(&mut self, paths: &[PathBuf]) {
+        if let Some(list) = &mut self.deleted {
+            list.retain(|s| !paths.contains(&s.path));
+        }
+        self.look.out_of_date();
     }
 }
 
@@ -41,13 +92,11 @@ pub(in crate::ui::pages) fn tend(ctx: &egui::Context, state: &mut RewarpUiState,
     page.enter(Place::Trash);
     page.small.begin_frame(ctx);
     page.start(ctx);
-    if page.deleted.is_none() || now - page.looked >= LOOK {
-        page.looked = now;
-        page.ask(Job::Deleted(folder));
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(LOOK));
-    }
     if let Some(words) = page.take(ctx) {
         state.banner = Some((tr_ui(words).to_owned(), now));
+    }
+    if page.look_again(&folder, now) {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(LOOK));
     }
 }
 
@@ -84,7 +133,7 @@ fn tile(ui: &mut Ui, state: &mut RewarpUiState, shot: &Shot, r: Rect, pic_h: f32
         tile::edge(ui, id, r, over);
     }
     match restore_or_delete(ui, Pos2::new(place.right() - 8.0, place.top() + 22.0), id.with("do"), over, true) {
-        Some(true) => state.pages.screenshots.restore(shot.path.clone()),
+        Some(true) => state.pages.screenshots.restore(vec![shot.path.clone()], RESTORED),
         Some(false) => state.pages.forever = Some(Forever::Screenshot(shot.path.clone())),
         None if resp.clicked() || resp.secondary_clicked() => {
             if let Some(at) = resp.interact_pointer_pos() {
@@ -115,7 +164,7 @@ fn menu(ctx: &egui::Context, state: &mut RewarpUiState) {
     forget_menu(ctx, Id::new(MENU));
     page.menu = None;
     match act {
-        Some(true) => page.restore(path),
+        Some(true) => page.restore(vec![path], RESTORED),
         Some(false) => state.pages.forever = Some(Forever::Screenshot(path)),
         None => {}
     }

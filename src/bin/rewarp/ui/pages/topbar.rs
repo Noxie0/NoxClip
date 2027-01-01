@@ -14,6 +14,7 @@ use rewarp::ui_kit::{icons, Button, Toggle};
 
 use super::widgets::{self, popout_heading, popout_row};
 use crate::state::{NavTab, RewarpUiState, SettingsCategory, UpdateStatus};
+use crate::ui::layers::Layers;
 use crate::ui::{paint_game_badge, tr_ui, window_ctrl_button, WindowButton};
 
 mod recorder;
@@ -255,7 +256,9 @@ fn search_box(ui: &mut Ui, state: &mut RewarpUiState, width: f32) {
             state.browsing.search.clear();
         }
     }
-    if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
+    // Not under a clip or a question, where nobody would see it.
+    let wanted = ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F));
+    if wanted && !Layers::of(state).block_shell(state) {
         resp.request_focus();
     }
 }

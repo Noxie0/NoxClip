@@ -27,6 +27,9 @@ const GAMES: &[Known] = &[
     known("Deadlock", &[], &["deadlock"]),
     known("Elden Ring", &["elden ring"], &[]),
     known("Escape from Tarkov", &[], &["tarkov"]),
+    // Before GTA V, which servers have in their names. The bare word is also in
+    // the titles of editors.
+    known("FiveM", &["fivem®", "fivem by cfx"], &["fivem"]),
     known("Fortnite", &["fortnite"], &[]),
     known("GTA V", &["grand theft auto v", "gta v"], &["grand theft auto", "gtav", "gta5"]),
     known("League of Legends", &["league of legends"], &[]),
@@ -48,6 +51,11 @@ pub fn by_title(title: &str) -> Option<&'static str> {
     let title = title.to_lowercase();
     let game = GAMES.iter().find(|game| game.titles.iter().any(|part| title.contains(part)))?;
     Some(game.name)
+}
+
+/// Whether a game is called exactly this.
+pub fn is_name(name: &str) -> bool {
+    GAMES.iter().any(|game| game.name == name)
 }
 
 /// The game a file is named after. Only whole words count, or every "trust"
@@ -87,6 +95,7 @@ mod tests {
             ("Counter-Strike 2", "cs2 ace", "CS2"),
             ("Grand Theft Auto V", "gta-v heist", "GTA V"),
             ("Marvel's Spider-Man Remastered", "Spider-Man swing", "Spider-Man"),
+            ("FiveM® by Cfx.re - GTA V Roleplay", "FiveM chase", "FiveM"),
         ] {
             assert_eq!(by_title(title), Some(name));
             assert_eq!(by_file_name(file), Some(name));

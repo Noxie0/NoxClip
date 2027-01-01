@@ -56,7 +56,7 @@ fn paint_column(painter: &Painter, column: Rect, logo: Option<&TextureHandle>, w
     y = drawn.bottom() + space::XS;
 
     let mut job = LayoutJob::simple(
-        status_line(waited).to_owned(),
+        status_line(waited, rewarp::ipc::recorder_is_missing()).to_owned(),
         text::caption(),
         color::TEXT_MUTED,
         COLUMN.x,
@@ -71,8 +71,11 @@ fn paint_column(painter: &Painter, column: Rect, logo: Option<&TextureHandle>, w
     painter.with_clip_rect(track).rect_filled(band(track, waited), 2.0, color::TEXT_MUTED);
 }
 
-fn status_line(waited: f64) -> &'static str {
-    if waited <= SLOW_AFTER {
+fn status_line(waited: f64, missing: bool) -> &'static str {
+    if missing {
+        // Mostly a virus scanner took it.
+        tr_ui("noxclip-recorder.exe is missing. Open NoxClip Setup and click Repair.")
+    } else if waited <= SLOW_AFTER {
         tr_ui("Getting the recorder ready…")
     } else if waited <= GIVE_UP_AFTER {
         tr_ui("This takes longer than usual…")
@@ -98,10 +101,11 @@ mod tests {
 
     #[test]
     fn line_by_waiting_time() {
-        assert!(status_line(0.0).starts_with("Getting"));
-        assert!(status_line(15.0).starts_with("Getting"));
-        assert!(status_line(15.1).starts_with("This takes"));
-        assert!(status_line(30.1).starts_with("The recorder"));
+        assert!(status_line(0.0, false).starts_with("Getting"));
+        assert!(status_line(15.0, false).starts_with("Getting"));
+        assert!(status_line(15.1, false).starts_with("This takes"));
+        assert!(status_line(30.1, false).starts_with("The recorder"));
+        assert!(status_line(0.0, true).contains("is missing"), "nothing to wait for");
     }
 
     #[test]

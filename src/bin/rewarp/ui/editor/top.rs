@@ -4,7 +4,7 @@ use egui::{Align2, Margin, Pos2, Rect, RichText, TextEdit, Ui, Vec2};
 use rewarp::ui_kit::theme::{color, space, text};
 use rewarp::ui_kit::Button;
 
-use super::{drag_window, save, Editor};
+use super::{save, Editor};
 use crate::state::RewarpUiState;
 use crate::ui::pages::page_bar;
 use crate::ui::tr_ui;
@@ -45,6 +45,6 @@ pub(super) fn render(ui: &mut Ui, e: &mut Editor, state: &mut RewarpUiState, r: 
         let hint = tr_ui("Your original clip stays as it is");
         ui.painter().text(Pos2::new(free.right() - space::SM, r.center().y), Align2::RIGHT_CENTER, hint, text::caption(), color::TEXT_DIM);
     }
-    drag_window(ui, state, free);
+    page_bar::drag(ui, state, free);
     close
 }

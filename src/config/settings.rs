@@ -7,7 +7,7 @@
 use super::paths::default_clips_folder;
 use super::{
     ScreenshotCard, SnipBar, AutoKeep, ClipLength, ContainerFormat, EcoMode,
-    FrameRate, Hotkey, OverlayItem, OverlayMode, OverlayPlace, RateControl, Resolution, SharpenLevel, UiSound, VideoCodec,
+    FrameRate, Hotkey, OverlayItem, OverlayMode, OverlayPlace, RateControl, Resolution, SharpenLevel, UiSound, UploadTo, VideoCodec,
 };
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +49,7 @@ group! {
         sharing: SharingSettings = SharingSettings::default(),
         screenshots: ScreenshotSettings = ScreenshotSettings::default(),
         overlay: OverlaySettings = OverlaySettings::default(),
+        cloud: CloudSettings = CloudSettings::default(),
         app: AppSettings = AppSettings::default(),
         limits: LimitSettings = LimitSettings::default(),
         window: WindowSettings = WindowSettings::default(),
@@ -88,6 +89,13 @@ group! {
     /// When something is recorded, and how much of it is kept.
     ReplaySettings {
         on: bool = true,
+        /// Switched off by hand, so it stays off after the next start, too.
+        /// Before 2.6.0 this was not noted and the desktop switched it on.
+        kept_off: bool = false,
+        /// Says so when a game starts while the replay is off.
+        remind: bool = true,
+        /// Says so when the hotkey turns the replay on or off.
+        say_switched: bool = true,
         length: ClipLength = ClipLength::Sec30,
         /// Seconds kept after the key press.
         after_secs: u32 = 0,
@@ -265,6 +273,7 @@ group! {
 group! {
     /// Making a clip smaller for others. 0 = pick the best.
     SharingSettings {
+        upload_to: UploadTo = UploadTo::Noxie,
         // What Discord takes without Nitro.
         mb: u32 = 20,
         height: u32 = 0,
@@ -273,10 +282,39 @@ group! {
 }
 
 group! {
+    /// The user's own cloud storage. Its secret key is not here, see
+    /// `cloud::secret`.
+    CloudSettings {
+        address: String = String::new(),
+        /// The storage said so. Empty = goes by the address.
+        region: String = String::new(),
+        /// Empty = no storage is connected.
+        bucket: String = String::new(),
+        key_id: String = String::new(),
+        /// In the bucket.
+        folder: String = "NoxClip".to_owned(),
+        /// Where everybody can open its files, if anywhere.
+        public_address: String = String::new(),
+        /// Clips from this moment on go there by themselves. 0 = none.
+        new_clips_from: i64 = 0,
+    }
+}
+
+impl CloudSettings {
+    pub fn is_connected(&self) -> bool {
+        !self.bucket.is_empty()
+    }
+}
+
+group! {
     AppSettings {
         close_for_games: bool = false,
         /// The first run is over.
         welcomed: bool = false,
+        /// The NVIDIA driver was asked to let OpenGL games be recorded.
+        opengl_done: bool = false,
+        /// What its setting was before we changed it; -1 if we did not.
+        opengl_before: i64 = -1,
         /// Closing the window during a recording needs no explanation any more.
         close_without_notice: bool = false,
         autoplay: bool = true,
@@ -324,9 +362,6 @@ group! {
         on: bool = false,
         mode: OverlayMode = OverlayMode::Advanced,
         place: OverlayPlace = OverlayPlace::TopLeft,
-        /// Games that have the screen to themselves are made borderless, or
-        /// nothing could be seen over them.
-        borderless: bool = true,
         /// Programs or names of games it is never shown over.
         excluded: Vec<String> = Vec::new(),
         /// Points between it and the edges, in a corner.

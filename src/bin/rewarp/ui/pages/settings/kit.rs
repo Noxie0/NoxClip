@@ -90,6 +90,12 @@ pub(super) fn section_header(ui: &mut Ui, icon: &str, title: &str) {
     ui.add_space(space::MD);
 }
 
+/// Bold and red, under the row it is about.
+pub(super) fn warning(ui: &mut Ui, words: &str) {
+    ui.add(Label::new(RichText::new(tr_ui(words)).font(label_font()).color(color::DANGER)).wrap());
+    ui.add_space(space::MD);
+}
+
 /// A rounded `SURFACE` card with a title row and a hairline under it. No
 /// title ("") when the tab already says it.
 pub(super) fn card(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
@@ -436,7 +442,7 @@ pub(super) fn segmented<T: Copy + PartialEq>(
 /// Dark box showing a hotkey as key caps. A pencil appears on hover; while
 /// `rebinding` it reads "Press a key…". Click toggles rebinding.
 pub(super) fn hotkey_field(ui: &mut Ui, combo: &str, rebinding: bool) -> Response {
-    let unset = combo.trim().is_empty() || combo.eq_ignore_ascii_case("None");
+    let unset = !cw::has_hotkey(combo);
     let display = if unset { String::new() } else { rewarp::win_ffi::hotkey_display_label(combo) };
     let caps_w = if unset { 0.0 } else { cw::keycap_width(ui, &display) };
     let w = (caps_w + space::MD * 2.0 + 28.0).max(200.0);
@@ -487,16 +493,17 @@ pub(super) fn hotkey_field(ui: &mut Ui, combo: &str, rebinding: bool) -> Respons
 }
 
 /// Single-line text input on a dark field.
-pub(super) fn text_field(ui: &mut Ui, value: &mut String, hint: &str, width: f32, password: bool) -> Response {
+pub(in crate::ui) fn text_field(ui: &mut Ui, value: &mut String, hint: &str, width: f32, password: bool) -> Response {
     egui::Frame::none()
         .fill(color::BG)
         .rounding(Rounding::same(radius::MD))
-        .inner_margin(Margin::symmetric(space::MD, 9.0))
+        .inner_margin(Margin::symmetric(space::LG, 11.0))
         .show(ui, |ui| {
             ui.add(
                 TextEdit::singleline(value)
                     .frame(false)
-                    .desired_width(width - space::MD * 2.0)
+                    .margin(Margin::ZERO)
+                    .desired_width(width - space::LG * 2.0)
                     .hint_text(RichText::new(tr_ui(hint)).color(color::TEXT_DIM))
                     .font(text::body())
                     .text_color(color::TEXT)
@@ -529,6 +536,9 @@ pub(super) fn chip(ui: &mut Ui, label: &str) -> bool {
         10.0,
         if resp.hovered() { color::TEXT } else { color::TEXT_DIM },
     );
+    if resp.clicked() {
+        crate::ui::second_click::once(ui.ctx());
+    }
     resp.clicked()
 }
 

@@ -4,10 +4,15 @@
 //! Nothing here repairs a lost device. Calls then fail quietly, no more
 //! packets come out, and the recorder opens a new pipeline.
 
+mod asked;
+mod black_copy;
 mod encoder;
 mod hardware;
+mod laps;
+mod losses;
 mod packets;
 mod probe;
+mod remake;
 mod sizes;
 mod slots;
 mod sources;
@@ -17,14 +22,21 @@ mod window_source;
 mod worker;
 
 #[cfg(test)]
+mod busy_test;
+#[cfg(test)]
 mod cards_test;
 #[cfg(test)]
 mod fullscreen_test;
 #[cfg(test)]
+mod remake_test;
+#[cfg(test)]
 mod quality_test;
 
+pub use black_copy::copy_is_black;
 pub use hardware::{detect_hardware, detect_hardware_anew, is_eco_active, Codecs, Gpu, HardwareInfo};
+pub use laps::lap;
 pub use probe::probe_encode_budget;
+pub(crate) use remake::{make_again, Again};
 
 // Many of these are here for the modules above, which start with `use super::*`.
 #[allow(unused_imports)]
@@ -44,7 +56,7 @@ mod shared {
     pub(super) use crate::win_ffi::{qpc_now_100ns, HighResTimer};
     pub(super) use std::collections::VecDeque;
     pub(super) use std::mem::ManuallyDrop;
-    pub(super) use std::sync::atomic::{AtomicBool, Ordering};
+    pub(super) use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     pub(super) use std::sync::{mpsc, Arc};
     pub(super) use std::thread::{self, JoinHandle};
     pub(super) use windows::core::{Interface, GUID, VARIANT};
@@ -65,13 +77,14 @@ mod shared {
 #[allow(unused_imports)]
 use shared::*;
 
+use losses::Losses;
 use sizes::*;
 use stage::*;
 
 use crate::enhance::GpuEffect;
-use crate::game_detector::{is_window_alive, monitor_for_hwnd, monitor_size_of};
+use crate::game_detector::{has_title_bar, is_window_alive, monitor_for_hwnd, monitor_size_of};
 use crate::read_text::built_in::Area;
-use crate::screenshot::{begin_readback, FrameSender, GpuReadback, ReadbackPoll};
+use crate::screenshot::copy::{start_copy, FrameSender};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16G16B16A16_FLOAT;
 
 // Encoder settings the `windows` crate does not name.
@@ -90,6 +103,9 @@ pub struct Source {
     pub window: Option<isize>,
     /// Source size, when the caller knows better than Windows.
     pub size_hint: Option<(u32, u32)>,
+    /// The size of the recording that runs. The video keeps it, unless that
+    /// would be much too small.
+    pub recorded_size: Option<(u32, u32)>,
     /// Only this part of the screen: left, top, right, bottom in pixels.
     pub area: Option<[u32; 4]>,
     /// Enlarge a small source to the chosen size. Only for measuring.
@@ -105,11 +121,13 @@ pub struct GpuCapturePipeline {
     stage: Stage,
     _manager: IMFDXGIDeviceManager,
     window: Option<isize>,
-    native: bool,
-    upscale: bool,
-    /// The chosen resolution.
-    preset: (u32, u32),
+    sizing: Sizing,
+    /// The size the video would have if no recording ran.
+    natural: (u32, u32),
+    /// It has the size of a recording instead of its own.
+    keeps_recorded: bool,
     grid: TimeGrid,
+    losses: Losses,
     pub active_codec: VideoCodec,
     pub width: u32,
     pub height: u32,
@@ -134,42 +152,71 @@ impl GpuCapturePipeline {
         // SAFETY: no pointers; fails harmlessly if the thread is set up already.
         let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
         crate::mf::keep_running();
-        let (device, context, card_name) = hardware::open_recording_device(&hw.gpu.name).ok()?;
-        let manager = gpu::share_with_media_foundation(&device).ok()?;
+        let opened = hardware::open_recording_device(&hw.gpu.name);
+        let ready = opened.and_then(|opened| Ok((gpu::share_with_media_foundation(&opened.0)?, opened)));
+        let (manager, (device, context, card_name)) = ready
+            .inspect_err(|e| crate::log::warn_once("capture", &format!("no graphics card can be used for recording: {e}")))
+            .ok()?;
 
         let monitor = chosen_monitor(cfg, source.window);
         let hdr = surface::is_hdr(&device, monitor);
         // SAFETY: `device` was made just above.
         let sources = unsafe { Sources::open(&device, source.window, monitor, cfg.video.pointer, hdr) };
 
+        let codec = choose_supported_codec(cfg.video.codec, hw);
         let native = cfg.video.resolution.is_native();
         let preset = cfg.video.resolution.resolved_dimensions((1920, 1080));
-        let (from, (width, height)) = match source.area.map(size_of_area) {
-            Some(size) => (size, area_video_size(native, preset, size)),
-            None => {
-                let from = source_size(native, &source, sources.size(), preset);
-                (from, video_size(native, source.upscale, preset, even(from)))
-            }
+        let mut sizing = Sizing {
+            screen: source.window.and_then(monitor_size_of),
+            in_window: source.window.is_some_and(has_title_bar),
+            native,
+            upscale: source.upscale,
+            preset,
+            longest: longest_side(codec),
         };
+        // Without its window a game would have the size of the screen.
+        let is_there = source.window.is_none_or(is_window_alive);
+        let shown = sources.size();
+        let known = source.area.map(size_of_area).or_else(|| source_size(native, &source, shown.filter(|_| is_there)));
+        let from = known.unwrap_or_else(|| likely_size(native, &source, shown, preset));
         let fps = cfg.video.fps.as_u32().max(1);
         let name = sources.name();
         let (window, (in_w, in_h)) = (source.window, even(from));
-        crate::log::info(
-            "capture",
-            &format!("source={name} window={window:?} in={in_w}x{in_h} out={width}x{height} hdr={hdr}"),
-        );
 
         let eco = is_eco_active(cfg, hw);
         let (vendor_id, card) = (gpu::vendor_of(&device), gpu::card_of(&device));
-        let wanted = Wanted { width, height, cfg, vendor_id, card, eco };
-        // SAFETY: `manager` belongs to the device the pictures are on.
-        let encoder = unsafe { HardwareEncoder::open(&wanted, hw, &manager) };
-        let active_codec =
-            encoder.as_ref().map_or_else(|| choose_supported_codec(cfg.video.codec, hw), |e| e.codec);
+        let open_encoder = |sizing: Sizing| {
+            let natural = match source.area {
+                Some(_) => area_video_size(native, preset, from),
+                None => sizing.video(even(from)),
+            };
+            // A guess is no reason to give a recording another size.
+            let kept = source.recorded_size.filter(|size| sizing.keeps(*size, known.map(|_| natural)));
+            let (width, height) = kept.unwrap_or(natural);
+            crate::log::info(
+                "capture",
+                &format!("source={name} window={window:?} in={in_w}x{in_h} out={width}x{height} hdr={hdr}"),
+            );
+            let wanted = Wanted { width, height, cfg, vendor_id, card, eco, colours: None };
+            // SAFETY: `manager` belongs to the device the pictures are on.
+            (natural, kept, unsafe { HardwareEncoder::open(&wanted, hw, &manager) })
+        };
+        let (mut natural, mut kept, mut encoder) = open_encoder(sizing);
+        let safe = longest_side(VideoCodec::H264);
+        let tried = kept.unwrap_or(natural);
+        if encoder.is_none() && tried.0.max(tried.1) > safe {
+            // Older cards end here for every codec.
+            sizing.longest = safe;
+            (natural, kept, encoder) = open_encoder(sizing);
+        }
+        let (width, height) = kept.unwrap_or(natural);
+        let other_size = known.is_some() && (width, height) != natural;
+        let active_codec = encoder.as_ref().map_or(codec, |e| e.codec);
 
         let scaling = Scaling {
             from,
             to: (width, height),
+            shown: shown_in((width, height), natural),
             fps,
             nv12: encoder.as_ref().is_some_and(|e| e.nv12),
             full_range: encoder.as_ref().is_some_and(|e| e.full_range),
@@ -177,6 +224,9 @@ impl GpuCapturePipeline {
         let sharpen = if eco { 0.0 } else { cfg.video.sharpen.strength() };
         let mut stage = Stage::new(device, context, scaling, sharpen);
         stage.area = source.area;
+        if source.area.is_none() {
+            stage.wanted_size = Some(Box::new(move |from| sizing.video(from)));
+        }
         let encoder = encoder.filter(|encoder| {
             let opened = stage.open_pool();
             if !opened {
@@ -199,19 +249,27 @@ impl GpuCapturePipeline {
             stage,
             _manager: manager,
             window: source.window,
-            native,
-            upscale: source.upscale,
-            preset,
+            sizing,
+            natural,
+            keeps_recorded: kept.is_some(),
             grid: TimeGrid::new(fps),
+            losses: Losses::default(),
             active_codec,
             width,
             height,
             fps,
-            reinit_pending: false,
-            reinit_dims: None,
+            // Once it may have another size, it gets its own.
+            reinit_pending: other_size,
+            reinit_dims: other_size.then_some(even(from)),
             other_card: None,
             recorded_on: hardware::named(&card_name, by_card),
         })
+    }
+
+    /// Whether a recording that runs goes on in this size although the source
+    /// would rather have another one. Then that waits until it is over.
+    pub fn suits_recording(&self) -> bool {
+        keeps_size((self.width, self.height), self.natural)
     }
 
     /// Whether an encoder is running, also Windows' software one.
@@ -219,21 +277,27 @@ impl GpuCapturePipeline {
         !matches!(self.encoding.state, EncoderState::Missing)
     }
 
+    /// Why the graphics card cannot be used any more, if so: its driver was
+    /// updated or started again.
+    pub fn lost_card(&self) -> Option<String> {
+        // SAFETY: the device lives as long as this.
+        unsafe { self.stage.device.GetDeviceRemovedReason() }.err().map(|e| e.to_string())
+    }
+
     /// The next picture becomes a key frame.
     pub fn request_force_idr(&self) {
         self.encoding.force_idr.store(true, Ordering::Release);
     }
 
-    /// Sends the next new picture to `tx`. If that cannot work `tx` is
-    /// dropped, which tells the receiver to find another way.
+    /// Tells `tx` how to read the next new picture. If that cannot work `tx`
+    /// is dropped, and the receiver has to find another way.
     pub fn request_screenshot(&mut self, tx: FrameSender) {
         self.request_part(tx, None);
     }
 
     /// The same for a part of the picture.
     pub fn request_part(&mut self, tx: FrameSender, part: Option<Area>) {
-        let waiting = self.stage.wanted.len() + self.stage.reading.len();
-        if self.has_hardware_encoder() && waiting < MOST_READINGS {
+        if self.has_hardware_encoder() && self.stage.wanted.len() < MOST_WANTED {
             self.stage.wanted.push((tx, part));
         }
     }
@@ -247,11 +311,13 @@ impl GpuCapturePipeline {
         if self.window.is_some_and(|hwnd| !is_window_alive(hwnd)) {
             self.reinit_pending = true;
         }
-        self.stage.poll_readings();
+        lap("the recorder");
         if let Some(picture) = self.next_picture() {
             self.encode(picture);
         }
-        self.encoding.finished()
+        let packets = self.encoding.finished();
+        lap("the encoder");
+        packets
     }
 
     fn has_seen_picture(&self) -> bool {
@@ -261,28 +327,40 @@ impl GpuCapturePipeline {
     /// A new picture, or the last one again: a steady rate needs one per tick.
     fn next_picture(&mut self) -> Option<Picture> {
         let stage = &mut self.stage;
+        let seen_before = stage.seen_any;
         // SAFETY: `sources` and `stage` were made for the same device.
-        let new = unsafe { self.sources.latest(stage.seen_any, |tex| stage.take_in(tex)) };
-        if let Some(size) = stage.resized.take() {
+        let new = unsafe { self.sources.latest(seen_before, |tex| stage.take_in(tex)) };
+        lap("giving the picture back");
+        // Before the first picture the size may have been a guess.
+        let first = (!seen_before && stage.seen_any && stage.area.is_none()).then_some(stage.scaling.from);
+        if let Some(size) = stage.resized.take().or(first) {
             self.source_resized(even(size));
         }
         if let Some(card) = self.sources.other_card() {
             self.other_card = Some(card);
             self.reinit_pending = true;
         }
-        new.flatten().or_else(|| self.stage.repeat())
+        let picture = new.flatten().or_else(|| self.stage.repeat());
+        lap("repeating the picture");
+        picture
     }
 
     /// The video follows the source where it has to, which needs a new pipeline.
     fn source_resized(&mut self, size: (u32, u32)) {
-        let wanted = video_size(self.native, self.upscale, self.preset, size);
-        self.reinit_pending = needs_new_video(self.native, (self.width, self.height), wanted);
+        let now = (self.width, self.height);
+        self.natural = self.sizing.video(size);
+        self.reinit_pending = needs_new_video(self.sizing.native, now, self.natural) || self.keeps_recorded && now != self.natural;
         self.reinit_dims = self.reinit_pending.then_some(size);
     }
 
     fn encode(&mut self, picture: Picture) {
         let now = qpc_now_100ns();
+        let before = self.grid.slot;
         let (start, rel_pts) = self.grid.place(now);
+        let refused = self.encoding.refused() + std::mem::take(&mut self.stage.found_no_place);
+        if let Some(what) = self.losses.count(now, self.grid.slot - before, self.grid.duration(), refused, laps::longest()) {
+            crate::log::warn("capture", &what);
+        }
         let job = EncodeJob {
             tex: picture.tex,
             slot: picture.slot,
@@ -354,6 +432,10 @@ impl Encoding {
             }
             self.force_idr.store(true, Ordering::Release);
         }
+    }
+
+    fn refused(&self) -> u32 {
+        if let EncoderState::Running(thread) = &self.state { thread.refused() } else { 0 }
     }
 
     fn finished(&self) -> Vec<EncodedPacket> {
@@ -439,21 +521,44 @@ mod tests {
     #[test]
     fn video_sizes() {
         let full_hd = (1920, 1080);
+        let fit = |preset, source| sizes::fit(preset, source, true);
         assert_eq!(fit(full_hd, (2560, 1440)), full_hd);
         assert_eq!(fit(full_hd, (1280, 720)), (1280, 720));
-        assert_eq!(fit(full_hd, (1600, 1200)), (1600, 900));
         assert_eq!(fit(full_hd, (0, 0)), full_hd);
         assert_eq!(fit(full_hd, (1, 1)), (2, 2));
         assert_eq!(fit((1280, 720), (1366, 768)), (1280, 720), "nearly 16:9");
-        assert_eq!(video_size(true, false, full_hd, (1366, 768)), (1366, 768));
-        assert_eq!(video_size(false, true, full_hd, (1366, 768)), full_hd);
-        assert_eq!(video_size(false, true, full_hd, (3440, 1440)), full_hd);
+        for sharp in [(1366, 768), (1360, 768), (1920, 1078), (1912, 1080)] {
+            assert_eq!(fit(full_hd, sharp), sharp, "not scaled by a few pixels");
+        }
+        let sizing = |native, upscale| Sizing { screen: None, in_window: false, native, upscale, preset: full_hd, longest: 4096 };
+        assert_eq!(sizing(true, false).video((1366, 768)), (1366, 768));
+        assert_eq!(sizing(false, true).video((1366, 768)), full_hd);
+        assert_eq!(sizing(false, true).video((3440, 1440)), full_hd);
         assert_eq!(even((1367, 769)), (1366, 768));
+    }
+
+    #[test]
+    fn native_stays_within_what_the_encoder_takes() {
+        let native = |codec| Sizing {
+            screen: None,
+            in_window: false,
+            native: true,
+            upscale: false,
+            preset: (1920, 1080),
+            longest: longest_side(codec),
+        };
+        let (h264, hevc) = (native(VideoCodec::H264), native(VideoCodec::Hevc));
+        assert_eq!(h264.video((5120, 1440)), (4096, 1152));
+        assert_eq!(h264.video((1440, 5120)), (1152, 4096));
+        assert_eq!(h264.video((3840, 2160)), (3840, 2160));
+        assert_eq!(hevc.video((5120, 1440)), (5120, 1440));
+        assert_eq!(hevc.video((10240, 2880)), (8192, 2304));
     }
 
     #[test]
     fn wide_sources_keep_their_shape() {
         let full_hd = (1920, 1080);
+        let fit = |preset, source| sizes::fit(preset, source, true);
         assert_eq!(fit(full_hd, (2560, 1600)), (1728, 1080));
         assert_eq!(fit(full_hd, (1280, 800)), (1280, 800), "never enlarged");
         assert_eq!(fit(full_hd, (2160, 1440)), (1620, 1080));
@@ -462,9 +567,61 @@ mod tests {
         assert_eq!(fit(full_hd, (5120, 1440)), (1920, 540));
         assert_eq!(fit((1280, 720), (3000, 240)), (1280, 146), "large enough for encoders");
         assert_eq!(fit((1280, 720), (250, 100)), (364, 146), "and in its shape");
-        // Narrow ones are stretched as before.
-        assert_eq!(fit(full_hd, (1440, 1080)), (1440, 810));
-        assert_eq!(fit(full_hd, (1280, 1024)), (1280, 720));
+    }
+
+    #[test]
+    fn narrow_ones_are_stretched_and_lose_no_line() {
+        let full_hd = (1920, 1080);
+        let fit = |preset, source| sizes::fit(preset, source, true);
+        assert_eq!(fit(full_hd, (1440, 1080)), full_hd);
+        assert_eq!(fit(full_hd, (1280, 960)), (1706, 960));
+        assert_eq!(fit(full_hd, (1280, 1024)), (1820, 1024));
+        assert_eq!(fit(full_hd, (1600, 1200)), full_hd);
+        assert_eq!(fit((1280, 720), (1440, 1080)), (1280, 720));
+    }
+
+    #[test]
+    fn a_window_is_never_stretched() {
+        let full_hd = (1920, 1080);
+        let fit = |preset, source| sizes::fit(preset, source, false);
+        assert_eq!(fit(full_hd, (1000, 800)), (1000, 800));
+        assert_eq!(fit(full_hd, (1720, 1392)), (1334, 1080), "half of a 21:9 screen");
+        assert_eq!(fit(full_hd, (1920, 1032)), (1920, 1032));
+        assert_eq!(fit(full_hd, (2560, 1440)), full_hd);
+        assert_eq!(fit((1280, 720), (1366, 768)), (1280, 720), "nearly 16:9");
+        assert_eq!(fit(full_hd, (0, 0)), full_hd);
+    }
+
+    #[test]
+    fn a_game_that_fills_the_screen_is_as_large_as_the_screen() {
+        let full_hd = (1920, 1080);
+        for native in [false, true] {
+            let on = |screen| Sizing { screen: Some(screen), in_window: false, native, upscale: false, preset: full_hd, longest: 8192 };
+            for source in [(1920, 1078), (1918, 1078), full_hd] {
+                assert_eq!(on(full_hd).video(source), full_hd, "{source:?}");
+                assert!(!needs_new_video(native, full_hd, on(full_hd).video(source)));
+            }
+            assert_eq!(on(full_hd).video((1920, 1032)), (1920, 1032), "beside the taskbar");
+            assert_eq!(on((1280, 720)).video((1276, 716)), (1280, 720));
+            assert_eq!(on((1280, 800)).video(full_hd), full_hd, "larger than its screen");
+        }
+    }
+
+    #[test]
+    fn an_upright_screen_gives_an_upright_video() {
+        let full_hd = (1920, 1080);
+        let fit = |preset, source| sizes::fit(preset, source, true);
+        assert_eq!(fit(full_hd, (1080, 1920)), (1080, 1920));
+        assert_eq!(fit(full_hd, (1440, 2560)), (1080, 1920));
+        assert_eq!(fit((1280, 720), (1080, 1920)), (720, 1280));
+        assert_eq!(fit((3840, 2160), (1440, 2560)), (1440, 2560), "never enlarged");
+        assert_eq!(fit(full_hd, (1200, 1920)), (1080, 1728), "16:10");
+        assert_eq!(fit(full_hd, (900, 1000)), (900, 1000), "a window");
+        assert_eq!(area_video_size(false, full_hd, (1080, 1920)), (1080, 1920));
+        assert_eq!(area_video_size(false, full_hd, (600, 800)), (600, 800));
+        // The screen is turned while it is recorded.
+        assert!(needs_new_video(false, full_hd, (1080, 1920)) && needs_new_video(true, full_hd, (1080, 1920)));
+        assert_eq!(shown_in(full_hd, (1080, 1920)), (606, 1080));
     }
 
     #[test]
@@ -472,9 +629,44 @@ mod tests {
         let full_hd = (1920, 1080);
         assert!(needs_new_video(false, (1280, 720), (1920, 804)));
         assert!(!needs_new_video(false, full_hd, (1280, 720)), "only smaller");
+        assert!(needs_new_video(false, (1280, 720), full_hd), "it would be blurred");
+        assert!(!needs_new_video(false, (1280, 720), (1296, 730)), "nobody sees that");
         assert!(!needs_new_video(false, (1920, 804), (1720, 720)));
         assert!(needs_new_video(true, full_hd, (1280, 720)));
         assert!(!needs_new_video(true, full_hd, full_hd));
+    }
+
+    #[test]
+    fn a_recording_keeps_its_size() {
+        let full_hd = (1920, 1080);
+        // From full screen to a window, on a 4K screen too.
+        for source in [(1920, 1032), (3840, 2090), (3440, 1400), (1280, 720)] {
+            assert!(keeps_size(full_hd, fit(full_hd, source, false)), "{source:?}");
+        }
+        assert!(keeps_size((1600, 900), full_hd));
+        assert!(!keeps_size((640, 400), full_hd), "a small start window");
+        assert!(!keeps_size((1280, 720), full_hd));
+
+        // Unless another codec was chosen, and that cannot have it.
+        let wide = (5120, 1440);
+        let sizing = |codec| Sizing { screen: None, in_window: false, native: true, upscale: false, preset: full_hd, longest: longest_side(codec) };
+        for natural in [None, Some(wide)] {
+            assert!(sizing(VideoCodec::Hevc).keeps(wide, natural));
+            assert!(!sizing(VideoCodec::H264).keeps(wide, natural));
+        }
+        assert!(sizing(VideoCodec::H264).keeps((640, 400), None));
+        assert!(!sizing(VideoCodec::H264).keeps((640, 400), Some(full_hd)));
+    }
+
+    #[test]
+    fn another_shape_is_shown_whole() {
+        let full_hd = (1920, 1080);
+        assert_eq!(shown_in(full_hd, full_hd), full_hd);
+        assert_eq!(shown_in(full_hd, (1280, 720)), full_hd, "only smaller");
+        assert_eq!(shown_in(full_hd, (1920, 1032)), (1920, 1032));
+        assert_eq!(shown_in(full_hd, (1440, 1080)), (1440, 1080));
+        assert_eq!(shown_in((1920, 1032), full_hd), (1834, 1032));
+        assert_eq!(shown_in(full_hd, (0, 0)), full_hd);
     }
 
     #[test]
@@ -492,7 +684,7 @@ mod tests {
     #[ignore = "needs a graphics card"]
     fn only_the_marked_area_is_used() {
         let (device, context) = gpu::create_device(None).unwrap();
-        let scaling = Scaling { from: (200, 100), to: (400, 200), fps: 60, nv12: true, full_range: false };
+        let scaling = Scaling { from: (200, 100), to: (400, 200), shown: (400, 200), fps: 60, nv12: true, full_range: false };
         let mut stage = Stage::new(device.clone(), context.clone(), scaling, 0.0);
         stage.area = Some([300, 200, 500, 300]);
         assert!(stage.open_pool());
@@ -508,17 +700,23 @@ mod tests {
     fn source_sizes() {
         let preset = (1920, 1080);
         let source = Source { size_hint: Some((2560, 1440)), ..Source::default() };
-        assert_eq!(source_size(true, &source, Some((800, 600)), preset), (2560, 1440));
-        assert_eq!(source_size(false, &source, Some((800, 600)), preset), (800, 600));
-        assert_eq!(source_size(false, &source, Some((160, 28)), preset), preset);
-        assert_eq!(source_size(true, &Source::default(), None, preset), preset);
+        assert_eq!(source_size(true, &source, Some((800, 600))), Some((2560, 1440)));
+        assert_eq!(source_size(false, &source, Some((800, 600))), Some((800, 600)));
+        assert_eq!(source_size(false, &source, Some((160, 28))), None);
+        assert_eq!(source_size(true, &Source::default(), None), None);
+        let nothing = Source::default();
+        assert_eq!(likely_size(true, &nothing, None, preset), preset);
+        assert_eq!(likely_size(true, &nothing, Some((160, 28)), preset), preset);
+        // The game's window is gone, so the screen is seen.
+        assert_eq!(likely_size(true, &nothing, Some((2560, 1440)), preset), (2560, 1440));
+        assert_eq!(likely_size(false, &nothing, Some((2560, 1600)), preset), (2560, 1600));
     }
 
     #[test]
     #[ignore = "needs a graphics card"]
     fn stage_keeps_the_rate_and_loses_nothing() {
         let (device, context) = gpu::create_device(None).unwrap();
-        let scaling = Scaling { from: (1280, 720), to: (640, 360), fps: 60, nv12: true, full_range: false };
+        let scaling = Scaling { from: (1280, 720), to: (640, 360), shown: (640, 360), fps: 60, nv12: true, full_range: false };
         let mut stage = Stage::new(device.clone(), context.clone(), scaling, 0.5);
         assert!(stage.open_pool());
         let count = stage.pool.as_ref().unwrap().len();

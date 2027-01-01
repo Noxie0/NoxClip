@@ -13,7 +13,7 @@ use rewarp::clip_tag::{self, ClipTag};
 use rewarp::config::{
     normalize_loaded_config, AppConfig, ContainerFormat, VideoCodec,
 };
-use rewarp::library::{import_external_clips, ClipLibrary};
+use rewarp::library::{import_external_clips, ClipLibrary, Import};
 use rewarp::remuxer::{
     edit_mp4_lossless, is_mix_track_name, save_packets,
     probe_mp4_audio_track_names, probe_mp4_metadata, ClipEditSpec, Mp4Metadata, MIX_TRACK_NAME,
@@ -471,11 +471,11 @@ fn the_storage_limit_spares_the_clip_being_kept() {
             .unwrap();
         ids.push(clip.id);
     }
-    library
-        .enforce_quota(&root, 500, true, Some(ids[0]))
-        .unwrap();
-    assert!(titles(&library).contains(&"kept".to_owned()));
-    assert!(root.join("kept.mp4").exists());
+    let (used, deletable) = library.look_for_room(&root, &[ids[0]]).unwrap();
+    assert_eq!((used, deletable.len()), (2000, 1));
+    assert_eq!(library.delete_for_room(&root, &deletable[0]), Ok(true));
+    assert_eq!(titles(&library), ["kept"]);
+    assert!(root.join("kept.mp4").exists() && !root.join("other.mp4").exists());
 }
 
 #[test]
@@ -488,8 +488,16 @@ fn only_clips_count_for_the_storage_limit() {
         .register_clip(&file, &root, "clip", "Hades", &metadata(640), 1)
         .unwrap();
     std::fs::write(root.join("holiday.iso"), vec![1u8; 5000]).unwrap();
-    assert_eq!(library.enforce_quota(&root, 500, true, None), Ok(0));
-    assert!(file.exists());
+    // From before another clips folder was chosen.
+    let elsewhere = folder.join("elsewhere.mp4");
+    std::fs::write(&elsewhere, vec![1u8; 5000]).unwrap();
+    library
+        .register_clip(&elsewhere, &root, "elsewhere", "Hades", &metadata(640), 1)
+        .unwrap();
+    assert_eq!(library.used_bytes(&root), 400);
+    let (used, deletable) = library.look_for_room(&root, &[]).unwrap();
+    assert_eq!((used, deletable.len()), (400, 1));
+    assert!(file.exists() && elsewhere.exists());
 }
 
 #[test]
@@ -529,8 +537,8 @@ fn import_compares_contents() {
     let size = |file: &PathBuf| file.metadata().unwrap().len();
     assert_eq!(size(&files[0]), size(&files[1]));
     let import = || import_external_clips(&folders, &root, false).unwrap();
-    assert_eq!(import(), (2, 0));
-    assert_eq!(import(), (0, 2));
+    assert_eq!(import(), Import { imported: 2, known: 0, failed: 0 });
+    assert_eq!(import(), Import { imported: 0, known: 2, failed: 0 });
 }
 
 /// Rewarp writes its info into a clip and renames it. That must not make the
@@ -543,7 +551,7 @@ fn import_knows_tagged_clips() {
     std::fs::create_dir(&source).unwrap();
     std::fs::rename(test_clip(&folder), source.join("clip.mp4")).unwrap();
     let import = || import_external_clips(std::slice::from_ref(&source), &root, false).unwrap();
-    assert_eq!(import(), (1, 0));
+    assert_eq!(import(), Import { imported: 1, known: 0, failed: 0 });
     let ours = root.join("other recorder").join("clip.mp4");
     let tag = ClipTag {
         game: "Hades".into(),
@@ -552,7 +560,7 @@ fn import_knows_tagged_clips() {
     };
     clip_tag::write(&ours, &tag).unwrap();
     std::fs::rename(&ours, ours.with_file_name("Good run.mp4")).unwrap();
-    assert_eq!(import(), (0, 1));
+    assert_eq!(import(), Import { imported: 0, known: 1, failed: 0 });
 }
 
 // ---- Files and program ----
@@ -608,6 +616,8 @@ fn a_single_track_is_the_mix_and_stays_on() {
     assert_eq!(probe_mp4_audio_track_names(&out), [MIX_TRACK_NAME]);
 }
 
+/// One group of alternatives with one of them on, as Apple asks for: with the mix
+/// outside of it an iPhone plays the mix and a separate track at once.
 #[test]
 fn separate_tracks_stay_off_behind_the_mix() {
     let folder = TestDir::new("separate");
@@ -620,13 +630,12 @@ fn separate_tracks_stay_off_behind_the_mix() {
     save_mp4(&with_sound(&kinds), &clip);
     let out = folder.join("out.mp4");
     trim(&clip, &out, 0.5, 1.5);
-    let tracks = sound_tracks(&out);
-    assert_eq!(tracks.len(), 4, "{tracks:?}");
-    assert!(is_mix_track_name(&tracks[0].name));
-    assert!(tracks[0].on);
-    assert_eq!(tracks[0].group, 0);
-    for track in &tracks[1..] {
-        assert!(!track.on, "{track:?}");
-        assert_eq!(track.group, 1, "{track:?}");
+    for file in [&clip, &out] {
+        let tracks = sound_tracks(file);
+        assert_eq!(tracks.len(), 4, "{tracks:?}");
+        assert!(is_mix_track_name(&tracks[0].name));
+        assert!(tracks[0].on);
+        assert!(tracks[1..].iter().all(|track| !track.on), "{tracks:?}");
+        assert!(tracks.iter().all(|track| track.group == 1), "{tracks:?}");
     }
 }

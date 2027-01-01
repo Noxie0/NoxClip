@@ -15,6 +15,7 @@ use super::frame_pool::FrameBufferPool;
 use super::pixels::{bgra_image, Crop, Nv12};
 use super::room::Place;
 use crate::mf::{open_reader, seek, unpack, visible, MediaFoundation};
+use crate::turn::Turn;
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const ALL: u32 = MF_SOURCE_READER_ALL_STREAMS.0 as u32;
@@ -23,11 +24,14 @@ const TYPE_CHANGED: u32 =
     (MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED.0 | MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0) as u32;
 /// Answers without a picture before giving up.
 const MOST_EMPTY: u32 = 12;
+/// Times are rounded: a picture that begins this much later, in seconds, is meant too.
+const CLOSE: f64 = 0.002;
 
 /// What the decoder delivers.
 #[derive(Clone, Copy)]
 struct Format {
     see: Crop,
+    turn: Turn,
     stride: u32,
     fps: u32,
     bt601: bool,
@@ -119,9 +123,9 @@ impl VideoReader {
         Ok(Self { reader, blitter, format, target: None, refused: 0, _place: place, _mf: mf })
     }
 
-    /// The size of the picture.
+    /// The size of the picture, the right way up.
     pub(super) fn size(&self) -> (u32, u32) {
-        (self.format.see.w, self.format.see.h)
+        self.format.turn.size((self.format.see.w, self.format.see.h))
     }
 
     /// Frames are wanted to fit into this size.
@@ -172,8 +176,21 @@ impl VideoReader {
     /// `exact`: this very frame, and not the one before it, which is quicker
     /// to get.
     fn picture(&mut self, frame: &IMFSample, pool: &FrameBufferPool, exact: bool) -> Option<ColorImage> {
-        let (out_w, out_h) = self.effective_out_dims();
-        let Format { see, stride, fps, bt601, full_range, nv12 } = self.format;
+        let stored = self.as_stored(frame, pool, exact)?;
+        let turn = self.format.turn;
+        if turn.is_none() {
+            return Some(stored);
+        }
+        let [w, h] = stored.size;
+        let mut pixels = pool.take(w * h);
+        turn.pixels(&stored.pixels, w, &mut pixels);
+        pool.recycle_image(stored);
+        Some(ColorImage { size: turn.size((w, h)).into(), pixels })
+    }
+
+    fn as_stored(&mut self, frame: &IMFSample, pool: &FrameBufferPool, exact: bool) -> Option<ColorImage> {
+        let Format { see, turn, stride, fps, bt601, full_range, nv12 } = self.format;
+        let (out_w, out_h) = turn.size(self.effective_out_dims());
         if let Some(blitter) = &mut self.blitter {
             let blit = Blit { see, out_w, out_h, fps, bt601, full_range };
             if let Some(done) = blitter.picture(frame, &blit, pool, exact) {
@@ -268,40 +285,69 @@ impl VideoReader {
         self.next_frame_at(0.0, pool, &AtomicBool::new(false))
     }
 
-    /// The frame at `secs`; after 0.45 s of decoding, as close as it got.
+    /// Whether a frame is still on the screen `secs` into the clip.
+    fn lasts_until(&self, secs: f32, frame: &IMFSample) -> bool {
+        let usual = 1.0 / f64::from(self.format.fps);
+        // SAFETY: plain calls.
+        let (begin, length) = unsafe { (frame.GetSampleTime().unwrap_or(0), frame.GetSampleDuration().unwrap_or(0)) };
+        let length = if length > 0 { length as f64 / 1e7 } else { usual };
+        begin as f64 / 1e7 + length > f64::from(secs) + CLOSE.min(usual / 4.0)
+    }
+
+    /// Jumps to the frame that is on the screen at `secs`, which is also the one
+    /// a trim from there begins with. For `at_most` that long, see `land`.
     /// `newest`: gives up when this is no longer the newest seek.
     pub(super) fn seek_and_land(
         &mut self,
         secs: f32,
+        at_most: Duration,
         pool: &FrameBufferPool,
         cancel: &AtomicBool,
         newest: Option<(&AtomicU64, u64)>,
-    ) -> Option<(f32, ColorImage)> {
+    ) -> Option<Landed> {
         self.seek(secs);
-        let deadline = Instant::now() + Duration::from_millis(450);
+        self.land(secs, at_most, pool, || {
+            cancel.load(Ordering::Acquire) || newest.is_some_and(|(seq, mine)| seq.load(Ordering::Acquire) != mine)
+        })
+    }
+
+    /// Reads on to the frame that is on the screen at `secs`. When time is up it
+    /// is the one it got to, and the next call goes on from there.
+    pub(super) fn land(&mut self, secs: f32, at_most: Duration, pool: &FrameBufferPool, stop: impl Fn() -> bool) -> Option<Landed> {
+        let deadline = Instant::now() + at_most;
         let mut closest: Option<(f32, IMFSample)> = None;
-        let mut empty = 0;
-        while empty < MOST_EMPTY && (closest.is_none() || Instant::now() < deadline) {
-            if cancel.load(Ordering::Acquire) || newest.is_some_and(|(seq, mine)| seq.load(Ordering::Acquire) != mine) {
+        let (mut empty, mut late) = (0, false);
+        while empty < MOST_EMPTY && !late {
+            if stop() {
                 return None;
             }
             match self.read() {
                 Read::Frame(pts, frame) => {
-                    if pts >= secs - 0.025 {
+                    if self.lasts_until(secs, &frame) {
                         if let Some(picture) = self.picture(&frame, pool, true) {
-                            return Some((pts, picture));
+                            return Some(Landed { pts, picture, there: true });
                         }
                         empty += 1;
                     }
                     closest = Some((pts, frame));
+                    late = Instant::now() >= deadline;
                 }
                 Read::Nothing => empty += 1,
                 Read::End | Read::Failed => break,
             }
         }
+        // Where nothing more comes, the last one is the right one.
         let (pts, frame) = closest?;
-        Some((pts, self.picture(&frame, pool, true)?))
+        Some(Landed { pts, picture: self.picture(&frame, pool, true)?, there: !late })
     }
+}
+
+/// Where a jump got to.
+pub(super) struct Landed {
+    pub(super) pts: f32,
+    pub(super) picture: ColorImage,
+    /// It is the frame it was looking for.
+    pub(super) there: bool,
 }
 
 /// The size of a picture made smaller by `scale`. Where the wanted size is
@@ -360,10 +406,11 @@ fn read_format(reader: &IMFSourceReader) -> Option<Format> {
         let t = reader.GetCurrentMediaType(VIDEO).ok()?;
         let nv12 = t.GetGUID(&MF_MT_SUBTYPE).ok()? == MFVideoFormat_NV12;
         let (stored_w, stored_h) = unpack(t.GetUINT64(&MF_MT_FRAME_SIZE).ok()?);
+        let own = reader.GetNativeMediaType(VIDEO, 0).ok();
         // Decoders often give the stored size only; the file knows better.
         let see = visible(&t).or_else(|| {
-            let own = reader.GetNativeMediaType(VIDEO, 0).ok()?;
-            visible(&own).or_else(|| own.GetUINT64(&MF_MT_FRAME_SIZE).ok().map(unpack).map(|(w, h)| (0, 0, w, h)))
+            let own = own.as_ref()?;
+            visible(own).or_else(|| own.GetUINT64(&MF_MT_FRAME_SIZE).ok().map(unpack).map(|(w, h)| (0, 0, w, h)))
         });
         let (x, y, w, h) = see.unwrap_or((0, 0, stored_w, stored_h));
         let see = Crop { x, y, w: w.min(stored_w.saturating_sub(x)), h: h.min(stored_h.saturating_sub(y)) };
@@ -373,6 +420,7 @@ fn read_format(reader: &IMFSourceReader) -> Option<Format> {
         let (frames, secs) = unpack(t.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or(0));
         Some(Format {
             see,
+            turn: own.as_ref().map_or(Turn::None, crate::mf::turn),
             stride: t.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or(0, |s| (s as i32).unsigned_abs()).max(stored_w),
             fps: frames.checked_div(secs).filter(|f| *f > 0).map_or(60, |f| f.clamp(15, 1000)),
             bt601: t.GetUINT32(&MF_MT_YUV_MATRIX).is_ok_and(|m| m == MFVideoTransferMatrix_BT601.0 as u32),
@@ -384,7 +432,63 @@ fn read_format(reader: &IMFSourceReader) -> Option<Format> {
 
 #[cfg(test)]
 mod tests {
-    use super::fit_exactly;
+    use super::*;
+
+    /// `REWARP_TEST_CLIPS=<a.mp4;b.mp4> cargo test --lib jumps_land -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs clips of your own"]
+    fn jumps_land_on_the_picture_of_that_moment() {
+        let clips = std::env::var("REWARP_TEST_CLIPS").expect("REWARP_TEST_CLIPS");
+        let readers: &[fn(&Path) -> Result<VideoReader, String>] = match std::env::var_os("REWARP_TEST_CPU") {
+            Some(_) => &[VideoReader::open_cpu],
+            None => &[VideoReader::open_cpu, VideoReader::open],
+        };
+        for path in clips.split(';').map(Path::new) {
+            let times = crate::remuxer::probe_mp4_frame_times(path);
+            for open in readers {
+                let mut reader = open(path).unwrap();
+                reader.set_target_dims(320, 180);
+                let pool = FrameBufferPool::new();
+                let mut took = Vec::new();
+                for i in 0..24 {
+                    // Within a frame, on one, and just before one.
+                    let n = (i * 7919 + 13) % times.len();
+                    let next = times.get(n + 1).copied().unwrap_or(times[n] + 0.01);
+                    let at = [times[n], times[n] * 0.4 + next * 0.6, next - 0.004][i % 3].max(times[n]);
+                    let began = Instant::now();
+                    let found = reader.seek_and_land(at as f32, Duration::from_secs(9), &pool, &AtomicBool::new(false), None).unwrap().pts;
+                    took.push(began.elapsed().as_millis());
+                    assert!((f64::from(found) - times[n]).abs() < 0.001, "{at} s shows {found} s, not {} s", times[n]);
+                }
+                took.sort_unstable();
+                println!("{}: {} ms, at most {} ms", path.display(), took[took.len() / 2], took[took.len() - 1]);
+            }
+        }
+    }
+
+    /// On a PC that needs long for every picture.
+    #[test]
+    fn a_jump_that_takes_too_long_goes_on_to_the_right_picture() {
+        let dir = crate::test_dir::TestDir::new("slow-jump");
+        let clip = dir.join("a.mp4");
+        if super::super::turned_test::film(&clip).is_none() {
+            return;
+        }
+        let times = crate::remuxer::probe_mp4_frame_times(&clip);
+        let (pool, go_on) = (FrameBufferPool::new(), AtomicBool::new(false));
+        let mut reader = VideoReader::open_cpu(&clip).unwrap();
+        let end = times[times.len() - 1] + 1.0;
+        for (at, right) in [(times[12] + 0.01, 12), (times[5], 5), (end, times.len() - 1)] {
+            let mut landed = reader.seek_and_land(at as f32, Duration::ZERO, &pool, &go_on, None).unwrap();
+            let mut steps = 1;
+            while !landed.there {
+                assert!(f64::from(landed.pts) < at && steps < 60, "{} after {steps} steps to {at}", landed.pts);
+                let Some(next) = reader.land(at as f32, Duration::ZERO, &pool, || false) else { break };
+                (landed, steps) = (next, steps + 1);
+            }
+            assert!(steps > 3 && (f64::from(landed.pts) - times[right]).abs() < 0.001, "{} s for {at} s", landed.pts);
+        }
+    }
 
     #[test]
     fn pictures_get_the_very_size_asked_for() {

@@ -232,6 +232,9 @@ pub(in crate::ui) fn sections(ui: &mut Ui, state: &mut RewarpUiState, counts: &[
     ui.add_space(space::LG);
     if let Some(chosen) = widgets::segmented_in(ui, r, "library_sections", &options, shown) {
         state.pages.section = chosen;
+        // What is chosen but cannot be seen would be deleted unseen.
+        state.marked.clear();
+        state.pages.screenshots.pick_none();
         return chosen;
     }
     shown

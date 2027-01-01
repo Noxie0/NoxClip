@@ -6,7 +6,8 @@ use std::path::Path;
 
 use super::mp4_boxes::{config_box, SOUND_RATE};
 use super::mp4_mux::VideoSpan;
-use super::sound::{Sound, SoundFormat};
+use super::once::{or_without, Reader, SoundAside};
+use super::sound::{Sound, SoundFormat, SoundSink};
 use super::video_nals::ParamSets;
 use super::{flush_to_disk, save_new_file, TempFile, WRITE_BUFFER};
 use crate::config::{AppNames, VideoCodec};
@@ -36,8 +37,15 @@ pub(super) fn save_mkv(
         // side. The disk holds it in the meantime: an hour of sound is too much for memory.
         // This name also ends in "mkv.tmp", so the library clears it away after a crash.
         let spool_file = TempFile::beside(path, "sound.mkv.tmp");
-        let mut sound = Sound::new(packets, video.start, video.sound_frames());
-        let mut tracks = spool_sound(&mut sound, separate, &spool_file.path)?;
+        let mut tracks = {
+            let mut reader = Reader::default();
+            let mut aside = SoundAside::begin(packets, path, "rewarp-sound.mkv.tmp");
+            or_without(&mut aside, |aside| aside.finish(&mut reader));
+            let packets = aside.as_ref().map_or(packets, SoundAside::packets);
+            let mut sound = Sound::new(packets, video.start, video.sound_frames());
+            // What was put aside goes here and makes room before the pictures come.
+            spool_sound(&mut sound, separate, &spool_file.path)?
+        };
 
         let mut entries = video_entry(codec, width, height, fps, &header_params(&video, codec)?);
         for track in &tracks {
@@ -114,8 +122,9 @@ fn info(length_100ns: i64) -> Vec<u8> {
 /// They are nearly always in the very first frame.
 fn header_params(video: &VideoSpan<'_>, codec: VideoCodec) -> Result<ParamSets, String> {
     let mut params = ParamSets::default();
+    let mut reader = Reader::default();
     for packet in &video.frames {
-        params.convert_packet(codec, packet)?;
+        params.convert_packet(codec, packet, &mut reader)?;
         if params.complete(codec) {
             break;
         }
@@ -191,6 +200,35 @@ impl SpooledTrack {
     }
 }
 
+/// A track on its way into the file for sound.
+struct Spool<'a> {
+    w: &'a mut BufWriter<File>,
+    start: u64,
+    end: u64,
+    samples_before: u64,
+    /// Size and time of each.
+    packets: Vec<(u32, u64)>,
+}
+
+impl SoundSink for Spool<'_> {
+    fn add(&mut self, packet: &[u8], samples: u32) -> Result<(), String> {
+        let size = u32::try_from(packet.len()).map_err(|_| "write mkv: sample over 4 GB")?;
+        self.w.write_all(packet).map_err(write_failed)?;
+        let rate = u64::from(SOUND_RATE);
+        self.packets.push((size, (self.samples_before * TICKS_PER_SEC + rate / 2) / rate));
+        self.samples_before += u64::from(samples);
+        self.end += u64::from(size);
+        Ok(())
+    }
+
+    fn restart(&mut self) -> Result<(), String> {
+        self.w.seek(SeekFrom::Start(self.start)).map_err(write_failed)?;
+        (self.end, self.samples_before) = (self.start, 0);
+        self.packets.clear();
+        Ok(())
+    }
+}
+
 fn spool_sound(
     sound: &mut Sound<'_>,
     separate: Option<&AppNames>,
@@ -205,18 +243,9 @@ fn spool_sound(
     let mut start = 0u64;
     let mut tracks = Vec::new();
     for (number, source) in (2u8..).zip(sources) {
-        let mut packets = Vec::new();
-        let mut frames_before = 0u64;
-        let mut end = start;
-        let format = sound.encode(&source, |data, frames| {
-            let size = u32::try_from(data.len()).map_err(|_| "write mkv: sample over 4 GB")?;
-            w.write_all(data).map_err(write_failed)?;
-            let rate = u64::from(SOUND_RATE);
-            packets.push((size, (frames_before * TICKS_PER_SEC + rate / 2) / rate));
-            frames_before += u64::from(frames);
-            end += u64::from(size);
-            Ok(())
-        })?;
+        let mut spool = Spool { w: &mut w, start, end: start, samples_before: 0, packets: Vec::new() };
+        let format = sound.write(&source, &mut spool)?;
+        let Spool { end, packets, .. } = spool;
         // Each track gets a handle of its own, so reading them in turns needs no seeking.
         let mut file = File::open(path).map_err(write_failed)?;
         file.seek(SeekFrom::Start(start)).map_err(write_failed)?;
@@ -239,9 +268,10 @@ fn write_blocks(
 ) -> Result<(), String> {
     // Starts anew, so the same sets as in the header are left out of the frames.
     let mut params = ParamSets::default();
+    let mut reader = Reader::default();
     let mut any = false;
     for packet in &video.frames {
-        let (data, key) = params.convert_packet(codec, packet)?;
+        let (data, key) = params.convert_packet(codec, packet, &mut reader)?;
         if data.is_empty() {
             continue;
         }

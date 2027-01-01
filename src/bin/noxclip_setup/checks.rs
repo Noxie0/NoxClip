@@ -20,6 +20,14 @@ pub(super) enum PcCheck {
 }
 
 impl PcCheck {
+    /// One that never ends.
+    #[cfg(test)]
+    pub(super) fn waiting() -> Self {
+        let (tx, rx) = mpsc::channel();
+        std::mem::forget(tx);
+        Self::Running(rx)
+    }
+
     pub(super) fn start(ctx: &Context, clips: Option<String>) -> Self {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();

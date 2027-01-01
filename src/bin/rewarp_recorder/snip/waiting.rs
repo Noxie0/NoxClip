@@ -10,11 +10,11 @@ use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, PostQuitMessage, SetTimer, MA_NOACTIVATE, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    DefWindowProcW, DestroyWindow, FindWindowW, PostMessageW, PostQuitMessage, SetTimer, MA_NOACTIVATE, WM_LBUTTONUP, WM_MOUSEACTIVATE,
     WM_TIMER,
 };
 
-use super::sheet::{self, Motion, Sheet};
+use super::super::sheet::{self, Motion, Sheet};
 
 const SIDE: f32 = 76.0;
 
@@ -23,6 +23,16 @@ static NOW: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn end() {
     NOW.store(true, Ordering::Relaxed);
+}
+
+/// The same for one that another program shows.
+pub(super) fn end_elsewhere() {
+    // SAFETY: a click for a window that may be gone meanwhile.
+    unsafe {
+        if let Ok(hwnd) = FindWindowW(w!("RewarpSnipWait"), None) {
+            let _ = PostMessageW(hwnd, WM_LBUTTONUP, WPARAM(0), LPARAM(0));
+        }
+    }
 }
 
 struct Number {
@@ -70,7 +80,7 @@ impl Number {
             return false;
         }
         let number = left.as_secs() + 1;
-        let moves = self.motion.now().1;
+        let moves = self.motion.moves();
         if number != self.shown {
             self.shown = number;
             let whole = self.canvas.whole();
@@ -80,7 +90,7 @@ impl Number {
         } else if !moves {
             return false;
         }
-        self.sheet.show(self.hwnd, self.at, self.motion.now().0);
+        self.sheet.show(self.hwnd, self.at, self.motion.draw());
         moves
     }
 }

@@ -145,7 +145,8 @@ fn dragged(area: Area, mut side: [i8; 2], by: Point, size: Point, shape: f32) ->
         let (low, high) = (area[i], area[i + 2]);
         let (a, b) = match side[i] {
             _ if moved => {
-                let by = by[i].clamp(-low, size[i] - high);
+                // Rounding can put it a hair outside, where nothing is left to move.
+                let by = by[i].clamp(-low, (size[i] - high).max(-low));
                 (low + by, high + by)
             }
             ..0 => (low + by[i], high),
@@ -181,7 +182,7 @@ fn shaped(a: Area, side: [i8; 2], shape: f32, size: Point) -> Area {
         at.clamp(0.0, (most - long).max(0.0))
     };
     let (x, y) = (begin(side[0], a[0], a[2], w, size[0]), begin(side[1], a[1], a[3], h, size[1]));
-    [x, y, x + w, y + h]
+    [x, y, (x + w).min(size[0]), (y + h).min(size[1])]
 }
 
 #[cfg(test)]
@@ -197,6 +198,23 @@ mod tests {
         assert_eq!(dragged(area, [0, 0], [500.0, -500.0], size, 0.0), [60.0, 0.0, 100.0, 30.0]);
     }
 
+
+    #[test]
+    fn a_frame_as_large_as_the_picture_can_be_moved() {
+        for size in [[2560.0, 1600.0], [1280.0, 800.0], [1920.0, 800.0], [3840.0, 1600.0], [2256.0, 1504.0], [333.0, 77.0]] {
+            for shape in [4.0 / 3.0, 16.0 / 9.0, 4.0 / 5.0, 21.0 / 9.0, 9.0 / 16.0, 1.0] {
+                let mut cut = Cut::default();
+                cut.begin([0.0, 0.0, size[0], size[1]]);
+                cut.hold(shape, size);
+                for by in [[0.0, 0.0], [3.0, 3.0], [-900.0, 900.0]] {
+                    let a = dragged(cut.area, [0, 0], by, size, shape);
+                    assert!(a[0] >= 0.0 && a[1] >= 0.0 && a[2] <= size[0] && a[3] <= size[1], "{size:?} {shape} {a:?}");
+                }
+            }
+        }
+        // However it came to that.
+        assert_eq!(dragged([0.0, 0.0, 10.0, 10.001], [0, 0], [5.0, 5.0], [10.0, 10.0], 0.0), [0.0, 0.0, 10.0, 10.0]);
+    }
 
     #[test]
     fn a_shape_is_kept_inside_the_picture() {

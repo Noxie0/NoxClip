@@ -8,6 +8,8 @@ mod choices;
 mod clip_length;
 mod encoder_load;
 mod former;
+mod frame_rate;
+mod labels;
 mod load;
 mod normalize;
 mod parse;
@@ -18,17 +20,18 @@ mod size_estimate;
 mod video;
 mod views;
 
-pub use app_tracks::{app_name, same_app, AppNames, APP_TRACKS};
-pub use choices::{AutoKeep, EcoMode, Hotkey, OverlayItem, OverlayMode, OverlayPlace, ScreenshotCard, SnipBar, UiSound};
+pub use app_tracks::{app_name, same_app, AppNames, APP_TRACKS, SOUND_TRACKS};
+pub use choices::{AutoKeep, EcoMode, Hotkey, OverlayItem, OverlayMode, OverlayPlace, ScreenshotCard, SnipBar, UiSound, UploadTo};
 pub use clip_length::ClipLength;
 pub use encoder_load::fits_encode_budget;
+pub use frame_rate::FrameRate;
 pub use normalize::{normalize_loaded_config, OVERLAY_INK_RANGE, OVERLAY_MARGIN_RANGE, OVERLAY_ROUND_RANGE, OVERLAY_SIZE_RANGE, QP_RANGE};
 pub use settings::{
-    AppConfig, AppSettings, AutoClipSettings, AutoMoments, EncoderSpeed, GameProfile, GameSettings, OwnSound, Hotkeys, LibrarySettings,
+    AppConfig, AppSettings, AutoClipSettings, AutoMoments, CloudSettings, EncoderSpeed, GameProfile, GameSettings, OwnSound, Hotkeys, LibrarySettings,
     LimitSettings, MicSettings, OverlayLook, OverlayRow, OverlaySettings, OverlaySpots, ProgramSound, ReplaySettings, ScreenshotSettings, SharingSettings, SoundSettings, TrashedFolder, TrashedSubfolder,
     VideoSettings, WindowSettings, DEFAULT_DISCORD_APP_ID,
 };
 pub use video::{
-    ContainerFormat, FrameRate, RateControl, Resolution, SharpenLevel, MBPS_RANGE, recommended_mbps,
+    ContainerFormat, RateControl, Resolution, SharpenLevel, MBPS_RANGE, recommended_mbps,
     VideoCodec, VideoQuality,
 };

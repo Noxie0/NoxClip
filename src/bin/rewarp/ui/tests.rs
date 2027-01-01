@@ -6,6 +6,10 @@ use crate::ui::viewer::tests::clip;
 use eframe::egui::{Event, FullOutput, Modifiers, PointerButton, RawInput, Shape};
 use rewarp::ipc::{ClipChange, Request};
 
+mod choosing;
+mod cloud;
+mod fits;
+mod limit;
 mod rest;
 
 pub fn context() -> egui::Context {
@@ -17,7 +21,9 @@ pub fn context() -> egui::Context {
 
 fn input(events: Vec<Event>) -> RawInput {
     let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
-    RawInput { screen_rect: Some(screen), events, ..Default::default() }
+    let held = |e: &Event| if let Event::Key { modifiers, .. } = e { Some(*modifiers) } else { None };
+    let modifiers = events.iter().find_map(held).unwrap_or_default();
+    RawInput { screen_rect: Some(screen), modifiers, events, ..Default::default() }
 }
 
 pub fn with_ui(test: impl FnMut(&mut Ui)) {
@@ -72,10 +78,16 @@ pub fn click(ctx: &egui::Context, state: &mut RewarpUiState, text: &str) {
 }
 
 /// A short press.
-fn key(key: Key) -> Vec<Event> {
+pub fn key(key: Key) -> Vec<Event> {
     let modifiers = Modifiers::NONE;
     let event = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
     vec![event(true), event(false)]
+}
+
+/// The same with Ctrl held.
+pub fn with_ctrl(key: Key) -> Vec<Event> {
+    let modifiers = Modifiers { ctrl: true, command: true, ..Default::default() };
+    [true, false].map(|pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }).to_vec()
 }
 
 fn commands(output: &FullOutput) -> Vec<ViewportCommand> {
@@ -97,6 +109,21 @@ fn setup_replaces_the_app() {
     state.first_run.again = true;
     let setup = texts(&frame(&ctx, &mut state, vec![]));
     assert!(!setup.is_empty() && !setup.iter().any(|t| t == "Instant replay"));
+}
+
+/// Its bar is the one of every other page.
+#[test]
+fn setup_has_all_window_buttons() {
+    let (ctx, mut state) = (context(), RewarpUiState::for_tests());
+    state.first_run.again = true;
+    frame(&ctx, &mut state, vec![]);
+    // The one in the middle, between minimize and close.
+    let middle = Pos2::new(1280.0 - 8.0 - 36.0 - 2.0 - 18.0, 30.0);
+    let button = |pressed| Event::PointerButton { pos: middle, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    frame(&ctx, &mut state, vec![Event::PointerMoved(middle)]);
+    frame(&ctx, &mut state, vec![button(true)]);
+    frame(&ctx, &mut state, vec![button(false)]);
+    assert_eq!(state.frame.want_maximized, Some(true));
 }
 
 #[test]
@@ -145,6 +172,46 @@ fn hotkey_capture_takes_esc() {
     assert_eq!(state.settings.rebind, None);
     assert_eq!(state.snapshot.config.keys.save_clip, "None");
     assert!(state.frame.fullscreen);
+}
+
+/// The page behind has keys of its own.
+#[test]
+fn a_key_chosen_as_hotkey_does_nothing_else() {
+    let (ctx, mut state) = (context(), rest::with_clips());
+    state.navigate(crate::state::NavTab::AllClips);
+    frame(&ctx, &mut state, vec![]);
+    state.marked.flip(3);
+    state.pages.clips_open = true;
+    state.settings.rebind = Some(Hotkey::SaveClip);
+    for keys in [key(Key::Delete), key(Key::F), with_ctrl(Key::A)] {
+        frame(&ctx, &mut state, keys);
+    }
+    assert_eq!(state.marked.ids, [3]);
+    assert!(state.sent().is_empty() && state.settings.rebind.is_some());
+    // Afterwards they are for the page again.
+    (state.pages.clips_open, state.settings.rebind) = (false, None);
+    frame(&ctx, &mut state, with_ctrl(Key::A));
+    assert_eq!(state.marked.ids.len(), 40);
+}
+
+#[test]
+fn closing_names_all_that_is_under_way() {
+    let (ctx, mut state) = (context(), RewarpUiState::for_tests());
+    let (_copied, export) = std::sync::mpsc::channel();
+    let (_made, copy) = std::sync::mpsc::channel();
+    (state.waiting.export, state.waiting.copy) = (Some(export), Some(copy));
+    frame_with_close(&ctx, &mut state);
+    let mut asked = || {
+        let shown = (0..8).map(|_| texts(&frame(&ctx, &mut state, vec![]))).last().unwrap();
+        let has = |words: &str| shown.iter().any(|t| t.contains(words));
+        (has("Close NoxClip while it is still working?"), has("missing in the folder"), has("ready to paste"))
+    };
+    assert_eq!(asked(), (true, true, true));
+    drop(_copied);
+    assert_eq!(asked(), (false, false, true), "one of them is done");
+    drop(_made);
+    assert_eq!(asked(), (false, false, false));
+    assert!(!state.frame.close_notice && !state.frame.may_close);
 }
 
 #[test]

@@ -83,7 +83,7 @@ pub(super) fn nothing(ui: &mut Ui, state: &RewarpUiState) {
         "No favorites yet"
     };
     ui.add_space(space::XXL * 4.0);
-    ui.vertical_centered(|ui| {
+    widgets::above_scroll(ui, |ui| ui.vertical_centered(|ui| {
         ui.label(RichText::new(tr_ui(words)).font(text::title()).color(color::TEXT));
         if !none_at_all {
             return;
@@ -94,5 +94,5 @@ pub(super) fn nothing(ui: &mut Ui, state: &RewarpUiState) {
         ui.add_space(space::MD);
         let (r, _) = ui.allocate_exact_size(Vec2::new(widgets::keycap_width(ui, key), 28.0), Sense::hover());
         widgets::keycap(ui, r.left_center(), key);
-    });
+    }));
 }

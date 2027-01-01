@@ -57,6 +57,15 @@ impl UiSound {
 }
 
 choices! {
+    /// Where **Upload** sends a clip.
+    UploadTo {
+        Noxie = "pic.noxie.xyz",
+        /// The one in `CloudSettings`.
+        Own = "Own storage",
+    }
+}
+
+choices! {
     /// Whether the app saves power; `Auto` leaves the decision to the app.
     EcoMode {
         Auto = "Auto",
@@ -141,12 +150,12 @@ choices! {
 }
 
 choices! {
-    /// How the bar looks while a screenshot is taken.
+    /// How the snipping tool looks: the bar while a screenshot is taken, and the window.
     SnipBar {
-        /// A button for everything.
-        Full = "Full",
-        /// What belongs together is in a menu.
-        Small = "Compact",
+        /// A button with a word for everything.
+        Full = "Default",
+        /// In the bar, what belongs together is in a menu. The window has icons only.
+        Small = "Minimal",
     }
 }
 

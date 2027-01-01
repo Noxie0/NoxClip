@@ -130,11 +130,13 @@ mod tests {
     }
 
     /// Settings there never was an old key for.
-    const NEW: [&str; 61] = [
-        "keys.overlay", "keys.overlay_mode", "keys.benchmark", "keys.move_overlay", "overlay.on", "overlay.mode", "overlay.place", "overlay.borderless", "overlay.excluded",
+    const NEW: [&str; 73] = [
+        "keys.overlay", "keys.overlay_mode", "keys.benchmark", "keys.move_overlay", "overlay.on", "overlay.mode", "overlay.place", "overlay.excluded",
         "overlay.margin", "overlay.across", "overlay.down", "overlay.look.size", "overlay.look.text", "overlay.look.names", "overlay.look.graph",
         "overlay.look.ink_opacity", "overlay.look.shadow", "overlay.look.back", "overlay.look.back_opacity", "overlay.look.round",
         "overlay.spots.simple", "overlay.spots.advanced", "overlay.spots.expanded", "overlay.spots.custom", "overlay.rows",
+        "app.opengl_done", "app.opengl_before", "sharing.upload_to", "replay.kept_off", "replay.remind", "replay.say_switched",
+        "cloud.address", "cloud.region", "cloud.bucket", "cloud.key_id", "cloud.folder", "cloud.public_address", "cloud.new_clips_from",
         "sound.game", "sound.rest_volume", "sound.third.app", "sound.third.on", "sound.third.volume", "sound.fourth.app", "sound.fourth.on", "sound.fourth.volume",
         "app.own_sounds", "limits.cpu_percent", "limits.editing_mb", "limits.replay_mb",
         "library.by_game", "screenshots.bar", "screenshots.card", "screenshots.card_secs", "screenshots.copy", "screenshots.edit",

@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::core::{hold, Core};
 use super::lifecycle::{catching, Claim};
 use super::snip::badge::{self, Badge};
-use super::snip::sheet::{self, Sheet};
+use super::sheet::{self, Sheet};
 use super::stats_overlay::{area_of, is_in_front, Window};
 
 const LOOK_EVERY_MS: u32 = 100;

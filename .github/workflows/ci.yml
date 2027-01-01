@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [noxclip]
+    # Text and pictures do not change the app.
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    branches: [noxclip]
+  # New security problems in libraries turn up without a change here.
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # The weekly run must not stop the check of a push.
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bugs:
+    name: Likely bugs
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Warnings count as errors
+        run: cargo check --workspace --all-targets --locked
+        env:
+          RUSTFLAGS: -Dwarnings
+      - run: cargo clippy --workspace --all-targets --features auto-clips --locked -- -A clippy::all -D clippy::correctness -D clippy::suspicious
+
+  tests:
+    name: Tests
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --features auto-clips --locked
+
+  libraries:
+    name: Known security problems
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories bans sources

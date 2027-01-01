@@ -1,24 +1,26 @@
 //! Saves recorded packets as MP4.
 
 use std::fs::File;
-use std::io::{BufRead, BufWriter, Read, Write};
+use std::io::{BufRead, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use super::mp4_boxes::{
     begin_mdat, box_bytes, build_aac_stsd, build_moov, build_pcm_sowt_stsd, build_video_stsd,
     file_type, finish_mdat, write_box, Kind, Track, MDAT_START, SOUND_RATE,
 };
+use super::mp4_parse::Matrix;
+use super::once::{or_without, Reader, SoundAside};
 use super::pcm::frames_in;
-use super::sound::{Sound, SoundFormat};
+use super::sound::{Sound, SoundFormat, SoundSink};
 use super::video_nals::ParamSets;
 use super::{flush_to_disk, save_new_file, MuxedSample, WRITE_BUFFER};
 use crate::config::{AppNames, VideoCodec};
 use crate::ring_buffer::{EncodedPacket, PacketTrack, StreamFormat};
 
-const VIDEO_TIMESCALE: u32 = 90_000;
-const SHORTEST_SPAN: i64 = 100_000;
+pub(super) const VIDEO_TIMESCALE: u32 = 90_000;
+pub(super) const SHORTEST_SPAN: i64 = 100_000;
 const SHORTEST_LAST_FRAME: i64 = 50_000;
-const SHORTEST_SOUND: i64 = 480;
+pub(super) const SHORTEST_SOUND: i64 = 480;
 
 /// The frame rate is not written: the packets carry their own times.
 pub fn save_mp4(
@@ -34,29 +36,62 @@ pub fn save_mp4(
         let mut out = ClipFile::new(file)?;
 
         let mut params = ParamSets::default();
-        let samples = write_video(&mut out, &video, codec, &mut params)?;
+        // The file is read once: the sound between the pictures is put aside.
+        let mut reader = Reader::default();
+        let mut aside = SoundAside::begin(packets, path, "rewarp-sound.mp4.tmp");
+        let samples = write_video(&mut out, &video, codec, &mut params, &mut reader, &mut aside)?;
+        or_without(&mut aside, |aside| aside.finish(&mut reader));
+        drop(reader);
+        let packets = aside.as_ref().map_or(packets, SoundAside::packets);
         let mut tracks = vec![ClipTrack {
             sound: None,
             size: (width, height),
+            turned: None,
             timescale: VIDEO_TIMESCALE,
             stsd: build_video_stsd(codec, width, height, &params),
             samples,
         }];
         let mut sound = Sound::new(packets, video.start, video.sound_frames());
         for source in sound.tracks(separate) {
-            let mut samples = Vec::new();
-            let coded = sound.encode(&source, |data, frames| {
-                samples.push(out.add(data, frames)?);
-                Ok(())
-            })?;
-            let stsd = match coded {
-                SoundFormat::Aac(asc) => build_aac_stsd(&asc),
-                SoundFormat::Pcm => build_pcm_sowt_stsd(),
-            };
-            tracks.push(ClipTrack::sound(&source.name, source.is_mix, SOUND_RATE, stsd, samples));
+            let mut into = SoundInFile::new(&mut out);
+            let format = sound.write(&source, &mut into)?;
+            tracks.push(into.track(&source.name, source.is_mix, &format));
         }
         out.finish(&tracks)
     })
+}
+
+/// A track of new sound on its way into the file.
+pub(super) struct SoundInFile<'a> {
+    out: &'a mut ClipFile,
+    begin: u64,
+    samples: Vec<MuxedSample>,
+}
+
+impl<'a> SoundInFile<'a> {
+    pub fn new(out: &'a mut ClipFile) -> Self {
+        Self { begin: out.end(), out, samples: Vec::new() }
+    }
+
+    pub fn track(self, name: &str, on: bool, format: &SoundFormat) -> ClipTrack {
+        let stsd = match format {
+            SoundFormat::Aac(config) => build_aac_stsd(config),
+            SoundFormat::Pcm => build_pcm_sowt_stsd(),
+        };
+        ClipTrack::sound(name, on, SOUND_RATE, stsd, self.samples)
+    }
+}
+
+impl SoundSink for SoundInFile<'_> {
+    fn add(&mut self, packet: &[u8], samples: u32) -> Result<(), String> {
+        self.samples.push(self.out.add(packet, samples)?);
+        Ok(())
+    }
+
+    fn restart(&mut self) -> Result<(), String> {
+        self.samples.clear();
+        self.out.back_to(self.begin)
+    }
 }
 
 /// The recorded frames in time order and the time they cover, in 100 ns.
@@ -89,11 +124,14 @@ fn write_video(
     video: &VideoSpan<'_>,
     codec: VideoCodec,
     params: &mut ParamSets,
+    reader: &mut Reader,
+    aside: &mut Option<SoundAside>,
 ) -> Result<Vec<MuxedSample>, String> {
     let mut written: Vec<&EncodedPacket> = Vec::with_capacity(video.frames.len());
     let mut samples = Vec::with_capacity(video.frames.len());
     for packet in &video.frames {
-        let (data, key) = params.convert_packet(codec, packet)?;
+        or_without(aside, |aside| aside.until(packet, reader));
+        let (data, key) = params.convert_packet(codec, packet, reader)?;
         if !data.is_empty() {
             samples.push(MuxedSample { is_sync: key, ..out.add(&data, 0)? });
             written.push(packet);
@@ -110,7 +148,7 @@ fn write_video(
 
 /// Each frame lasts until the next one. Ends are rounded as times from the start, not as
 /// lengths, so the error never grows beyond a tick.
-fn frame_durations(frames: &[&EncodedPacket], start: i64) -> Vec<u32> {
+pub(super) fn frame_durations(frames: &[&EncodedPacket], start: i64) -> Vec<u32> {
     let next_starts = frames.iter().skip(1).map(|p| p.pts_100ns);
     let end = frames
         .last()
@@ -134,6 +172,7 @@ pub(super) struct ClipTrack {
     /// Name and whether it is on; `None` for video.
     pub sound: Option<(String, bool)>,
     pub size: (u32, u32),
+    pub turned: Option<Matrix>,
     pub timescale: u32,
     pub stsd: Vec<u8>,
     pub samples: Vec<MuxedSample>,
@@ -147,13 +186,14 @@ impl ClipTrack {
         stsd: Vec<u8>,
         samples: Vec<MuxedSample>,
     ) -> Self {
-        ClipTrack { sound: Some((name.to_string(), on)), size: (0, 0), timescale, stsd, samples }
+        let sound = Some((name.to_string(), on));
+        ClipTrack { sound, size: (0, 0), turned: None, timescale, stsd, samples }
     }
 
-    fn described(&self) -> Track<'_> {
+    pub(super) fn described(&self) -> Track<'_> {
         let kind = match &self.sound {
             Some((name, on)) => Kind::Sound { name, on: *on },
-            None => Kind::Video { width: self.size.0, height: self.size.1 },
+            None => Kind::Video { width: self.size.0, height: self.size.1, turned: self.turned },
         };
         let ticks = self.samples.iter().map(|s| u64::from(s.duration_ticks)).sum();
         Track { kind, timescale: self.timescale, ticks, stsd: &self.stsd, samples: &self.samples }
@@ -174,6 +214,19 @@ impl ClipFile {
         let mdat = ftyp.len() as u64;
         w.write_all(&ftyp).and_then(|()| begin_mdat(&mut w)).map_err(write_failed)?;
         Ok(ClipFile { w, mdat, pos: mdat + MDAT_START })
+    }
+
+    /// How long the file is so far.
+    pub fn end(&self) -> u64 {
+        self.pos
+    }
+
+    /// Forgets everything that was added since the file was this long.
+    pub fn back_to(&mut self, end: u64) -> Result<(), String> {
+        self.w.seek(SeekFrom::Start(end)).map_err(write_failed)?;
+        self.w.get_ref().set_len(end).map_err(write_failed)?;
+        self.pos = end;
+        Ok(())
     }
 
     /// Appends one sample.

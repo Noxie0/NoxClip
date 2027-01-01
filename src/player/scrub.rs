@@ -51,6 +51,12 @@ struct Shared {
     guest: Guest,
 }
 
+/// How long one picture of a video is there. Where the rate is not known (0) it
+/// counts as the usual 60.
+pub fn frame_secs(fps: u32) -> f32 {
+    1.0 / if fps == 0 { 60.0 } else { fps as f32 }
+}
+
 /// Dropping it ends the thread.
 pub struct Scrubber {
     s: Arc<Shared>,
@@ -60,7 +66,7 @@ impl Scrubber {
     /// `size`: the box in pixels the picture is shown in.
     pub fn open(path: &Path, fps: u32, size: (u32, u32), ctx: egui::Context) -> Self {
         let s = Arc::new(Shared::default());
-        let frame = 1.0 / fps.clamp(10, 240) as f32;
+        let frame = frame_secs(fps);
         let (s1, path) = (s.clone(), path.to_path_buf());
         thread::spawn(move || {
             crate::win_ffi::lower_thread_priority();

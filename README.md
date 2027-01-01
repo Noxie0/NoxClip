@@ -21,7 +21,7 @@ is being recorded, and has its own look.
 
 | | |
 | --- | --- |
-| **Upload** | Sends a clip or screenshot to [pic.noxie.xyz](https://pic.noxie.xyz) and copies the link. It is in the clip menu, the viewer and the menu of the corner card. Up to 5 GB, no MKV. |
+| **Upload** | Sends a clip or screenshot to [pic.noxie.xyz](https://pic.noxie.xyz) and copies the link. It is in the clip menu, the viewer and the menu of the corner card. Clips can go to your own cloud storage instead: **Settings > Cloud storage > Upload provider**. Up to 5 GB, no MKV. |
 | **Clip saved** | A card in the corner shows the new clip. If saving failed, it says why. |
 | **Not recording** | When no new picture arrives for ten seconds, you get a card, a tray notice, a red light on the tray icon and a sound. |
 | **Restarts** | The recorder starts again after a crash, however often that happens. |
@@ -48,7 +48,9 @@ sounds switched on in the settings if you play that way.
 - Records game, microphone and other apps as separate sound tracks
 - Sorts clips by game, with folders, favorites, search and a Trash
 - Edits videos on several tracks with text, music, pictures and speed
-- Takes screenshots and recordings of any part of the screen, with a photo editor
+- Takes screenshots and recordings of any part of the screen, with a photo editor and a Snipping Tool in the Start menu
+- Records with any frame rate from 15 to 240 fps
+- Uploads clips to your own cloud storage (Cloudflare R2, Backblaze B2, Amazon S3 or any other S3 storage) and shares a link
 
 ## Install
 
@@ -97,9 +99,15 @@ each mode.
 - CPU temperature and power also need the [PawnIO](https://pawnio.eu) driver. NoxClip does not install
   it. Without it, those two values stay empty.
 - Nothing is put into the game. Because of that the overlay cannot be seen over a game in exclusive
-  full screen. NoxClip makes such a game borderless: it presses Alt+Enter once and lets the window
-  fill the screen. You can switch that off on the same page. If a game does not know Alt+Enter, choose
-  borderless in its own settings.
+  full screen. Choose borderless in such a game.
+- **Experimental:** OpenGL games like Minecraft and osu! are black in clips and hide the overlay in full screen with an
+  NVIDIA card, unless the driver shows them through Windows. NoxClip sets that once, at its first
+  start, and tells you: "Vulkan/OpenGL present method" becomes "Prefer layered on DXGI Swapchain" for
+  all games. Change it back in that message or in Settings, Capture. Uninstalling puts it back.
+  The downsides: OpenGL and Vulkan games can have slightly more input lag or a little less FPS, and a
+  few programs may flicker. For one game alone, choose "Prefer native" under Program Settings in the
+  NVIDIA Control Panel; that game is then black in full screen again.
+- The overlay can only be moved while the game is in a window or in windowed full screen (borderless).
 - GPU clock and power are only shown for NVIDIA cards.
 
 ## Keys

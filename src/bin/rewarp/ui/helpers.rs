@@ -1,7 +1,7 @@
 //! Small things nearly every screen uses.
 
 use crate::state::RewarpUiState;
-use eframe::egui::{text::LayoutJob, Color32, FontId, Painter};
+use eframe::egui::{text::LayoutJob, Color32, Context, FontId, Id, Painter};
 
 /// Every text of the window goes through here. Rewarp is in English only for
 /// now; with more languages this is the one place that has to know.
@@ -44,6 +44,22 @@ pub fn format_m_ss(secs: f32) -> String {
 
 pub fn white_a(alpha: u8) -> Color32 {
     Color32::from_rgba_premultiplied(alpha, alpha, alpha, alpha)
+}
+
+/// Follows `to` within a few frames, or is there at once when it is `fresh`.
+/// Also keeps up with something that moves in every frame.
+pub fn glide(ctx: &Context, id: Id, to: f32, fresh: bool) -> f32 {
+    const PACE_SECS: f32 = 0.035;
+    let before = if fresh { to } else { ctx.data(|d| d.get_temp(id)).unwrap_or(to) };
+    let step = 1.0 - (-ctx.input(|i| i.stable_dt).min(0.1) / PACE_SECS).exp();
+    let mut at = before + (to - before) * step;
+    if (to - at).abs() < 0.5 {
+        at = to;
+    } else {
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|d| d.insert_temp(id, at));
+    at
 }
 
 /// The text, or its longest beginning with `…` that is not wider than `max_w`.
@@ -103,6 +119,22 @@ mod tests {
             assert_eq!(ease_out_cubic(t), eased);
         }
         assert_eq!(white_a(40).to_array(), [40; 4]);
+    }
+
+    #[test]
+    fn gliding_arrives_and_never_goes_too_far() {
+        let ctx = Context::default();
+        let id = Id::new("glide");
+        assert_eq!(glide(&ctx, id, 100.0, false), 100.0, "there is nothing to come from");
+        let mut last = 100.0;
+        for _ in 0..30 {
+            let at = glide(&ctx, id, 160.0, false);
+            assert!((last..=160.0).contains(&at));
+            last = at;
+        }
+        assert_eq!(last, 160.0);
+        assert!(glide(&ctx, id, 0.0, false) > 0.0);
+        assert_eq!(glide(&ctx, id, 0.0, true), 0.0);
     }
 
     #[test]

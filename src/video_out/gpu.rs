@@ -16,6 +16,7 @@ use windows::Win32::Media::MediaFoundation::IMFDXGIDeviceManager;
 
 use super::PictureIn;
 use crate::gpu::{create_device, share_with_media_foundation, use_from_any_thread, vendor_of, NVIDIA};
+use crate::turn::Turn;
 
 #[derive(Clone)]
 pub struct Gpu {
@@ -100,6 +101,17 @@ impl Gpu {
         Ok(t)
     }
 
+    /// Puts tightly packed NV12 into a texture that `nv12_texture` made in this size.
+    pub fn write_nv12(&self, to: &ID3D11Texture2D, data: &[u8], (w, h): (u32, u32)) -> Result<(), String> {
+        let size = w as usize * h as usize * 3 / 2;
+        if data.len() < size {
+            return Err("picture buffer too small".to_owned());
+        }
+        // SAFETY: size checked above.
+        unsafe { self.context.UpdateSubresource(to, 0, None, data.as_ptr().cast(), w, size as u32) };
+        Ok(())
+    }
+
     /// Reads an NV12 texture back into tightly packed system memory.
     pub fn read_nv12(&self, src: &ID3D11Texture2D, w: u32, h: u32) -> Result<Vec<u8>, String> {
         let stage = self.texture(w, h, DXGI_FORMAT_NV12, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ.0)?;
@@ -118,11 +130,24 @@ impl Gpu {
         }
         Ok(out)
     }
+
+    /// The same for the part one sees of a decoded picture, which can be one of
+    /// many in a texture.
+    #[cfg(test)]
+    pub fn read_decoded(&self, from: &ID3D11Texture2D, slice: u32, see: &PictureIn) -> Vec<u8> {
+        let to = self.nv12_texture(see.width, see.height).unwrap();
+        let part = D3D11_BOX { left: see.x, top: see.y, front: 0, right: see.x + see.width, bottom: see.y + see.height, back: 1 };
+        // SAFETY: both textures are of this device, and the part lies within them.
+        unsafe { self.context.CopySubresourceRegion(&to, 0, 0, 0, 0, from, slice, Some(&part)) };
+        self.read_nv12(&to, see.width, see.height).unwrap()
+    }
 }
 
 /// Scales and converts pictures with the GPU's video processor.
 #[derive(Default)]
 pub struct Converter {
+    /// Done to the pictures on the way.
+    turn: Turn,
     chain: Option<Chain>,
 }
 
@@ -136,6 +161,10 @@ struct Chain {
 }
 
 impl Converter {
+    pub fn turning(turn: Turn) -> Self {
+        Self { turn, chain: None }
+    }
+
     /// Draws `src` (one slice of it) into the NV12 texture `dst`.
     pub fn draw(&mut self, gpu: &Gpu, src: &ID3D11Texture2D, slice: u32, pic: PictureIn, dst: &ID3D11Texture2D, out: (u32, u32)) -> Result<(), String> {
         // SAFETY: COM calls on textures of the same device, results checked.
@@ -143,7 +172,7 @@ impl Converter {
             let mut d = D3D11_TEXTURE2D_DESC::default();
             src.GetDesc(&mut d);
             // Same size and colours: copy the exact pixels.
-            if d.Format == DXGI_FORMAT_NV12 && (pic.width, pic.height) == out && pic.bt709 && !pic.full_range {
+            if self.turn.is_none() && d.Format == DXGI_FORMAT_NV12 && (pic.width, pic.height) == out && pic.bt709 && !pic.full_range {
                 let area = D3D11_BOX {
                     left: pic.x,
                     top: pic.y,
@@ -157,7 +186,7 @@ impl Converter {
             }
             let input = (d.Width, d.Height, pic);
             if self.chain.as_ref().is_none_or(|c| c.input != input || c.out != out) {
-                self.chain = Some(Chain::new(gpu, input, out)?);
+                self.chain = Some(Chain::new(gpu, input, out, self.turn)?);
             }
             let c = self.chain.as_mut().ok_or("no converter")?;
             let view = c.output_view(gpu, dst)?;
@@ -183,7 +212,7 @@ impl Converter {
 }
 
 impl Chain {
-    unsafe fn new(gpu: &Gpu, input: (u32, u32, PictureIn), out: (u32, u32)) -> Result<Self, String> {
+    unsafe fn new(gpu: &Gpu, input: (u32, u32, PictureIn), out: (u32, u32), turn: Turn) -> Result<Self, String> {
         let (in_w, in_h, pic) = input;
         let rate = DXGI_RATIONAL { Numerator: 60, Denominator: 1 };
         let content = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
@@ -209,6 +238,20 @@ impl Chain {
         vc.VideoProcessorSetStreamSourceRect(&p, 0, true, Some(&from));
         vc.VideoProcessorSetStreamDestRect(&p, 0, true, Some(&to));
         vc.VideoProcessorSetOutputTargetRect(&p, true, Some(&to));
+        let clockwise = match turn {
+            Turn::None => None,
+            Turn::Right => Some(D3D11_VIDEO_PROCESSOR_ROTATION_90),
+            Turn::Half => Some(D3D11_VIDEO_PROCESSOR_ROTATION_180),
+            Turn::Left => Some(D3D11_VIDEO_PROCESSOR_ROTATION_270),
+        };
+        if let Some(clockwise) = clockwise {
+            let mut can = D3D11_VIDEO_PROCESSOR_CAPS::default();
+            enumerator.GetVideoProcessorCaps(&mut can).map_err(err("video processor"))?;
+            if can.FeatureCaps & D3D11_VIDEO_PROCESSOR_FEATURE_CAPS_ROTATION.0 as u32 == 0 {
+                return Err("the graphics card cannot turn pictures".to_owned());
+            }
+            vc.VideoProcessorSetStreamRotation(&p, 0, true, clockwise);
+        }
         // Bit 2 is BT.709, bits 4-5 are 1 for TV range and 2 for full range.
         // RGB pictures use neither: full range RGB is all zero bits.
         let range = if pic.full_range { 2 } else { 1 };

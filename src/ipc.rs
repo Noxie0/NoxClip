@@ -9,7 +9,7 @@ mod state;
 mod live;
 
 pub use pipe::run_pipe_server;
-pub use start::{ensure_daemon_running, is_recorder_running, recorder_mutex};
+pub use start::{ensure_daemon_running, is_recorder_running, recorder_is_missing, recorder_mutex};
 pub use state::*;
 
 use std::time::Duration;
@@ -81,6 +81,8 @@ pub enum Request {
     /// Starts a benchmark of this game as soon as it is in front, or ends the
     /// one that runs.
     Benchmark(Option<String>),
+    /// The window of the snipping tool.
+    SnippingTool,
     /// What to capture instead of a game; `None` goes back to games.
     Source(Option<String>),
     /// The game to prefer while several run.
@@ -90,9 +92,19 @@ pub enum Request {
     /// The same change to many clips, answered once.
     Clips { ids: Vec<i64>, change: ClipChange },
     SaveEdit(TrimEdit),
-    AddEdited { path: String, source_id: i64, title: String },
+    /// A file of the editor. The clips in it are `used`.
+    AddEdited {
+        path: String,
+        source_id: i64,
+        title: String,
+        #[serde(default)]
+        used: Vec<i64>,
+    },
     EmptyTrash,
 
+    /// How many GB clips may take (0: no limit), and whether the oldest are
+    /// deleted for it. `agreed`: those that go at once, as the user was told.
+    Limit { gb: u32, delete_oldest: bool, agreed: Vec<i64> },
     MoveLibrary { to: String },
     FindOtherClips,
     Import { folders: Vec<String>, move_files: bool },
@@ -128,7 +140,7 @@ impl Request {
             Self::SaveEdit(_) => EDIT,
             Self::Import { .. } | Self::FindOtherClips | Self::MoveLibrary { .. } => MANY_FILES,
             Self::Restore { .. } | Self::AddEdited { .. } | Self::EmptyTrash | Self::Clips { .. } => MANY_FILES,
-            Self::MeasureEncoder | Self::Settings(_) | Self::BackUp => SOME_WORK,
+            Self::MeasureEncoder | Self::Settings(_) | Self::Limit { .. } | Self::BackUp => SOME_WORK,
             _ => AT_ONCE,
         })
     }
@@ -191,6 +203,9 @@ mod tests {
         assert!(serde_json::from_str::<Request>(r#"{"cmd":"NotYetInvented"}"#).is_err());
         let there_and_back = json(&Request::Clip { id: 4, change: ClipChange::Title("a".into()) });
         assert_eq!(json(&serde_json::from_str(&there_and_back).unwrap()), there_and_back);
+        // From a window that was open during an update.
+        let old = r#"{"cmd":"AddEdited","payload":{"path":"a","source_id":1,"title":""}}"#;
+        assert!(matches!(serde_json::from_str(old).unwrap(), Request::AddEdited { used, .. } if used.is_empty()));
     }
 
     #[test]

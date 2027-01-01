@@ -7,9 +7,9 @@ use super::*;
 use crate::state::{NavTab, SettingsCategory};
 use pages::LibraryView;
 
-type Open = fn(&egui::Context, &mut RewarpUiState);
+pub(super) type Open = fn(&egui::Context, &mut RewarpUiState);
 
-const PLACES: &[(&str, Open)] = &[
+pub(super) const PLACES: &[(&str, Open)] = &[
     ("Home", |_, s| s.navigate(NavTab::Home)),
     ("Clips", |_, s| s.navigate(NavTab::AllClips)),
     ("Projects", |_, s| s.navigate(NavTab::Projects)),
@@ -29,6 +29,7 @@ const PLACES: &[(&str, Open)] = &[
     ("renaming a clip", |_, s| (s.rename.clip, s.rename.just_opened) = (Some((1, "Ace".into())), true)),
     ("name on a card", |_, s| s.pages.title_edit = Some((1, "Ace".into()))),
     ("emptying the Trash", |_, s| s.pages.confirm_empty_trash = true),
+    ("restoring everything", |_, s| s.pages.confirm_restore_all = true),
     ("resetting the settings", |_, s| s.pages.confirm_reset = true),
     ("recorder", |_, s| s.pages.recorder_open = true),
     ("clip hotkey", |_, s| s.pages.clips_open = true),
@@ -39,6 +40,7 @@ const PLACES: &[(&str, Open)] = &[
     ("sending logs", |_, s| s.pages.send_logs = Some(pages::send_logs::SendLogs::asked())),
     ("import", |_, s| s.import.open = true),
     ("closing", |_, s| s.frame.close_notice = true),
+    ("NVIDIA setting", |_, s| s.opengl.tell = true),
     ("message", |_, s| s.banner = Some(("Clip saved".into(), 0.0))),
     ("message with Undo", |_, s| s.snapshot.library.undo = Some(1)),
     ("zoom", |ctx, _| hold_zoom_notice(ctx)),
@@ -54,14 +56,45 @@ const PLACES: &[(&str, Open)] = &[
         s.viewer.compress_open = true;
     }),
     ("editor", |ctx, s| editor::open(ctx, s, &clip(2))),
+    ("clips in the cloud", |_, s| {
+        connect(s);
+        s.navigate(NavTab::AllClips);
+    }),
+    ("cloud storage", |_, s| {
+        connect(s);
+        s.open_settings(SettingsCategory::Cloud, 0);
+    }),
+    ("connecting a storage", |_, s| s.pages.cloud.connect(&s.snapshot.config.cloud)),
+    ("changing the storage", |_, s| {
+        connect(s);
+        s.pages.cloud.connect(&s.snapshot.config.cloud);
+    }),
+    ("links that never expire", |_, s| {
+        connect(s);
+        s.pages.cloud.set_up_links(&s.snapshot.config.cloud);
+    }),
+    ("disconnecting the storage", |_, s| s.pages.cloud.ask_to_disconnect()),
+    ("removing clips from the cloud", |_, s| s.pages.cloud.ask_to_remove(vec![1, 2])),
+    ("closing during an export", |_, s| {
+        s.waiting.export = Some(std::sync::mpsc::channel().1);
+        (s.frame.close_notice, s.frame.asks_about_work) = (true, true);
+    }),
+    ("closing during an upload", |_, s| {
+        connect(s);
+        (s.frame.close_notice, s.frame.asks_about_work) = (true, true);
+    }),
 ];
+
+fn connect(state: &mut RewarpUiState) {
+    *state = std::mem::replace(state, RewarpUiState::for_tests()).with_uploads();
+}
 
 fn in_library(state: &mut RewarpUiState, view: LibraryView) {
     state.navigate(NavTab::AllClips);
     state.pages.view = view;
 }
 
-fn with_clips() -> RewarpUiState {
+pub(super) fn with_clips() -> RewarpUiState {
     let mut state = RewarpUiState::for_tests();
     state.snapshot.config.library.folder = "C:/nowhere".into();
     state.snapshot.library.clips = (1..=40).map(clip).collect();

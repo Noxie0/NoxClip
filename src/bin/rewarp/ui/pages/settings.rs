@@ -12,6 +12,7 @@ mod audio;
 mod auto_clips;
 mod backups;
 mod benchmark;
+mod cloud;
 mod kit;
 mod game_lists;
 mod game_profiles;
@@ -26,7 +27,7 @@ mod screenshots;
 mod sources;
 pub(super) mod setup_pages;
 
-pub(crate) use app::Startup;
+pub(crate) use app::{NewLimit, Startup};
 pub(crate) use backups::Backups;
 pub(super) use benchmark::card as benchmark_card;
 pub(crate) use game_lists::TypedGame;
@@ -34,7 +35,7 @@ pub(crate) use open_apps::OpenApps;
 pub(crate) use overlay::Helper;
 pub(crate) use overlay_move::Mover;
 pub(in crate::ui) use overlay_move::render as render_overlay_move;
-pub(in crate::ui) use kit::slider as settings_slider;
+pub(in crate::ui) use kit::{slider as settings_slider, text_field as settings_field};
 
 use egui::{
     Align, Align2, CursorIcon, FontFamily, FontId, Id, Layout, Margin, Pos2, Rect, RichText,
@@ -62,7 +63,7 @@ const GROUPS: [(&str, &[SettingsCategory]); 3] = [
         ],
     ),
     ("Clips and screenshots", &[SettingsCategory::Clipping, SettingsCategory::Screenshots, SettingsCategory::Hotkeys]),
-    ("App", &[SettingsCategory::General, SettingsCategory::Storage, SettingsCategory::About]),
+    ("App", &[SettingsCategory::General, SettingsCategory::Storage, SettingsCategory::Cloud, SettingsCategory::About]),
 ];
 
 /// Icon, title, one-line description, tabs and search keywords of a page.
@@ -83,14 +84,14 @@ fn meta(cat: SettingsCategory) -> PageMeta {
             "Video",
             "Resolution, frame rate and encoding.",
             &["Quality", "Advanced"],
-            "capture quality resolution fps frame rate codec hevc av1 h264 bitrate kbps rate control cqp vbr cbr container mp4 mkv encoder gpu graphics card nvidia amd intel nvenc amf qsv sharpen mouse pointer cursor",
+            "capture quality resolution fps frame rate codec hevc av1 h264 bitrate kbps rate control cqp vbr cbr container mp4 mkv encoder gpu graphics card nvidia amd intel nvenc amf qsv sharpen mouse pointer cursor opengl minecraft full screen black vulkan present",
         ),
         C::Screenshots => (
             icons::SCREENSHOTS,
             "Screenshots",
             "Capture, saving and preview.",
             &[],
-            "screenshot snip snipping tool capture picture photo copy clipboard save preview card editor pointer cursor delay timer win shift s print",
+            "screenshot snip snipping tool toolbar style minimal capture picture photo copy clipboard save preview card editor pointer cursor delay timer win shift s print",
         ),
         C::Clipping => (
             icons::TRIM,
@@ -125,7 +126,7 @@ fn meta(cat: SettingsCategory) -> PageMeta {
             "Overlay",
             "Frame rate, usage and temperatures over your game.",
             &["General", "Appearance", "Custom"],
-            "overlay fps counter frame rate performance monitor cpu gpu usage load temperature temp vram ram memory stats hud 1% low frametime clock power network exclude excluded exclusion hide borderless position corner custom size color opacity background text shadow appearance look items order frame time graph",
+            "overlay fps counter frame rate performance monitor cpu gpu usage load temperature temp vram ram memory stats hud 1% low frametime clock power network exclude excluded exclusion hide move windowed full screen borderless position corner custom size color opacity background text shadow appearance look items order frame time graph",
         ),
         C::Storage => (
             icons::STORAGE,
@@ -134,19 +135,26 @@ fn meta(cat: SettingsCategory) -> PageMeta {
             &["Files", "Backups"],
             "storage clips folder disk quota limit delete import space trash backup restore",
         ),
+        C::Cloud => (
+            icons::CLOUD,
+            "Cloud storage",
+            super::cloud::ABOUT,
+            &[],
+            "cloud storage upload share link online s3 bucket cloudflare r2 backblaze b2 amazon aws wasabi minio google drive onedrive dropbox",
+        ),
         C::General => (
             icons::SETTINGS,
             "General",
-            "Startup and performance.",
+            "Startup, notifications and performance.",
             &[],
-            "general help log reset discord rich presence activity status startup windows boot close tour welcome eco performance limit memory ram cpu processor speed",
+            "general notifications notification reminder popup capture disabled turned on off reset discord rich presence activity status startup windows boot close tour welcome eco performance limit memory ram cpu processor speed",
         ),
         C::About => (
             icons::INFO,
             "About",
-            "Version, updates and credits.",
+            "Version, updates and help.",
             &[],
-            "about updates version what's new github star release install discord community credits license privacy",
+            "about help report problem bug log logs updates version what's new github star release install discord community credits license privacy",
         ),
     };
     PageMeta { icon, title, desc, tabs, keywords }
@@ -356,6 +364,7 @@ fn page_body(ui: &mut Ui, state: &mut RewarpUiState, cat: SettingsCategory, tab:
         (C::Capture, 0) => {
             recording::quality(ui, state, now);
             recording::pointer(ui, state, now);
+            recording::opengl(ui, state);
         }
         (C::Capture, _) => {
             recording::encoding(ui, state, now);
@@ -382,8 +391,10 @@ fn page_body(ui: &mut Ui, state: &mut RewarpUiState, cat: SettingsCategory, tab:
             app::folder(ui, state, now);
         }
         (C::Storage, _) => backups::page(ui, state, now),
+        (C::Cloud, _) => cloud::page(ui, state, now),
         (C::About, _) => {
             about::updates(ui, state);
+            about::help(ui, state);
             if rewarp::fork::REPORTS {
                 about::links(ui);
             }
@@ -391,22 +402,28 @@ fn page_body(ui: &mut Ui, state: &mut RewarpUiState, cat: SettingsCategory, tab:
         }
         (C::General, _) => {
             app::general(ui, state, now);
+            app::notifications(ui, state, now);
             performance::page(ui, state, now);
-            app::help(ui, state, now);
+            app::setup(ui, state, now);
         }
     }
 }
 
-/// Sends the config now (toggles, dropdowns, buttons).
 pub(super) use screenshots::default_app_row as default_screenshot_app_row;
 
+/// Sends the config now (toggles, dropdowns, buttons).
 fn commit(state: &mut RewarpUiState, now_secs: f64) {
     state.push_config_update(now_secs);
 }
 
+/// A card like the ones here, for what else is shown on a page.
+pub(super) fn plain_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    kit::card(ui, "", add);
+}
+
 /// Queues the config to be sent once the user stops dragging or typing
 /// (sliders and text fields).
-fn commit_soon(ui: &Ui, state: &mut RewarpUiState, now_secs: f64) {
+pub(super) fn commit_soon(ui: &Ui, state: &mut RewarpUiState, now_secs: f64) {
     state.link.unsent = Some(state.snapshot.config.clone());
     state.link.send_at = now_secs;
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));

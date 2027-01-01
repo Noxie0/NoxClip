@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use super::decoder::{How, Link, PlayerCmd};
 use egui::ColorImage;
 use super::frame_pool::buffer_capacity_for_dims;
-use super::video_reader::{missing_decoder, VideoReader};
+use super::video_reader::{missing_decoder, Landed, VideoReader};
 use crate::win_ffi::{display_refresh_hz, HighResTimer, TimerPeriodGuard};
 
 mod sound;
@@ -22,6 +22,10 @@ use sound::Sound;
 
 /// After this many broken frames in a row, the clip counts as over.
 const MAX_DECODE_ERRORS: u32 = 8;
+/// A jump that takes longer shows the picture it got to. While paused it then
+/// goes on in steps, so that a click is never waited for.
+const LONGEST_JUMP: Duration = Duration::from_millis(450);
+const JUMP_STEP: Duration = Duration::from_millis(60);
 /// How often sound is passed on while no pictures are needed. Less than what
 /// is queued ahead.
 const UNSEEN_STEP: Duration = Duration::from_millis(40);
@@ -80,6 +84,8 @@ struct Worker {
     /// The last jump to a keyframe made to catch up.
     caught_up: Option<(Instant, f32)>,
     last_seek: Option<Instant>,
+    /// Where a jump wants to get to that took too long, and which one it was.
+    landing: Option<(f32, u64)>,
     last_sync: Instant,
 
     display_hz: u32,
@@ -149,6 +155,7 @@ pub(super) fn run(
         keyframes: crate::remuxer::probe_mp4_keyframe_times(&path),
         caught_up: None,
         last_seek: None,
+        landing: None,
         last_sync: now,
         display_hz: display_refresh_hz(),
         last_hz_check: now,
@@ -304,6 +311,12 @@ impl Worker {
 
     /// Paused: fills the queue, then sleeps until something is asked.
     fn idle(&mut self) -> ControlFlow<()> {
+        if let Some((t, seq)) = self.landing.take() {
+            let cancel = &self.link.cancel;
+            let landed = self.video.land(t, JUMP_STEP, &self.link.pool, || cancel.load(Ordering::Acquire));
+            self.land(landed, t, seq);
+            return Continue(());
+        }
         let filling = !self.eof && self.queue.len() < self.queue_max;
         // While someone drags along the timeline, the next seek comes first.
         if filling && self.last_seek.is_none_or(|t| t.elapsed() >= Duration::from_millis(80)) {
@@ -325,6 +338,10 @@ impl Worker {
     }
 
     fn play(&mut self) {
+        if let Some((_, seq)) = self.landing.take() {
+            // The pictures from there on come by themselves.
+            self.link.with(|g| g.landed_seq = seq);
+        }
         if self.clock.began.is_none() {
             // The picture is there at once; it moves as soon as it can be heard.
             if !self.sound.ready() && self.opened.elapsed() < Duration::from_millis(400) {
@@ -431,20 +448,36 @@ impl Worker {
         }
         let newest = asked.then_some((link.seek_seq.as_ref(), seq));
         self.decoded = t;
-        if let Some((pts, picture)) = self.video.seek_and_land(t, &link.pool, &link.cancel, newest) {
-            self.decoded = pts.clamp(0.0, self.total);
-            self.show(picture, t);
-        } else {
+        self.landing = None;
+        let landed = self.video.seek_and_land(t, LONGEST_JUMP, &link.pool, &link.cancel, newest);
+        if landed.is_none() {
             link.with(|g| g.pos_secs = t);
         }
         if asked {
-            link.with(|g| g.landed_seq = seq);
+            self.land(landed, t, seq);
+        } else if let Some(landed) = landed {
+            self.decoded = landed.pts.clamp(0.0, self.total);
+            self.show(landed.picture, t);
         }
         self.shown = t;
         self.last_sync = Instant::now();
         // While stopped, `play` starts it.
         if self.clock.began.is_some() {
             self.clock.start(t);
+        }
+    }
+
+    /// Shows what a jump got to. The jump is over with the right picture.
+    fn land(&mut self, landed: Option<Landed>, t: f32, seq: u64) {
+        let there = landed.as_ref().is_none_or(|landed| landed.there);
+        if let Some(landed) = landed {
+            self.decoded = landed.pts.clamp(0.0, self.total);
+            self.show(landed.picture, t);
+        }
+        if there {
+            self.link.with(|g| g.landed_seq = seq);
+        } else {
+            self.landing = Some((t, seq));
         }
     }
 

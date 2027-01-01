@@ -5,6 +5,7 @@
 //! `src/bin/rewarp/ui/`.
 
 mod benchmarks;
+pub(in crate::ui) mod cloud;
 mod folders;
 mod clip_audio;
 mod home;
@@ -31,6 +32,7 @@ pub(crate) mod widgets;
 
 
 pub(super) use settings::settings_slider;
+pub(super) use screens::recorded_size;
 pub(super) use shell::{render_shell, title_line};
 pub(super) use setup::render as render_setup;
 pub(super) use selection::render as render_selection_bar;
@@ -92,6 +94,7 @@ pub struct PagesState {
     pub quality_open: bool,
     /// "Empty trash" waiting for confirmation.
     pub confirm_empty_trash: bool,
+    pub confirm_restore_all: bool,
     /// Inline "new folder" name being typed in the library panel.
     /// Folder being renamed: (current name, edit buffer).
     pub rename_folder: Option<(String, String)>,
@@ -101,6 +104,8 @@ pub struct PagesState {
     pub panel_menu: Option<egui::Pos2>,
     /// Right-click menu on a folder row: (folder, position).
     pub folder_menu: Option<(String, egui::Pos2)>,
+    /// The file of a clip to open as soon as it is there, and until when.
+    pub wanted_clip: Option<(String, f64)>,
     /// Clip right-click menu: (clip id, position).
     pub clip_menu: Option<(i64, egui::Pos2)>,
     /// Waits for a yes before it is deleted for good.
@@ -128,11 +133,14 @@ pub struct PagesState {
     pub deleting: Option<deleting::Asking>,
     /// Another order for the clips on the disk, waiting for a yes.
     pub new_layout: Option<rewarp::library::Layout>,
+    /// Another storage limit, until the slider is let go or for a yes.
+    pub new_limit: Option<settings::NewLimit>,
     pub projects: projects::Projects,
     pub benchmarks: benchmarks::Benchmarks,
     pub screenshots: screenshots::Screenshots,
     /// Backups page of the settings.
     pub backups: settings::Backups,
+    pub cloud: cloud::Cloud,
     list_cache: library::ClipListCache,
     home_cache: library::ClipListCache,
     /// The sharp picture of the latest clip on Home.

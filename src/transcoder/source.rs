@@ -11,7 +11,8 @@ use windows::Win32::Media::MediaFoundation::*;
 
 pub use crate::mf::{open_reader, seek};
 use crate::mf::{unpack, visible};
-use crate::video_out::{cpu, Gpu, PictureIn};
+use crate::turn::Turn;
+use crate::video_out::{cpu, gpu::Converter, Gpu, PictureIn};
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const ALL: u32 = MF_SOURCE_READER_ALL_STREAMS.0 as u32;
@@ -21,8 +22,12 @@ const TYPE_CHANGED: u32 = MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32;
 /// What a clip file holds.
 #[derive(Debug, Clone)]
 pub struct Info {
+    /// The right way up.
     pub width: u32,
     pub height: u32,
+    /// What has to be done to the stored pictures for that. Without it they
+    /// come as they are stored.
+    pub turn: Turn,
     /// Frames per second while nothing was dropped.
     pub fps: u32,
     pub secs: f32,
@@ -34,7 +39,7 @@ pub struct Info {
 }
 
 /// The usual distance between frames as a frame rate.
-fn usual_fps(times: &[f64]) -> Option<u32> {
+pub(crate) fn usual_fps(times: &[f64]) -> Option<u32> {
     let mut gaps: Vec<f64> = times.windows(2).map(|w| w[1] - w[0]).filter(|g| *g > 0.0005).collect();
     if gaps.len() < 4 {
         return None;
@@ -53,7 +58,8 @@ pub fn probe(path: &Path, secs_hint: f32) -> Result<Info, String> {
         let reader = open_reader(path, None)?;
         let t = reader.GetNativeMediaType(VIDEO, 0).map_err(|_| "the clip has no video".to_owned())?;
         let coded = unpack(t.GetUINT64(&MF_MT_FRAME_SIZE).map_err(|e| format!("clip size: {e}"))?);
-        let (width, height) = visible(&t).map_or(coded, |v| (v.2, v.3));
+        let turn = crate::mf::turn(&t);
+        let (width, height) = turn.size(visible(&t).map_or(coded, |v| (v.2, v.3)));
         let mut sound = Vec::new();
         for i in 0..16 {
             let Ok(t) = reader.GetNativeMediaType(i, 0) else { break };
@@ -72,7 +78,7 @@ pub fn probe(path: &Path, secs_hint: f32) -> Result<Info, String> {
             .and_then(|v| u64::try_from(&v).ok())
             .map_or(0.0, |d| d as f64 / 1e7) as f32;
         let secs = if secs > 0.0 { secs } else { secs_hint.max(0.5) };
-        Ok(Info { width: width.max(16), height: height.max(16), fps, secs, sound, times })
+        Ok(Info { width: width.max(16), height: height.max(16), turn, fps, secs, sound, times })
     }
 }
 
@@ -84,6 +90,66 @@ pub struct Source {
     stride: u32,
     /// Size from the file, for decoders that only report the stored size.
     size: (u32, u32),
+    turn: Turn,
+    /// Turns textures.
+    turner: Option<Turner>,
+}
+
+struct Turner {
+    gpu: Gpu,
+    converter: Converter,
+    /// Where the turned picture is, and its size.
+    to: Option<(ID3D11Texture2D, (u32, u32))>,
+}
+
+impl Turner {
+    fn picture(&mut self, stored: &ID3D11Texture2D, slice: u32, pic: PictureIn, size: (u32, u32)) -> Result<Pixels, String> {
+        let to = match self.to.take().filter(|(_, was)| *was == size) {
+            Some((to, _)) => to,
+            None => self.gpu.nv12_texture(size.0, size.1)?,
+        };
+        self.converter.draw(&self.gpu, stored, slice, pic, &to, size)?;
+        self.to = Some((to.clone(), size));
+        Ok(Pixels::Texture(to, 0, PictureIn::whole(size.0, size.1)))
+    }
+}
+
+/// What a clip says about its colours; `None` if it says nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Colours {
+    matrix: Option<u32>,
+    primaries: Option<u32>,
+    transfer: Option<u32>,
+    range: Option<u32>,
+}
+
+impl Colours {
+    fn of(t: &IMFMediaType) -> Self {
+        // SAFETY: only reads numbers.
+        let read = |key| unsafe { t.GetUINT32(key) }.ok().filter(|value| *value != 0);
+        Self {
+            matrix: read(&MF_MT_YUV_MATRIX),
+            primaries: read(&MF_MT_VIDEO_PRIMARIES),
+            transfer: read(&MF_MT_TRANSFER_FUNCTION),
+            range: read(&MF_MT_VIDEO_NOMINAL_RANGE),
+        }
+    }
+
+    pub fn full_range(&self) -> bool {
+        self.range == Some(MFNominalRange_0_255.0 as u32)
+    }
+
+    /// Makes another format say the same.
+    pub fn tell(&self, t: &IMFMediaType) {
+        let keys = [&MF_MT_YUV_MATRIX, &MF_MT_VIDEO_PRIMARIES, &MF_MT_TRANSFER_FUNCTION, &MF_MT_VIDEO_NOMINAL_RANGE];
+        let values = [self.matrix, self.primaries, self.transfer, self.range];
+        for (key, value) in keys.into_iter().zip(values) {
+            if let Some(value) = value {
+                // SAFETY: only writes a number.
+                let _ = unsafe { t.SetUINT32(key, value) };
+            }
+        }
+    }
 }
 
 pub struct Frame {
@@ -134,13 +200,21 @@ impl Source {
             if start_secs > 0.01 {
                 seek(&reader, (start_secs * 1e7) as i64).map_err(|e| format!("seek: {e}"))?;
             }
+            let size = info.turn.size((info.width, info.height));
+            let turner = gpu.filter(|_| !info.turn.is_none()).map(|gpu| Turner {
+                gpu: gpu.clone(),
+                converter: Converter::turning(info.turn),
+                to: None,
+            });
             let mut me = Self {
                 reader,
                 subtype: MFVideoFormat_NV12,
-                pic: PictureIn::whole(info.width, info.height),
-                coded: (info.width, info.height),
-                stride: info.width,
-                size: (info.width, info.height),
+                pic: PictureIn::whole(size.0, size.1),
+                coded: size,
+                stride: size.0,
+                size,
+                turn: info.turn,
+                turner,
             };
             me.read_type()?;
             Ok(me)
@@ -162,6 +236,12 @@ impl Source {
         };
         self.stride = t.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or(0, |s| (s as i32).unsigned_abs());
         Ok(())
+    }
+
+    /// Of the frame read last.
+    pub fn colours(&self) -> Colours {
+        // SAFETY: only asks.
+        unsafe { self.reader.GetCurrentMediaType(VIDEO) }.map(|t| Colours::of(&t)).unwrap_or_default()
     }
 
     /// The next frame in display order; `None` at the end.
@@ -186,8 +266,10 @@ impl Source {
         }
     }
 
-    /// The picture of a frame. Textures stay valid as long as the frame.
-    pub fn pixels(&self, f: &Frame) -> Result<Pixels, String> {
+    /// The picture of a frame, the right way up. A texture is good until the
+    /// next call, and no longer than the frame.
+    pub fn pixels(&mut self, f: &Frame) -> Result<Pixels, String> {
+        let upright = self.turn.size((self.pic.width, self.pic.height));
         // SAFETY: COM calls with checked results; the buffer is unlocked again.
         unsafe {
             let first = f.sample.GetBufferByIndex(0).map_err(|e| format!("frame: {e}"))?;
@@ -195,14 +277,21 @@ impl Source {
                 let mut raw = std::ptr::null_mut();
                 d.GetResource(&ID3D11Texture2D::IID, &mut raw).map_err(|e| format!("frame: {e}"))?;
                 let tex = ID3D11Texture2D::from_raw(raw);
-                return Ok(Pixels::Texture(tex, d.GetSubresourceIndex().unwrap_or(0), self.pic));
+                let slice = d.GetSubresourceIndex().unwrap_or(0);
+                return match &mut self.turner {
+                    Some(turner) => turner.picture(&tex, slice, self.pic, upright),
+                    None => Ok(Pixels::Texture(tex, slice, self.pic)),
+                };
             }
             let buf = f.sample.ConvertToContiguousBuffer().map_err(|e| format!("frame: {e}"))?;
             let (mut p, mut len) = (std::ptr::null_mut(), 0_u32);
             buf.Lock(&mut p, None, Some(&mut len)).map_err(|e| format!("frame: {e}"))?;
-            let out = self.to_nv12(std::slice::from_raw_parts(p, len as usize));
+            let mut out = self.to_nv12(std::slice::from_raw_parts(p, len as usize));
             let _ = buf.Unlock();
-            Ok(Pixels::Memory(Arc::new(out), self.pic.width, self.pic.height))
+            if !self.turn.is_none() {
+                out = self.turn.nv12(&out, (self.pic.width as usize, self.pic.height as usize));
+            }
+            Ok(Pixels::Memory(Arc::new(out), upright.0, upright.1))
         }
     }
 

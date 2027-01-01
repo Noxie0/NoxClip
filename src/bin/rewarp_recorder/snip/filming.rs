@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::super::core::{hold, Core, Phase, ScreenArea};
 use super::super::recording::toggle_recording;
-use super::sheet::{self, Motion, Sheet};
+use super::super::sheet::{self, Motion, Sheet};
 
 const BACK: Rgb = rgb(color::POPOVER);
 const HOVER: Rgb = rgb(color::RAISED);
@@ -229,7 +229,7 @@ impl Bar {
     }
 
     fn show(&self) {
-        let (there, _) = self.motion.now();
+        let there = self.motion.draw();
         let rise = ((1.0 - there) * 10.0 * self.scale) as i32;
         self.sheet.show(self.hwnd, POINT { x: self.at.x, y: self.at.y + rise }, there);
     }
@@ -240,7 +240,7 @@ impl Bar {
             unsafe { PostQuitMessage(0) };
             return false;
         }
-        let moves = self.motion.now().1;
+        let moves = self.motion.moves();
         if moves {
             self.show();
         }

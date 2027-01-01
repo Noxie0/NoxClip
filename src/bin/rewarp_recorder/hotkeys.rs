@@ -178,7 +178,7 @@ pub(super) fn hotkey_message(id: i32) {
     let last = std::mem::replace(&mut *hold(&LAST), press);
     if !press.zip(last).is_some_and(|(new, last)| is_a_bounce(last, new)) {
         let at = qpc_now_100ns();
-        thread::spawn(move || run(action, core, at));
+        let _ = spawn("hotkey", move || run(action, core, at));
     }
 }
 
@@ -222,6 +222,7 @@ fn run(action: Hotkey, core: &'static Arc<Mutex<DaemonCore>>, at: i64) {
         Hotkey::Replay => {
             with_core(&|g| g.set_replay(!g.config.replay.on));
             play(Chime::Clip);
+            notice::switched(core);
         }
         Hotkey::Overlay => with_core(&|g| {
             g.config.overlay.on = !g.config.overlay.on;

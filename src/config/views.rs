@@ -2,7 +2,7 @@
 
 use crate::library::Layout;
 
-use super::{AppConfig, GameProfile, LibrarySettings};
+use super::{AppConfig, GameProfile, LibrarySettings, ReplaySettings};
 
 const SECS_PER_DAY: i64 = 86_400;
 
@@ -18,6 +18,22 @@ impl LibrarySettings {
     pub fn set_layout(&mut self, layout: Layout) {
         self.real_files = layout == Layout::AsInApp;
         self.by_game = layout == Layout::ByGame;
+    }
+}
+
+impl ReplaySettings {
+    pub fn switch(&mut self, on: bool) {
+        (self.on, self.kept_off) = (on, !on);
+    }
+
+    pub fn switch_like(&mut self, other: &Self) {
+        (self.on, self.kept_off) = (other.on, other.kept_off);
+    }
+
+    /// When the recorder starts. The desktop is recorded from then on, unless
+    /// that was switched off.
+    pub fn begin(&mut self) {
+        self.on |= self.desktop && !self.kept_off;
     }
 }
 
@@ -42,8 +58,8 @@ impl AppConfig {
     }
 
     /// Back to the defaults, except for what is not a matter of taste: where
-    /// the clips are, how the library is arranged, what was measured on this
-    /// PC, the window, and what Windows itself has been told.
+    /// the clips are, how the library is arranged, the cloud storage, what was
+    /// measured on this PC, the window, and what Windows itself has been told.
     pub fn reset(&self) -> Self {
         let kept = self.clone();
         let mut fresh = Self { window: kept.window, speed: kept.speed, ..Self::default() };
@@ -53,7 +69,12 @@ impl AppConfig {
         fresh.library.real_files = kept.library.real_files;
         fresh.library.by_game = kept.library.by_game;
         fresh.app.welcomed = kept.app.welcomed;
-        fresh.replay.on = kept.replay.on;
+        // It is about the driver, which a reset leaves as it is.
+        (fresh.app.opengl_done, fresh.app.opengl_before) = (kept.app.opengl_done, kept.app.opengl_before);
+        fresh.replay.switch_like(&kept.replay);
+        fresh.cloud = super::CloudSettings { new_clips_from: 0, ..kept.cloud };
+        // Or clips for the own storage would go to everybody's.
+        fresh.sharing.upload_to = kept.sharing.upload_to;
         fresh
     }
 
@@ -72,6 +93,26 @@ impl AppConfig {
 mod tests {
     use super::*;
     use crate::config::{ClipLength, FrameRate, Resolution};
+
+    #[test]
+    fn a_replay_switched_off_stays_off() {
+        let started = |replay: &ReplaySettings| {
+            let mut replay = replay.clone();
+            replay.begin();
+            replay.on
+        };
+        for desktop in [false, true] {
+            let mut replay = ReplaySettings { desktop, ..Default::default() };
+            assert!(started(&replay));
+            replay.switch(false);
+            assert!(!started(&replay));
+            replay.switch(true);
+            assert!(started(&replay));
+            // As versions before 2.6.0 left it.
+            let former = ReplaySettings { desktop, on: false, ..Default::default() };
+            assert_eq!(started(&former), desktop);
+        }
+    }
 
     #[test]
     fn a_profile_replaces_only_what_it_sets() {
@@ -113,6 +154,7 @@ mod tests {
             },
             speed: crate::config::EncoderSpeed { pixels_per_sec: 5, measured_on: "GPU".into(), h264_at_120: true },
             replay: crate::config::ReplaySettings { on: false, ..Default::default() },
+            cloud: crate::config::CloudSettings { bucket: "clips".into(), key_id: "AK".into(), ..Default::default() },
             ..Default::default()
         };
         let changed = AppConfig {
@@ -123,6 +165,7 @@ mod tests {
             },
             keys: crate::config::Hotkeys { save_clip: "F1".into(), ..kept.keys.clone() },
             library: crate::config::LibrarySettings { limit_gb: 0, ..kept.library.clone() },
+            cloud: crate::config::CloudSettings { new_clips_from: 5, ..kept.cloud.clone() },
             ..kept.clone()
         };
         assert_eq!(changed.reset(), kept);

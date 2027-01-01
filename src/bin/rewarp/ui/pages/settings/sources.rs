@@ -93,6 +93,7 @@ fn source_row(ui: &mut Ui, s: Source) -> Did {
     if s.removable {
         let x = close_button_at(ui, Pos2::new(r.right() - 10.0, y), 24.0);
         if x.on_hover_text(tr_ui("Remove from this list")).clicked() {
+            crate::ui::second_click::once(ui.ctx());
             did = Did::Remove;
         }
     }

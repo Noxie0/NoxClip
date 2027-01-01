@@ -68,11 +68,13 @@ pub struct Screenshots {
     /// Typed at the top of the window, in small letters.
     query: String,
     picked: picked::Picked,
+    /// The list the picked ones were last compared with.
+    compared: Option<Rc<[Shot]>>,
     /// These were asked to be deleted in this frame.
     to_delete: Vec<PathBuf>,
-    /// Those in the Trash, for its page, and when they were looked up.
+    /// Those in the Trash, for its page. `None` until they were looked up.
     deleted: Option<Vec<Shot>>,
-    looked: f64,
+    look: deleted::Look,
 }
 
 /// The ones that are shown, and what they were chosen by.
@@ -252,7 +254,6 @@ impl Screenshots {
     pub(super) fn rest(&mut self) {
         if self.place != Place::Nowhere {
             self.enter(Place::Nowhere);
-            self.deleted = None;
             self.small.tidy();
         }
     }
@@ -262,6 +263,8 @@ impl Screenshots {
             (self.place, self.stale) = (place, true);
             (self.menu, self.large) = (None, None);
             self.picked.clear();
+            self.deleted = None;
+            self.look.out_of_date();
         }
     }
 
@@ -310,10 +313,11 @@ impl Screenshots {
         }
         if let Some(list) = &mut self.list {
             list.retain(|s| !paths.contains(&s.path));
-            self.picked.only_from(list);
         }
         self.list_rev += 1;
+        self.keep_shown();
         paths.iter().for_each(|path| self.small.forget(path));
+        self.look.out_of_date();
         self.ask(Job::Delete(paths.to_vec()));
     }
 
@@ -329,11 +333,14 @@ impl Screenshots {
                     for path in changed_files(self.list.as_deref().unwrap_or_default(), &list) {
                         self.small.forget(&path);
                     }
-                    self.picked.only_from(&list);
                     self.list = Some(list);
                     self.list_rev += 1;
                 }
-                Done::Deleted(list) => self.deleted = Some(list),
+                Done::Deleted(list, look) => {
+                    if self.look.is_up_to_date(look) {
+                        self.deleted = Some(list);
+                    }
+                }
                 Done::Large(path, picture) => {
                     if let Some(large) = self.large.as_mut().filter(|l| l.path == path) {
                         large.picture = texture(picture);
@@ -406,17 +413,21 @@ pub(super) fn render(ui: &mut Ui, state: &mut RewarpUiState, now_secs: f64) {
     let query = state.browsing.search.trim().to_lowercase();
     let gone = matches!(&page.only, Only::Game(g) if page.list.as_ref().is_some_and(|l| l.iter().all(|s| s.game != *g)));
     page.look_for(if gone { Only::All } else { page.only.clone() }, query);
+    page.keep_shown();
     top::header(ui, state, &folder);
     ui.add_space(space::XL);
     let shots = state.pages.screenshots.list.is_some().then(|| state.pages.screenshots.shown());
     let mut hit = false;
     let page = &mut state.pages.screenshots;
-    if let Some(shots) = shots.as_deref().filter(|_| page.large.is_none() && page.menu.is_none() && state.photo.is_none() && !ctx.wants_keyboard_input()) {
-        picked::keys(ui, page, shots);
+    if shots.is_some() && page.large.is_none() && page.menu.is_none() && state.photo.is_none() && !ctx.wants_keyboard_input() {
+        picked::keys(ui, page);
     }
     match shots {
         Some(shots) if shots.is_empty() => top::nothing(ui, state),
-        Some(shots) => widgets::page_scroll(ui, "page_screenshots", |ui| hit = grid(ui, state, &shots)),
+        Some(shots) => widgets::page_scroll(ui, "page_screenshots", |ui| {
+            hit = grid(ui, state, &shots);
+            ui.add_space(super::selection::bar::ROOM);
+        }),
         None => {}
     }
     finish(ui, state, hit, now_secs);
@@ -426,17 +437,16 @@ pub(super) fn render(ui: &mut Ui, state: &mut RewarpUiState, now_secs: f64) {
 /// of them was clicked.
 fn finish(ui: &Ui, state: &mut RewarpUiState, hit: bool, now_secs: f64) {
     let ctx = ui.ctx().clone();
-    let bar = picked::bar(&ctx, state);
     // A click beside everything lets go of them.
-    let at = ctx.input(|i| i.pointer.primary_clicked()).then(|| ctx.pointer_interact_pos()).flatten();
-    let page = &mut state.pages.screenshots;
-    if !hit && page.menu.is_none() && at.is_some_and(|at| ui.clip_rect().contains(at) && !bar.contains(at)) {
-        page.picked.clear();
+    if !hit && state.pages.screenshots.menu.is_none() && widgets::page_clicked(ui) {
+        state.pages.screenshots.picked.clear();
     }
+    picked::bar(&ctx, state);
     menu(&ctx, state);
     large(&ctx, state, now_secs);
     let gone = std::mem::take(&mut state.pages.screenshots.to_delete);
     if !gone.is_empty() {
+        crate::ui::second_click::once(&ctx);
         super::deleting::screenshots(state, gone, now_secs);
     }
 }
@@ -553,6 +563,7 @@ fn menu(ctx: &egui::Context, state: &mut RewarpUiState) {
     page.menu = None;
     match wish {
         Some(Wish::Favorite) if many => page.star_picked(),
+        Some(Wish::Copy) if many => page.copy_picked(),
         Some(Wish::Delete) if many => page.delete_picked(),
         // The name is typed where the picture is shown.
         Some(Wish::Rename) => {
@@ -577,7 +588,7 @@ fn fulfil(ctx: &egui::Context, state: &mut RewarpUiState, shot: &Shot, wish: Wis
                 page.open(next);
             }
         }
-        Wish::Copy => page.ask(Job::Copy(path)),
+        Wish::Copy => page.ask(Job::Copy(vec![path])),
         Wish::Upload => state.start_upload_of(path, ctx.input(|i| i.time)),
         Wish::Delete => page.to_delete = vec![path],
         Wish::Reveal => reveal(path),
@@ -651,6 +662,41 @@ mod tests {
     }
 
     #[test]
+    fn what_was_deleted_since_is_never_missing_in_the_trash() {
+        let ctx = egui::Context::default();
+        let (tell, done) = std::sync::mpsc::channel();
+        let (jobs, asked) = std::sync::mpsc::channel();
+        let mut page = Screenshots { work: Some(Work::for_tests(jobs, done)), list: Some(vec![a_shot("c.png", 3)]), ..Default::default() };
+        let look = |page: &mut Screenshots, now| {
+            page.enter(Place::Trash);
+            page.take(&ctx);
+            page.look_again(Path::new(""), now);
+            asked.try_iter().filter_map(|job| if let Job::Deleted(_, look) = job { Some(look) } else { None }).collect::<Vec<_>>()
+        };
+        let first = look(&mut page, 1.0);
+        assert!(first.len() == 1 && look(&mut page, 9.0).is_empty(), "one at a time");
+        let found = |shots: &[&str], look: u64| Done::Deleted(shots.iter().map(|path| a_shot(path, 1)).collect(), look);
+        tell.send(found(&["a.png", "b.png"], first[0])).unwrap();
+        assert!(look(&mut page, 2.0).is_empty() && page.deleted().len() == 2);
+
+        // One more goes there from the page, right after that.
+        page.enter(Place::Page);
+        page.delete(&["c.png".into()], false);
+        let second = look(&mut page, 3.0);
+        assert!(second.len() == 1 && !page.deleted_are_known());
+        tell.send(found(&["a.png", "b.png"], first[0])).unwrap();
+        assert!(look(&mut page, 3.1).is_empty() && !page.deleted_are_known(), "that is from before");
+        tell.send(found(&["a.png", "b.png", "c.png"], second[0])).unwrap();
+        assert!(look(&mut page, 3.2).is_empty() && page.deleted().len() == 3);
+
+        // One is restored while the folder is being looked at.
+        let third = look(&mut page, 8.0);
+        page.restore(vec!["a.png".into()], "");
+        tell.send(found(&["a.png", "b.png", "c.png"], third[0])).unwrap();
+        assert!(look(&mut page, 8.1).len() == 1 && page.deleted().len() == 2, "it does not come back");
+    }
+
+    #[test]
     fn only_files_of_another_size_have_changed() {
         let old = [a_shot("a.png", 1), a_shot("b.png", 2), a_shot("gone.png", 3)];
         let new = [a_shot("new.png", 9), a_shot("b.png", 5), a_shot("a.png", 1)];
@@ -660,6 +706,34 @@ mod tests {
         assert!(changed_files(&many, &many).is_empty());
     }
 
+    /// The same bar as over a clip.
+    #[test]
+    fn the_bar_over_an_open_one_leads_back() {
+        use crate::ui::tests::{click, context, frame, texts};
+        let clips = std::env::temp_dir().join(format!("rewarp-shot-bar-{}", std::process::id()));
+        let file = clips.join("Screenshots").join("a.png");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        image::RgbaImage::new(16, 9).save(&file).unwrap();
+        let (ctx, mut state) = (context(), RewarpUiState::for_tests());
+        state.snapshot.config.library.folder = clips.to_string_lossy().into_owned();
+        state.browsing.page = crate::state::NavTab::Screenshots;
+        for _ in 0..500 {
+            frame(&ctx, &mut state, vec![]);
+            if state.pages.screenshots.list.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        state.pages.screenshots.open(file);
+        click(&ctx, &mut state, icons::MORE);
+        frame(&ctx, &mut state, vec![]);
+        assert!(texts(&frame(&ctx, &mut state, vec![])).iter().any(|t| t == "Open in editor"), "its menu");
+        frame(&ctx, &mut state, crate::ui::tests::key(egui::Key::Escape));
+        assert!(state.pages.screenshots.is_showing_one());
+        click(&ctx, &mut state, icons::BACK);
+        assert!(!state.pages.screenshots.is_showing_one());
+        let _ = std::fs::remove_dir_all(clips);
+    }
 
     #[test]
     fn a_deleted_one_leaves_the_page_at_once() {

@@ -1,9 +1,9 @@
 //! Where everything of the viewer sits.
 
 use super::*;
+use crate::ui::pages::page_bar;
 use rewarp::player::AudioTrackInfo;
 
-pub(super) const HEADER_H: f32 = 52.0;
 pub(super) const ROW_H: f32 = 34.0;
 pub(super) const OPEN_SECS: f64 = 0.20;
 const DOCK_MARGIN: Vec2 = Vec2::new(24.0, 14.0);
@@ -18,13 +18,12 @@ pub(super) struct Places {
     /// The trim panel; not for clips in the Trash.
     pub trim: Option<Rect>,
     pub row: Rect,
-    pub header: Rect,
     pub video: Rect,
 }
 
 impl Places {
-    /// `clip` is the clip's size in points, `most` how much larger it may be
-    /// shown.
+    /// `screen` is what the window has below the bar, `clip` the clip's size in
+    /// points, `most` how much larger it may be shown.
     pub(super) fn new(screen: Rect, clip: Vec2, ppp: f32, trashed: bool, most: f32) -> Self {
         let trim_h = if trashed { 0.0 } else { trim::PANEL_H + DOCK_GAP };
         let dock_h = trim_h + ROW_H + 2.0 * DOCK_MARGIN.y;
@@ -35,28 +34,23 @@ impl Places {
 
         let room = Vec2::new(
             (screen.width() - 2.0 * SIDE).max(200.0),
-            (screen.height() - dock_h - HEADER_H - 2.0 * EDGE).max(48.0),
+            (screen.height() - dock_h - 2.0 * EDGE).max(48.0),
         );
         let scale = (room.x / clip.x).min(room.y / clip.y).min(most);
         let size = clip * scale;
-        let header_w = size.x.max(room.x.min(520.0));
 
         let above_dock = dock.top() - screen.top();
-        let top = screen.top() + ((above_dock - HEADER_H - size.y) / 2.0).max(EDGE);
-        let mid = screen.center().x;
-        let header = Rect::from_min_size(Pos2::new(mid - header_w / 2.0, top), Vec2::new(header_w, HEADER_H));
-        let video = Rect::from_min_size(Pos2::new(mid - size.x / 2.0, top + HEADER_H), size);
-        // On whole pixels, so no line of the card shows beside the picture.
-        Self { dock, trim, row, header: fit::snap_rect(header, ppp), video: fit::snap_rect(video, ppp) }
-    }
-
-    /// Behind header and video.
-    pub(super) fn card(&self) -> Rect {
-        Rect::from_min_max(self.header.min, Pos2::new(self.header.right(), self.video.bottom()))
+        let top = screen.top() + ((above_dock - size.y) / 2.0).max(EDGE);
+        let video = Rect::from_min_size(Pos2::new(screen.center().x - size.x / 2.0, top), size);
+        // On whole pixels, so no black line shows beside the picture.
+        Self { dock, trim, row, video: fit::snap_rect(video, ppp) }
     }
 }
 
 pub(super) struct ModalLayout {
+    /// At the top, but not in fullscreen.
+    pub bar: Rect,
+    /// All below it.
     pub screen: Rect,
     pub ppp: f32,
     /// The playhead before anything of this frame moved it.
@@ -78,7 +72,8 @@ impl ModalLayout {
         ready: bool,
         modal_thumb: Option<egui::TextureHandle>,
     ) -> Self {
-        let screen = f.ctx.screen_rect();
+        let [bar, screen] =
+            if state.viewer.fullscreen { [Rect::NOTHING, f.ctx.screen_rect()] } else { page_bar::split(f.ctx) };
         let ppp = f.ctx.pixels_per_point();
         let progress = (f.now_secs - state.viewer.opened_at) / OPEN_SECS;
         if progress < 1.0 {
@@ -86,6 +81,7 @@ impl ModalLayout {
         }
         let places = Places::new(screen, clip_pixels(state, f.clip) / ppp, ppp, f.trashed, 1.6);
         Self {
+            bar,
             screen,
             ppp,
             smooth_pos,
@@ -103,7 +99,13 @@ impl ModalLayout {
     }
 }
 
+/// The clip's size as it is shown.
 fn clip_pixels(state: &RewarpUiState, clip: &ClipRecord) -> Vec2 {
+    let own = own_pixels(state, clip);
+    Vec2::new(own.y * fit::shown_shape(own.x / own.y, state.snapshot.config.video.fill_wide), own.y)
+}
+
+fn own_pixels(state: &RewarpUiState, clip: &ClipRecord) -> Vec2 {
     const USUAL: Vec2 = Vec2::new(1920.0, 1080.0);
     if clip.width > 0 && clip.height > 0 {
         return Vec2::new(clip.width as f32, clip.height as f32);

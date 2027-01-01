@@ -30,6 +30,7 @@ pub(super) fn meta() -> SpoolMeta {
         app_names: Default::default(),
         started_unix: 1_700_000_000,
         parts_saved: 0,
+        ready: None,
     }
 }
 

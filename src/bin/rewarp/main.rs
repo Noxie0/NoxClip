@@ -13,7 +13,7 @@ mod state;
 mod ui;
 mod window_place;
 
-use rewarp::{self_update, win_ffi};
+use rewarp::{self_update, store, win_ffi};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
@@ -37,20 +37,20 @@ fn main() {
     if scripted {
         rewarp::audio::out::SILENT.store(true, Ordering::Relaxed);
     }
+    if !store::is_ready() {
+        store::ask_to_remove_the_website_version();
+        return;
+    }
     let role = match photo_to_edit(&args) {
         Some(path) => Role::Photo(path),
         None if scripted || win_ffi::become_the_window() => Role::Window,
+        // The one that is open has come to the front.
         None => return,
     };
     rewarp::log::install_panic_hook("ui");
     rewarp::log::starting();
-    std::thread::spawn(|| {
-        let mut health = rewarp::health::Health::default();
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(60));
-            health.look(String::new);
-        }
-    });
+    rewarp::crash::log_crashes_of_the_window();
+    std::thread::spawn(rewarp::health::watch_the_window);
     app::run(role, scripted, setup_step(&args));
 }
 

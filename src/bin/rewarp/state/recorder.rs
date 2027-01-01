@@ -17,6 +17,9 @@ use rewarp::library::{ClipRecord, ExternalClipSource};
 use super::{RewarpUiState, Waker};
 
 const RESTART_RECORDER_AFTER_SECS: f64 = 10.0;
+/// Before the window says that the recorder is gone. One answer can take 3
+/// seconds on a busy PC, and a recorder that crashed is back sooner.
+const LOST_AFTER_SECS: f64 = 4.0;
 /// Sliders change the settings many times a second; only the end result counts.
 const SETTINGS_SETTLE_SECS: f64 = 0.35;
 
@@ -103,12 +106,18 @@ impl RecorderLink {
     }
 
     /// Starts the thread that does the talking. It ends when the link is dropped.
-    fn connect(first_answer: Option<&RecorderState>, waker: Waker) -> Self {
+    fn connect(first_answer: Option<&RecorderState>, waker: Waker, start_recorder: fn()) -> Self {
         let (request_tx, request_rx) = channel::<Outgoing>();
         let (answer_tx, answer_rx) = channel();
+        // At the start it may not run yet.
+        let mut silent = first_answer.is_none();
         thread::spawn(move || {
             for outgoing in request_rx {
                 let result = rewarp::ipc::send_request(&outgoing.request);
+                let was_silent = std::mem::replace(&mut silent, result.is_err());
+                if let (Err(e), false) = (&result, was_silent) {
+                    rewarp::log::warn("ipc", &format!("no answer from the recorder: {e}"));
+                }
                 let answer = outgoing.answered(result);
                 let routine = answer.is_routine();
                 if answer_tx.send(answer).is_err() {
@@ -123,7 +132,7 @@ impl RecorderLink {
             request_tx,
             answer_rx,
             first_answer,
-            rewarp::ipc::ensure_daemon_running,
+            start_recorder,
         )
     }
 
@@ -194,11 +203,14 @@ pub(super) struct Pace {
 }
 
 impl RewarpUiState {
-    pub fn connect_and_init() -> Self {
+    /// `only_photo`: the window of a single screenshot. The recorder may be off
+    /// on purpose then, and the main window looks for updates.
+    pub fn connect_and_init(only_photo: bool) -> Self {
         let waker = Waker::default();
         let first = rewarp::ipc::current_state();
         let answered = first.is_some();
-        let recorder = RecorderLink::connect(first.as_ref(), waker.clone());
+        let start: fn() = if only_photo { || () } else { rewarp::ipc::ensure_daemon_running };
+        let recorder = RecorderLink::connect(first.as_ref(), waker.clone(), start);
         if !answered {
             recorder.start_in_background();
         }
@@ -206,6 +218,7 @@ impl RewarpUiState {
             empty_snapshot(AppConfig::load_from_dir(&AppConfig::app_data_dir()))
         });
         let mut state = Self::new(snapshot, answered, recorder, waker);
+        state.only_photo = only_photo;
         state.trigger_update_check(false);
         state
     }
@@ -223,6 +236,7 @@ impl RewarpUiState {
             ctx.request_repaint();
         }
 
+        self.notice_silence(now_secs);
         self.restart_lost_recorder(now_secs);
         self.send_settled_settings(ctx, now_secs);
         self.poll_updates();
@@ -238,17 +252,6 @@ impl RewarpUiState {
 
     /// Shows the change at once, then sends it. The time is not needed.
     pub fn dispatch_ipc(&mut self, req: Request, _now_secs: f64) {
-        // Waiting settings still hold the old clips folder. Sent afterwards
-        // they would undo the new one, so they go first.
-        if matches!(req, Request::MoveLibrary { .. }) {
-            if let Some(config) = self.link.unsent.take() {
-                self.show_and_send(Request::Settings(config));
-            }
-        }
-        self.show_and_send(req);
-    }
-
-    fn show_and_send(&mut self, req: Request) {
         let req = match req {
             // They do not know yet what the backup brings, and would undo it.
             Request::Settings(config) if !self.recorder.restoring.is_empty() => {
@@ -357,7 +360,12 @@ impl RewarpUiState {
                 self.bump_clips_rev();
             }
             Request::Clips { ids, change } => self.show_many(ids, change),
-            // Every later change of the settings carries the folder along.
+            Request::Limit { gb, delete_oldest, .. } => {
+                let waiting = self.link.unsent.as_mut();
+                for config in std::iter::once(&mut self.snapshot.config).chain(waiting) {
+                    (config.library.limit_gb, config.library.delete_oldest) = (*gb, *delete_oldest);
+                }
+            }
             Request::MoveLibrary { to } => {
                 self.snapshot.config.library.folder.clone_from(to);
                 if let Some(waiting) = &mut self.link.unsent {
@@ -463,6 +471,7 @@ impl RewarpUiState {
     }
 
     pub(super) fn take_over_snapshot(&mut self, mut new: RecorderState) {
+        self.link.counted_folder.clone_from(&new.config.library.folder);
         let held = &mut self.snapshot;
         if new.library.omitted {
             // A restarted recorder counts its revisions anew, so "nothing
@@ -565,6 +574,9 @@ impl RewarpUiState {
             self.take_external_sources(sources);
         }
         if let Some(message) = response.message {
+            if !response.ok {
+                self.refused = Some(message.clone());
+            }
             self.take_message(message, now_secs);
         }
     }
@@ -585,6 +597,20 @@ impl RewarpUiState {
             self.forget_all_thumbnails();
         }
         self.show_banner(message, now_secs);
+    }
+
+    pub(super) fn notice_silence(&mut self, now_secs: f64) {
+        let link = &mut self.link;
+        if !link.answered {
+            return;
+        }
+        if !link.up {
+            let since = *link.silent_since.get_or_insert(now_secs);
+            link.lost = now_secs - since >= LOST_AFTER_SECS;
+        } else if let Some(since) = link.silent_since.take() {
+            link.lost = false;
+            rewarp::log::info("ipc", &format!("the recorder answers again after {:.1} s", now_secs - since));
+        }
     }
 
     fn restart_lost_recorder(&mut self, now_secs: f64) {
@@ -614,17 +640,21 @@ impl RewarpUiState {
 
     pub(super) fn pace(&self, in_background: bool, minimized: bool) -> Pace {
         let snapshot = &self.snapshot;
-        let (ask_every_secs, repaint_ms) = if !self.link.up {
+        let seconds_run = snapshot.recording.on || snapshot.recording.countdown > 0 || snapshot.benchmark.secs.is_some();
+        let (ask_every_secs, repaint_ms) = if self.only_photo {
+            // It only follows the settings.
+            (1.5, 1500)
+        } else if !self.link.up {
             (0.25, 120)
         } else if snapshot.recording.on && !in_background {
             (0.25, 150)
-        } else if snapshot.benchmark.secs.is_some() && !minimized {
-            // Its seconds are watched beside the game, too. Asks a little sooner
+        } else if seconds_run && !minimized {
+            // The seconds are watched beside the game, too. Asks a little sooner
             // than it draws, or a look could be just too early to ask.
             (0.2, 250)
         } else if in_background {
             (1.5, 1500)
-        } else if snapshot.recording.countdown > 0 || snapshot.benchmark.game.is_some() || self.waiting.compress.is_some() {
+        } else if snapshot.benchmark.game.is_some() || self.waiting.compress.is_some() {
             (0.25, 1000)
         } else {
             (1.0, 1000)

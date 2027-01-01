@@ -43,7 +43,10 @@ pub fn recorder_beside(app: &Path) -> PathBuf {
 pub fn run(dir: &Path) {
     let result = update(dir);
     match &result {
-        Ok(()) => log::info("updater", &format!("now {}", crate::fork::version())),
+        Ok(()) => {
+            log::info("updater", &format!("now {}", crate::fork::version()));
+            crate::installed::add_snipping(dir);
+        }
         Err(why) => log::error("updater", why),
     }
     // The recorder first: the replay should not wait for the window. One that
@@ -93,6 +96,14 @@ pub fn close(dir: &Path) -> Result<(), String> {
     let close_window = || if !crate::scripted::alone() { win_ffi::quit_window() };
     let runs = || running_from(&recorder);
     end_recorder(send_request, &runs, &close_window, Duration::from_millis(100))?;
+    // The snipping tool is the same program, but answers no requests.
+    for _ in 0..50 {
+        if runs().is_empty() || crate::scripted::alone() {
+            break;
+        }
+        crate::screenshot::app::close_tool();
+        sleep(Duration::from_millis(100));
+    }
     if !runs().is_empty() {
         return Err(STILL_RUNS.to_owned());
     }

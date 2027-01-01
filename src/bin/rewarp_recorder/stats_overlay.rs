@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rewarp::borderless;
+use rewarp::borderless::has_screen_to_itself;
 use rewarp::config::{OverlayLook, OverlayMode, OverlaySettings};
 use rewarp::game_detector::{is_listed, resolve_pid_exe_name, shown_pid};
 use rewarp::stats::panel::{needs_of, place_of, room_for, rows_of, time_now, Needs, Picture, Row, Values};
@@ -31,21 +31,21 @@ use super::sensors::{Helper, HELPER_EVERY};
 
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 const READ_EVERY: Duration = Duration::from_millis(500);
-/// Full screen has to last this long before a game is made borderless.
+/// Full screen has to last this long before the player is told.
 const FULL_SCREEN_FOR: Duration = Duration::from_secs(2);
 
-/// Finds the moment to make a game borderless: once for each window, and not
-/// while it is still going into full screen.
+/// Finds the moment to say that a game hides the overlay: once for each window,
+/// and not while it is still going into full screen.
 #[derive(Default)]
-struct Switch {
+struct Hidden {
     /// In full screen since then.
     since: Option<(isize, Instant)>,
-    tried: Option<isize>,
+    told: Option<isize>,
 }
 
-impl Switch {
+impl Hidden {
     fn is_due(&mut self, game: isize, full_screen: bool, now: Instant) -> bool {
-        if !full_screen || self.tried == Some(game) {
+        if !full_screen || self.told == Some(game) {
             self.since = None;
             return false;
         }
@@ -55,16 +55,9 @@ impl Switch {
     }
 
     fn look(&mut self, core: &Core, game: isize) {
-        if !self.is_due(game, borderless::has_screen_to_itself(), Instant::now()) || borderless::is_busy_with_keys() {
-            return;
-        }
-        self.tried = Some(game);
-        match borderless::make_borderless(game) {
-            Ok(()) => rewarp::log::info("overlay", "made the game borderless"),
-            Err(why) => {
-                rewarp::log::warn("overlay", &format!("not borderless: {why}"));
-                hold(core).push_event("Choose borderless in the game to see the overlay");
-            }
+        if self.is_due(game, has_screen_to_itself(), Instant::now()) {
+            self.told = Some(game);
+            hold(core).push_event("Choose borderless in the game to see the overlay");
         }
     }
 }
@@ -89,7 +82,7 @@ impl Program {
 pub(super) fn run(core: &Core, stop: &AtomicBool) {
     rewarp::win_ffi::lower_thread_priority();
     let mut shown: Option<Shown> = None;
-    let mut switch = Switch::default();
+    let mut hidden = Hidden::default();
     let mut program = Program::default();
     while !stopped(stop) {
         let (settings, game, name) = {
@@ -98,8 +91,8 @@ pub(super) fn run(core: &Core, stop: &AtomicBool) {
         };
         let game = game.filter(|game| settings.on && is_in_front(*game));
         let game = game.filter(|game| !program.is_excluded(*game, name.as_deref(), &settings.excluded));
-        if let Some(game) = game.filter(|_| settings.borderless) {
-            switch.look(core, game);
+        if let Some(game) = game {
+            hidden.look(core, game);
         }
         match (game, &mut shown) {
             (Some(game), Some(panel)) => panel.look(game, &settings),
@@ -321,16 +314,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_game_is_made_borderless_once() {
-        let (mut switch, start) = (Switch::default(), Instant::now());
+    fn a_hidden_overlay_is_told_once() {
+        let (mut hidden, start) = (Hidden::default(), Instant::now());
         let after = |ms| start + Duration::from_millis(ms);
-        assert!(!switch.is_due(1, true, after(0)), "just began");
-        assert!(!switch.is_due(1, false, after(1_500)), "left by itself");
-        assert!(!switch.is_due(1, true, after(3_000)), "counts from the start again");
-        assert!(!switch.is_due(2, true, after(5_500)), "another window");
-        assert!(switch.is_due(2, true, after(7_500)));
-        switch.tried = Some(2);
-        assert!(!switch.is_due(2, true, after(20_000)), "the player wants it so");
+        assert!(!hidden.is_due(1, true, after(0)), "just began");
+        assert!(!hidden.is_due(1, false, after(1_500)), "left by itself");
+        assert!(!hidden.is_due(1, true, after(3_000)), "counts from the start again");
+        assert!(!hidden.is_due(2, true, after(5_500)), "another window");
+        assert!(hidden.is_due(2, true, after(7_500)));
+        hidden.told = Some(2);
+        assert!(!hidden.is_due(2, true, after(20_000)), "said already");
     }
 
     /// All of it for real, over a window far away from every screen.

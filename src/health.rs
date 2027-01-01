@@ -8,6 +8,7 @@ use crate::gpu::{self, CardMemory};
 use crate::{log, player, win_ffi};
 
 const LOOK_EVERY: Duration = Duration::from_secs(60);
+const LOOK_AT_WINDOW_EVERY: Duration = Duration::from_secs(5);
 const TELL_EVERY: Duration = Duration::from_secs(3600);
 /// Told earlier when it grew or shrank by this much.
 const CHANGE_MB: u64 = 200;
@@ -104,6 +105,26 @@ impl Health {
 
 fn worth_telling(last: Option<(Duration, &Use)>, now: &Use) -> bool {
     last.is_none_or(|(ago, then)| ago >= TELL_EVERY || now.is_far_from(then))
+}
+
+/// Runs beside the window for as long as the program does.
+pub fn watch_the_window() {
+    let (mut health, mut stuck) = (Health::default(), false);
+    // The first minute is for loading.
+    let began = Instant::now();
+    loop {
+        std::thread::sleep(LOOK_AT_WINDOW_EVERY);
+        // A picture that never ends is never counted by `frame_took`.
+        let now = win_ffi::own_window_is_stuck();
+        match (std::mem::replace(&mut stuck, now), now) {
+            (false, true) => log::warn("window", &format!("does not react any more; {}", Use::now())),
+            (true, false) => log::info("window", "reacts again"),
+            _ => {}
+        }
+        if began.elapsed() >= LOOK_EVERY {
+            health.look(String::new);
+        }
+    }
 }
 
 /// The window was busy with one frame for this long. `place`: which screen.

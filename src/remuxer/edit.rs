@@ -1,33 +1,41 @@
-//! Trims, cuts and mutes clips. Pictures are copied as they are; sound is encoded again only
-//! where its loudness changes. The result is always an MP4.
+//! Trims, cuts and mutes clips. Pictures are copied as they are, except for the few between the
+//! beginning of a piece and the next key frame. Sound is encoded again only where its loudness
+//! changes. The result is always an MP4.
 
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{BufReader, ErrorKind, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 
-use super::aac::{AacEncoder, BEST_BYTES_PER_SEC};
+use super::decoder_setup::{KeyHead, Setup};
 use super::edit_sound::{shown_name, Silence, SoundCopy, SoundPlan, NO_SILENCE};
-use super::mp4_boxes::{build_aac_stsd, build_pcm_sowt_stsd, with_pasp, SOUND_RATE};
-use super::mp4_mux::{ClipFile, ClipTrack};
-use super::mp4_parse::{
-    present_samples, probe_mp4_metadata, read_movie, seconds, start_times, Mp4Metadata,
-};
-use super::pcm::FRAME_BYTES;
+use super::mp4_boxes::with_pasp;
+use super::mp4_mux::{ClipFile, ClipTrack, SoundInFile};
+use super::mp4_parse::{present_samples, probe_mp4_metadata, read_movie, Mp4Metadata, ParsedTrack};
+use super::pieces::{Frames, Piece};
 use super::remade_sound::RemadeSound;
+use super::sound::write_sound;
+use crate::capture::{make_again, Again};
+use crate::clip_tag::content_len;
 use crate::library::rights::{is_refusal, when_free, REFUSED};
 use crate::library::Mark;
-use crate::mf::MediaFoundation;
+use crate::win_ffi::rename_new;
 use super::{is_mix_track_name, MuxedSample, TempFile, WRITE_BUFFER};
 
 const SHORTEST_CLIP: f64 = 0.25;
 /// Cuts and remaining pieces up to this length are slips of the hand.
-const SLIP: f64 = 0.05;
+pub(super) const SLIP: f64 = 0.05;
 const MB: u64 = 1024 * 1024;
 const DISK_RESERVE: u64 = 500 * MB;
-const AAC_PACKET_FRAMES: u32 = 1024;
-const PCM_PACKET_BYTES: usize = 4096;
+/// A clip with hardly any key frames would be made again to its end. More than this takes too
+/// long and gets too large.
+const MOST_AGAIN_SECS: f64 = 60.0;
+/// Without new pictures a part has to have a key frame of its own.
+pub(super) const TOO_SHORT: &str = "A part between two cuts is too short for this clip";
+pub(super) const STILL_SAVING: &str = "This clip is still being saved";
+pub(super) const CHANGED: &str = "The file of this clip has changed meanwhile, so nothing was saved";
 
 /// What to do with a clip. Times are seconds of the source; sound tracks are counted without
 /// the mix.
@@ -42,6 +50,13 @@ pub struct ClipEditSpec<'a> {
     pub cancel: Option<&'a AtomicBool>,
 }
 
+/// Makes pictures of a clip again. The tests have one of their own, as theirs show nothing.
+pub(super) type Maker<'a> = &'a dyn Fn(
+    &Again,
+    &dyn Fn(&[u8]) -> bool,
+    &mut dyn FnMut(&[u8], bool) -> Result<(), String>,
+) -> Result<(), String>;
+
 pub fn edit_mp4_lossless(
     src: &Path,
     dst: &Path,
@@ -50,11 +65,21 @@ pub fn edit_mp4_lossless(
     edit_mp4_with_segments(src, dst, spec).map(|(meta, _)| meta)
 }
 
-/// Also returns the pieces that were really kept: they begin at key frames.
+/// Also returns the pieces that were really kept. They begin with the picture that is on the
+/// screen at that time, or at the key frame before if that picture cannot be made again.
 pub fn edit_mp4_with_segments(
     src: &Path,
     dst: &Path,
     spec: &ClipEditSpec,
+) -> Result<(Mp4Metadata, Vec<(f32, f32)>), String> {
+    edit_with(src, dst, spec, &make_again)
+}
+
+pub(super) fn edit_with(
+    src: &Path,
+    dst: &Path,
+    spec: &ClipEditSpec,
+    maker: Maker<'_>,
 ) -> Result<(Mp4Metadata, Vec<(f32, f32)>), String> {
     if dst.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("mkv")) {
         return Err("Edited clips are saved as MP4".into());
@@ -63,6 +88,8 @@ pub fn edit_mp4_with_segments(
     if wanted.is_empty() {
         return Err("Nothing left in clip after cuts".into());
     }
+    let _only = OnlyEdit::of(dst)?;
+    let content = content_len(src);
     let source = File::open(src).map_err(|e| format!("open source clip: {e}"))?;
     let source_len = source.metadata().map_err(|e| format!("open source clip: {e}"))?.len();
     let folder = dst.parent().unwrap_or(Path::new(""));
@@ -73,11 +100,39 @@ pub fn edit_mp4_with_segments(
 
     let temp = TempFile::beside(dst, "mp4.trimtmp");
     // The source is closed when this returns, so it can be replaced.
-    let pieces = write_edit(src, source, source_len, &temp.path, spec, &wanted)?;
+    let pieces = write_edit(src, source, source_len, &temp.path, spec, &wanted, maker)?;
     let meta = probe_mp4_metadata(&temp.path).map_err(|e| format!("verify trimmed mp4: {e}"))?;
     check_cancelled(spec)?;
-    put_in_place(temp, dst)?;
+    if src == dst {
+        put_in_place(temp, dst, content)?;
+    } else {
+        temp.rename_to(dst).map_err(|e| not_in_place(&e))?;
+    }
     Ok((meta, pieces.into_iter().map(|(a, b)| (a as f32, b as f32)).collect()))
+}
+
+/// The clips that are being written.
+static BEING_WRITTEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Two edits of a clip at once would write into the same file. The second one does not wait
+/// either: its times are those of a clip that is gone when the first one is done.
+struct OnlyEdit(PathBuf);
+
+impl OnlyEdit {
+    fn of(clip: &Path) -> Result<Self, String> {
+        let mut all = BEING_WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
+        if all.iter().any(|other| other == clip) {
+            return Err(STILL_SAVING.into());
+        }
+        all.push(clip.to_owned());
+        Ok(Self(clip.to_owned()))
+    }
+}
+
+impl Drop for OnlyEdit {
+    fn drop(&mut self) {
+        BEING_WRITTEN.lock().unwrap_or_else(PoisonError::into_inner).retain(|other| *other != self.0);
+    }
 }
 
 fn check_free_space(folder: &Path, source_len: u64) -> Result<(), String> {
@@ -99,31 +154,46 @@ pub(super) fn check_cancelled(spec: &ClipEditSpec) -> Result<(), String> {
     }
 }
 
-/// Gives the finished file its name. A clip that has the name already steps aside first and
-/// is deleted last, so there is a whole clip on the disk at every moment.
-pub(super) fn put_in_place(temp: TempFile, dst: &Path) -> Result<(), String> {
-    let failed = |e: std::io::Error| {
-        crate::log::warn("remuxer", &format!("replace clip: {e}"));
-        if is_refusal(&e) { REFUSED.to_owned() } else { format!("replace clip: {e}") }
+fn not_in_place(e: &std::io::Error) -> String {
+    crate::log::warn("remuxer", &format!("replace clip: {e}"));
+    if is_refusal(e) { REFUSED.to_owned() } else { format!("replace clip: {e}") }
+}
+
+/// A name beside the clip that nothing has. One that was left there may be all that is left of
+/// a clip.
+fn name_aside(clip: &Path) -> PathBuf {
+    let named = |ending: String| {
+        let mut name = OsString::from(clip);
+        name.push(ending);
+        PathBuf::from(name)
     };
+    let mut names = (1..).map(|n| named(if n == 1 { ".bak".to_owned() } else { format!(".bak{n}") }));
+    names.find(|name| !name.exists()).expect("a free number")
+}
+
+/// Puts the finished file in the place of the clip it was made of. That one steps aside first
+/// and is deleted last, so there is a whole clip on the disk at every moment. No other file is
+/// replaced on the way. `content`: how long the clip was, without what Rewarp writes behind it.
+pub(super) fn put_in_place(temp: TempFile, dst: &Path, content: u64) -> Result<(), String> {
+    let failed = |e: std::io::Error| not_in_place(&e);
     if !dst.exists() {
         return temp.rename_to(dst).map_err(failed);
     }
-    let mut backup = OsString::from(dst);
-    backup.push(".bak");
-    let backup = PathBuf::from(backup);
-    match fs::remove_file(&backup) {
-        Err(e) if e.kind() != ErrorKind::NotFound => return Err(failed(e)),
-        _ => {}
+    let backup = name_aside(dst);
+    when_free(|| rename_new(dst, &backup)).map_err(failed)?;
+    let back = |why: String| match when_free(|| rename_new(&backup, dst)) {
+        Ok(()) => why,
+        Err(_) => format!("{why} (the clip is now {})", backup.display()),
+    };
+    // Somebody can have moved the clip away and put another file there. Only seen for certain
+    // now, as one that is still being written cannot be read.
+    if content_len(&backup) != content {
+        return Err(back(CHANGED.into()));
     }
-    when_free(|| fs::rename(dst, &backup)).map_err(failed)?;
     if let Err(e) = temp.rename_to(dst) {
-        return Err(match fs::rename(&backup, dst) {
-            Ok(()) => failed(e),
-            Err(_) => format!("replace clip: {e} (the clip is now {})", backup.display()),
-        });
+        return Err(back(failed(e)));
     }
-    if let Err(e) = fs::remove_file(&backup) {
+    if let Err(e) = when_free(|| fs::remove_file(&backup)) {
         crate::log::warn("remuxer", &format!("old clip left behind: {e}"));
     }
     Ok(())
@@ -174,36 +244,6 @@ pub fn kept_bookmarks(kept: &[(f32, f32)], marks: &[Mark]) -> Vec<Mark> {
     marks.iter().filter_map(place).collect()
 }
 
-/// The frames of each piece, as index ranges. A piece begins with a key frame, since later
-/// frames cannot be shown without it. No frame is used twice.
-fn choose_frames(
-    frames: &[MuxedSample],
-    times: &[u64],
-    timescale: u32,
-    wanted: &[(f64, f64)],
-) -> Vec<(usize, usize)> {
-    // Rounding to whole ticks removes the noise of times that came as `f32`.
-    let ticks = |secs: f64| (secs * f64::from(timescale)).round() as u64;
-    let is_key = |i: &usize| frames[*i].is_sync;
-    let starts = &times[..frames.len()];
-    let mut unused = 0;
-    let mut pieces = Vec::new();
-    for &(from, to) in wanted {
-        if ticks(from) >= times[frames.len()] {
-            break; // behind the end of the video
-        }
-        let started = starts.partition_point(|time| *time <= ticks(from));
-        let end = starts.partition_point(|time| *time < ticks(to));
-        let before = (unused..started).rev().find(is_key);
-        let first = before.or_else(|| (unused.max(started)..end).find(is_key));
-        if let Some(first) = first.filter(|first| *first < end) {
-            pieces.push((first, end));
-            unused = end;
-        }
-    }
-    pieces
-}
-
 // ---- writing ----
 
 /// Writes the new clip to `temp` and returns the pieces it really holds, in seconds.
@@ -214,22 +254,12 @@ fn write_edit(
     temp: &Path,
     spec: &ClipEditSpec,
     wanted: &[(f64, f64)],
+    maker: Maker<'_>,
 ) -> Result<Vec<(f64, f64)>, String> {
     let movie = read_movie(&mut source)?;
     let video = movie.video().ok_or("Source MP4 missing video track")?;
     let frames = present_samples(&video.samples, source_len);
-    let times = start_times(&frames);
-    let ranges = choose_frames(&frames, &times, video.timescale, wanted);
-    if ranges.is_empty() {
-        return Err("No video frames in selected range".into());
-    }
-    let secs = |index: usize| seconds(times[index], video.timescale);
-    let pieces: Vec<_> = ranges.iter().map(|&(a, b)| (secs(a), secs(b))).collect();
-
-    // Everything that can fail about the sound comes first, before gigabytes are copied.
-    let plan = SoundPlan::new(movie.tracks.iter().filter(|t| !t.is_video).collect(), spec);
-    let copies = plan.copies(&pieces, source_len)?;
-    let remade = plan.remake(src, &pieces)?;
+    let frames = Frames::new(&frames, video.timescale);
 
     let file = File::create(temp).map_err(|e| format!("create trimmed mp4: {e}"))?;
     let mut writer = EditWriter {
@@ -240,15 +270,33 @@ fn write_edit(
         budget: source_len,
         spec,
     };
+    let setup = Setup::read(&video.stsd_box);
+    let clip = Clip { path: src, video, frames: &frames, setup: setup.as_ref() };
+    let chosen = writer.choose_pieces(&clip, wanted, maker)?;
+    if chosen.is_empty() {
+        return Err("No video frames in selected range".into());
+    }
+    let pieces: Vec<_> = chosen.iter().map(|(piece, _)| (frames.secs(piece.from), frames.secs(piece.to))).collect();
+
+    // Everything that can fail about the sound comes first, before gigabytes are copied.
+    let plan = SoundPlan::new(movie.tracks.iter().filter(|t| !t.is_video).collect(), spec);
+    let copies = plan.copies(&pieces, source_len)?;
+    let remade = plan.remake(src, &pieces)?;
+
     let mut samples = Vec::new();
-    for frame in ranges.iter().flat_map(|&(first, end)| &frames[first..end]) {
-        let written = writer.copy(frame)?;
-        let (cts_offset, is_sync) = (frame.cts_offset, frame.is_sync);
-        samples.push(MuxedSample { cts_offset, is_sync, ..written });
+    for (piece, new) in chosen {
+        samples.extend(new);
+        for (i, frame) in frames.copied(&piece).enumerate() {
+            let after_others = i == 0 && !samples.is_empty();
+            let written = if after_others { writer.copy_key(&frame, &clip)? } else { writer.copy(&frame)? };
+            let (cts_offset, is_sync) = (frame.cts_offset, frame.is_sync);
+            samples.push(MuxedSample { cts_offset, is_sync, ..written });
+        }
     }
     let mut tracks = vec![ClipTrack {
         sound: None,
         size: (video.width, video.height),
+        turned: video.turned,
         timescale: video.timescale,
         stsd: with_pasp(&video.stsd_box),
         samples,
@@ -270,6 +318,15 @@ fn write_edit(
     Ok(pieces)
 }
 
+/// The pictures of the source.
+struct Clip<'a> {
+    path: &'a Path,
+    video: &'a ParsedTrack,
+    frames: &'a Frames<'a>,
+    /// `None` if they are of a kind that cannot be made again.
+    setup: Option<&'a Setup>,
+}
+
 struct EditWriter<'a> {
     out: ClipFile,
     source: BufReader<File>,
@@ -281,6 +338,88 @@ struct EditWriter<'a> {
 }
 
 impl EditWriter<'_> {
+    /// The pieces, each with the pictures made again for its beginning. Those are written
+    /// here, before anything else.
+    fn choose_pieces(
+        &mut self,
+        clip: &Clip,
+        wanted: &[(f64, f64)],
+        maker: Maker<'_>,
+    ) -> Result<Vec<(Piece, Vec<MuxedSample>)>, String> {
+        let mut pieces = Vec::new();
+        let mut free = 0;
+        for wanted in wanted {
+            let opens = |n: usize| self.key_head(clip, &clip.frames.all[n]).is_some_and(|key| key.opens);
+            let Some(mut piece) = clip.frames.piece(*wanted, free, opens) else { continue };
+            let mut new = Vec::new();
+            if !piece.again.is_empty() {
+                let begin = self.out.end();
+                match self.make_again(clip, &piece, maker) {
+                    Ok(samples) => new = samples,
+                    Err(e) => {
+                        check_cancelled(self.spec)?;
+                        crate::log::warn("remuxer", &format!("a trim begins at the key frame before its start: {e}"));
+                        self.out.back_to(begin)?;
+                        piece = clip.frames.from_key_frame(&piece, free).ok_or(TOO_SHORT)?;
+                    }
+                }
+            }
+            free = piece.copied.end;
+            pieces.push((piece, new));
+        }
+        Ok(pieces)
+    }
+
+    fn make_again(&mut self, clip: &Clip, piece: &Piece, maker: Maker<'_>) -> Result<Vec<MuxedSample>, String> {
+        let setup = clip.setup.ok_or("pictures of this kind cannot be made")?;
+        let from = clip.frames.key_before(piece).ok_or("there is no key frame before it")?;
+        let (times, lengths) = (clip.frames.shown(piece), clip.frames.new_lengths(piece));
+        if clip.frames.secs(lengths.iter().map(|ticks| u64::from(*ticks)).sum()) > MOST_AGAIN_SECS {
+            return Err("the next key frame is too far away".into());
+        }
+        let what = Again {
+            path: clip.path,
+            codec: setup.codec,
+            size: (clip.video.width, clip.video.height),
+            fps: clip.frames.fps(),
+            from,
+            times: &times,
+        };
+        let shift = i32::try_from(piece.shift).map_err(|_| "its times are damaged")?;
+        let mut samples = Vec::with_capacity(lengths.len());
+        maker(&what, &|packet| setup.fits(packet), &mut |packet, is_sync| {
+            check_cancelled(self.spec)?;
+            let ticks = *lengths.get(samples.len()).ok_or("there are too many pictures")?;
+            let written = self.out.add(&setup.stored(packet, is_sync && setup.fits(packet)), ticks)?;
+            samples.push(MuxedSample { cts_offset: shift, is_sync, ..written });
+            Ok(())
+        })?;
+        if samples.len() < lengths.len() || !samples[0].is_sync {
+            return Err("pictures are missing".into());
+        }
+        Ok(samples)
+    }
+
+    fn key_head(&mut self, clip: &Clip, frame: &MuxedSample) -> Option<KeyHead> {
+        self.source_pos = None;
+        clip.setup?.key_head(&mut self.source, frame)
+    }
+
+    /// Copies the key frame a piece begins with, or goes on with behind new pictures. What was
+    /// before it may have been decoded in another way, so it gets the clip's decoder setup in
+    /// front if it has none.
+    fn copy_key(&mut self, frame: &MuxedSample, clip: &Clip) -> Result<MuxedSample, String> {
+        let bare = self.key_head(clip, frame).is_some_and(|key| !key.has_sets);
+        let Some(setup) = clip.setup.filter(|_| bare) else { return self.copy(frame) };
+        self.charge(frame.size)?;
+        let read_failed = |e: std::io::Error| format!("read source clip: {e}");
+        self.seek(frame.offset).map_err(read_failed)?;
+        let mut data = vec![0; frame.size as usize];
+        self.source.read_exact(&mut data).map_err(read_failed)?;
+        self.source_pos = Some(frame.offset + u64::from(frame.size));
+        self.out.add(&setup.with_sets(&data), frame.duration_ticks)
+    }
+
     fn copy(&mut self, sample: &MuxedSample) -> Result<MuxedSample, String> {
         self.charge(sample.size)?;
         self.seek(sample.offset).map_err(|e| format!("read source clip: {e}"))?;
@@ -333,37 +472,15 @@ impl EditWriter<'_> {
 
     /// Makes a track and writes it as it comes.
     fn encode(&mut self, mut sound: RemadeSound) -> Result<ClipTrack, String> {
-        let _mf = MediaFoundation::start().ok();
-        // The encoder needs a whole packet to begin with.
-        let long_enough = sound.len() >= AAC_PACKET_FRAMES as usize;
-        let mut encoder = if long_enough { AacEncoder::new(BEST_BYTES_PER_SEC) } else { None };
         let name = std::mem::take(&mut sound.name);
-        let (mut samples, mut packets) = (Vec::new(), Vec::new());
-        sound.stretches(|pcm| {
-            check_cancelled(self.spec)?;
-            let Some(encoder) = &mut encoder else {
-                for data in pcm.chunks(PCM_PACKET_BYTES) {
-                    samples.push(self.out.add(data, (data.len() / FRAME_BYTES) as u32)?);
-                }
-                return Ok(());
-            };
-            encoder.push(pcm, &mut packets);
-            for packet in packets.drain(..) {
-                samples.push(self.out.add(&packet, AAC_PACKET_FRAMES)?);
-            }
-            Ok(())
+        let mut into = SoundInFile::new(&mut self.out);
+        let format = write_sound(&mut into, sound.len(), |each| {
+            sound.stretches(|pcm| {
+                check_cancelled(self.spec)?;
+                each(pcm)
+            })
         })?;
-        let stsd = match &mut encoder {
-            Some(encoder) => {
-                encoder.finish(&mut packets);
-                for packet in packets {
-                    samples.push(self.out.add(&packet, AAC_PACKET_FRAMES)?);
-                }
-                build_aac_stsd(&encoder.config)
-            }
-            None => build_pcm_sowt_stsd(),
-        };
-        Ok(ClipTrack::sound(&name, true, SOUND_RATE, stsd, samples))
+        Ok(into.track(&name, true, &format))
     }
 }
 
@@ -389,42 +506,5 @@ mod unit {
         assert_eq!(kept_secs(0.0, 10.0, &[(0.0, 10.0)]), 0.0);
         let marks = [1000, 5000, 12_000, 15_000, 29_000].map(Mark::plain);
         assert_eq!(kept_bookmarks(&[(2.0, 10.0), (14.0, 20.0)], &marks), [3000, 9000].map(Mark::plain));
-    }
-
-    fn samples(count: usize, ticks: u32, key_every: usize) -> Vec<MuxedSample> {
-        (0..count)
-            .map(|i| MuxedSample {
-                offset: i as u64 * 10,
-                size: 10,
-                duration_ticks: ticks,
-                cts_offset: 0,
-                is_sync: i % key_every == 0,
-            })
-            .collect()
-    }
-
-    fn frames(wanted: &[(f64, f64)]) -> Vec<(usize, usize)> {
-        // 10 frames a second, a key frame every second.
-        let frames = samples(100, 100, 10);
-        choose_frames(&frames, &start_times(&frames), 1000, wanted)
-    }
-
-    #[test]
-    fn pieces_begin_at_key_frames_and_never_overlap() {
-        assert_eq!(frames(&[(0.7, 2.05)]), [(0, 21)]);
-        assert_eq!(frames(&[(1.0, 2.0)]), [(10, 20)]);
-        // The second piece would start at 10, which is taken; the next key frame is 20.
-        assert_eq!(frames(&[(0.0, 1.5), (1.7, 3.0)]), [(0, 15), (20, 30)]);
-        assert_eq!(frames(&[(0.0, 1.5), (1.7, 1.9)]), [(0, 15)]);
-        assert!(frames(&[(50.0, 60.0)]).is_empty());
-    }
-
-    #[test]
-    fn frames_before_the_first_key_frame_are_skipped() {
-        let mut frames = samples(30, 100, 10);
-        frames[0].is_sync = false;
-        let times = start_times(&frames);
-        assert_eq!(choose_frames(&frames, &times, 1000, &[(0.2, 1.5)]), [(10, 15)]);
-        assert!(choose_frames(&frames, &times, 1000, &[(0.2, 0.9)]).is_empty());
     }
 }

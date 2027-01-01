@@ -247,6 +247,19 @@ fn a_failed_upgrade_changes_nothing() {
 }
 
 #[test]
+fn a_clip_that_was_moved_meanwhile_stays_on_the_list() {
+    let library = memory();
+    let clip = add(&library, Path::new("C:/clips"), "a.mp4", 1);
+    let moved = Path::new("C:/clips/Hades/a.mp4");
+    library.replace_file(clip.id, moved, Path::new("")).unwrap();
+    assert!(!library.forget_lost(&clip), "it has another file now");
+    let now = library.get_by_id(clip.id).unwrap().unwrap();
+    assert_eq!(Path::new(&now.file), moved);
+    assert!(library.forget_lost(&now));
+    assert!(library.list_active_clips().unwrap().is_empty());
+}
+
+#[test]
 fn a_damaged_database_is_an_error() {
     let dir = TestDir::new("library-damaged");
     let path = dir.join("clips.db");

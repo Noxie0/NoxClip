@@ -1,6 +1,7 @@
 //! The buttons at the bottom of the window view.
 
 use super::*;
+use crate::state::CloudMark;
 use egui::UiBuilder;
 use rewarp::ui_kit::{icons, Button};
 
@@ -89,12 +90,15 @@ pub(super) fn render(
     };
     let mut left = side("row_left", Layout::left_to_right(Align::Center));
     let mut right = side("row_right", Layout::right_to_left(Align::Center));
-    if f.trashed {
-        return trash_buttons(&mut left, &mut right, state, f);
-    }
-    let step = Widths::measured(ui).step(row.width());
-    let chosen = clip_buttons(&mut left, state, f, l, step);
-    chosen.or(edit_buttons(&mut right, state, f, l, step))
+    let chosen = if f.trashed {
+        trash_buttons(&mut left, &mut right, state, f)
+    } else {
+        let step = Widths::measured(ui).step(row.width());
+        let chosen = clip_buttons(&mut left, state, f, l, step);
+        chosen.or(edit_buttons(&mut right, state, f, l, step))
+    };
+    crate::ui::toast::keep_between(f.ctx, l.places.dock, l.places.row, &left, &right);
+    chosen
 }
 
 fn trash_buttons(left: &mut Ui, right: &mut Ui, state: &mut RewarpUiState, f: &ViewerFrame) -> Option<Action> {
@@ -124,25 +128,33 @@ fn clip_buttons(
     edit.clicked().then_some(Action::Edit)
 }
 
-/// Sends the clip to pic.noxie.xyz. While it works a click stops it.
+/// Sends the clip to where the settings say. While it works a click stops it.
 fn upload_button(ui: &mut Ui, state: &mut RewarpUiState, f: &ViewerFrame, short: bool) {
-    let busy = state.waiting.upload.is_some();
+    let own = state.uploads_to_own();
+    let mark = state.uploads.mark(f.clip).filter(|_| own);
+    let there = mark == Some(CloudMark::There);
+    let busy = if own { mark.is_some() && !there } else { state.waiting.upload.is_some() };
     // The file on the drive is what goes out, so never with edits that are not in it.
     let ready = busy || !f.has_unsaved_edits;
     let word = if short { "" } else { tr_ui("Upload") };
     let button = Button::secondary(word).icon(if busy { icons::CLOSE } else { icons::UPLOAD }).enabled(ready);
     let tip = if busy {
         tr_ui("Click to stop")
+    } else if ready && there {
+        tr_ui("It is in your cloud storage. Click to copy the link")
+    } else if ready && own {
+        tr_ui("Upload to your cloud storage and copy the link")
     } else if ready {
         tr_ui("Upload to pic.noxie.xyz and copy the link")
     } else {
         tr_ui("Save your changes first")
     };
     if ui.add(button).on_hover_text(tip).clicked() && ready {
-        if busy {
-            state.cancel_upload(f.now_secs);
-        } else {
-            state.start_upload(f.clip, f.now_secs);
+        match (busy, own) {
+            (true, true) => state.uploads.stop(&[f.clip.id]),
+            (true, false) => state.cancel_upload(f.now_secs),
+            _ if there => state.copy_cloud_links(&[f.clip.id]),
+            _ => state.upload(&[f.clip.id], f.now_secs),
         }
     }
 }

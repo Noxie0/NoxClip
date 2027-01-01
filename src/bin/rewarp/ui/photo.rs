@@ -703,6 +703,7 @@ pub(super) fn render(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) -
         ui.painter().rect_filled(places.stage, rewarp::ui_kit::theme::radius::LG, color::BG);
         canvas::show(ui, &mut e, places.stage);
         zoom::show(ui, &mut e, places.stage);
+        super::toast::keep_above(ctx, places.stage.center().x, zoom::place(places.stage).top());
         bars::tools(ui, &mut e, &places);
         side::panel(ui, &mut e, &places);
         if let Some(r) = places.layers {

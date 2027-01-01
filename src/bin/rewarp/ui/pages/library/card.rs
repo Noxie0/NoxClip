@@ -111,8 +111,10 @@ pub(in crate::ui) fn clip_card(
         p.rect_filled(thumb, round, Color32::from_black_alpha(dim));
     }
 
-    // Duration chip
-    tile::duration(&p, thumb, clip.duration_str());
+    let length = tile::duration(&p, thumb, clip.duration_str());
+    if let Some(mark) = state.uploads.mark(clip).filter(|_| !trash) {
+        tile::cloud(&p, length, mark);
+    }
 
     let mut clicked = false;
     if trash {
@@ -186,16 +188,12 @@ pub(in crate::ui) fn clip_card(
     if !unknown {
         crate::ui::paint_game_badge(ui, state, badge, &clip.game, color::TEXT_DIM);
     }
-    let size = crate::ui::format_file_size(clip.bytes);
-    let mut meta = format!("{}  \u{b7}  {}  \u{b7}  {size}", game_label(&clip.game), tr_ui(&clip.relative_time(now_unix)));
-    if let Some(f) = &clip.collection {
-        if !trash && !matches!(&state.pages.view, LibraryView::Folder(v) if v == f) {
-            meta.push_str("  \u{b7}  ");
-            meta.push_str(folders::leaf(f));
-        }
-    }
+    let (ago, size) = (clip.relative_time(now_unix), crate::ui::format_file_size(clip.bytes));
+    let folder = clip.collection.as_ref().filter(|f| !trash && !matches!(&state.pages.view, LibraryView::Folder(v) if v == *f));
+    let mut facts = vec![game_label(&clip.game), tr_ui(&ago), &size];
+    facts.extend(folder.map(|f| folders::leaf(f)));
     let mx = if unknown { card.left() + pad } else { badge.right() + 7.0 };
-    let meta = widgets::fit(ui, &meta, text::body(), card.right() - mx - pad);
+    let meta = widgets::facts(ui, &facts, 2, text::body(), card.right() - mx - pad);
     p.text(Pos2::new(mx, meta_y), Align2::LEFT_CENTER, meta, text::body(), color::TEXT_DIM);
     if dim > 0 {
         let info = Rect::from_min_max(Pos2::new(card.left(), thumb.bottom()), card.max);
@@ -343,7 +341,8 @@ pub(in crate::ui) fn clip_card(
 pub(in crate::ui) fn select_click(state: &mut RewarpUiState, list: &[usize], pos: usize, toggle: bool, shift: bool) {
     let id_at = |state: &RewarpUiState, i: usize| list.get(i).and_then(|&ci| state.snapshot.library.clips.get(ci)).map(|c| c.id);
     if shift {
-        let anchor = state.marked.anchor.unwrap_or(pos).min(list.len().saturating_sub(1));
+        let from = state.marked.anchor.and_then(|from| (0..list.len()).find(|&i| id_at(state, i) == Some(from)));
+        let anchor = from.unwrap_or(pos);
         let (a, b) = if anchor <= pos { (anchor, pos) } else { (pos, anchor) };
         for i in a..=b {
             if let Some(id) = id_at(state, i) {
@@ -354,7 +353,7 @@ pub(in crate::ui) fn select_click(state: &mut RewarpUiState, list: &[usize], pos
         }
     } else if toggle {
         if let Some(id) = id_at(state, pos) {
-            state.marked.flip(id, pos);
+            state.marked.flip(id);
         }
     }
 }

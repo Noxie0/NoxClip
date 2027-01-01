@@ -9,19 +9,28 @@ use crate::config::{AppNames, ContainerFormat};
 use crate::ring_buffer::{EncodedPacket, StreamFormat};
 
 mod aac;
+mod decoder_setup;
 mod edit;
 mod edit_sound;
 #[cfg(test)]
+mod exact_tests;
+#[cfg(test)]
 mod fingerprint;
+pub(crate) mod live;
+#[cfg(test)]
+mod live_tests;
 mod mkv;
 mod mkv_read;
 mod mp4_boxes;
 mod mp4_mux;
 mod mp4_parse;
+mod once;
 pub(crate) mod mp4_stream;
 mod pcm;
+mod pieces;
 mod remade_sound;
 mod sound;
+mod sound_group;
 #[cfg(test)]
 mod tests;
 mod video_nals;
@@ -35,11 +44,19 @@ pub use mp4_parse::{
     probe_mp4_audio_track_names, probe_mp4_frame_times, probe_mp4_keyframe_times,
     probe_mp4_metadata, Mp4Metadata,
 };
+pub use sound::can_be_heard;
+pub use sound_group::group_sounds;
+pub(crate) use sound_group::mix_group_at;
 pub(crate) use mp4_stream::{Mp4Writer, AAC_FRAME};
-pub(crate) use video_nals::{annex_b_nals, av1_sequence_header};
+pub(crate) use video_nals::{annex_b_nals, av1_sequence_header, to_lengths, to_start_codes};
 
 /// Name of the track that holds all sounds together.
 pub const MIX_TRACK_NAME: &str = "Rewarp Mix";
+
+/// The game by itself. In older clips also everything that had no track of its own.
+pub const GAME_TRACK_NAME: &str = "Game Audio";
+/// Everything that is not the game and has no track of its own, or all of the desktop.
+pub const OTHER_TRACK_NAME: &str = "Other Audio";
 
 /// Every name the mix ever had. Old clips keep theirs for good.
 const MIX_NAMES: [&str; 3] = [MIX_TRACK_NAME, "Rewind Mix", "Master Mix"];
@@ -114,8 +131,6 @@ fn save_new_file(
     refuse_existing(target)?;
     let temp = TempFile::beside(target, ending);
     write(&temp.path)?;
-    // Writing can take a while, and a rename on Windows replaces without asking.
-    refuse_existing(target)?;
     temp.rename_to(target).map_err(|e| format!("rename clip: {e}"))
 }
 
@@ -142,8 +157,10 @@ impl TempFile {
         TempFile { path: target.with_extension(ending), renamed: false }
     }
 
+    /// Never replaces a file: one of that name can have come while this one was held.
     fn rename_to(mut self, target: &Path) -> io::Result<()> {
-        fs::rename(&self.path, target)?;
+        // A virus scanner can hold a new file for a moment.
+        crate::library::rights::when_free(|| crate::win_ffi::rename_new(&self.path, target))?;
         self.renamed = true;
         Ok(())
     }

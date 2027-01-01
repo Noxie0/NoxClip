@@ -18,7 +18,8 @@ use windows::Win32::Media::Audio::{
     AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
 };
 use windows::Win32::System::Threading::{
-    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW, SetEvent, WaitForSingleObject,
+    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW, GetCurrentThread, SetEvent, SetThreadPriority,
+    WaitForSingleObject, THREAD_PRIORITY_TIME_CRITICAL,
 };
 
 use super::gate::Gate;
@@ -314,7 +315,15 @@ impl ProAudio {
     fn start() -> Self {
         let mut task = 0;
         // SAFETY: a plain call.
-        Self(unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task) }.ok())
+        let given = unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task) };
+        if let Err(e) = &given {
+            // The service that does it can be switched off. This comes close,
+            // and the thread ends together with its sound.
+            // SAFETY: as above.
+            let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
+            crate::log::warn_once("sound", &format!("Windows does not put sound first on this PC: {e}"));
+        }
+        Self(given.ok())
     }
 }
 

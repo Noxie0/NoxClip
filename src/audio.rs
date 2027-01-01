@@ -1,5 +1,5 @@
-//! Records the game, chosen programs and the microphone, each on its own
-//! track, and copes with programs and devices that come and go.
+//! Records the game, chosen programs, everything else and the microphone, each
+//! on its own track, and copes with programs and devices that come and go.
 
 mod denoise;
 mod devices;
@@ -10,6 +10,7 @@ mod listener;
 mod live;
 pub mod mic_fx;
 pub mod mic_meter;
+mod mixed;
 pub mod out;
 pub mod own_sounds;
 mod pending;
@@ -33,7 +34,8 @@ use crate::audio::mic_fx::MicFx;
 use crate::ring_buffer::{EncodedPacket, PacketTrack};
 use devices::Way;
 use gate::{Gate, Talks};
-use routing::{volume_of, GameRoute, Plan};
+use mixed::Mixed;
+use routing::{volume_of, Plan, Route};
 use sessions::{Fix, SessionScan, SilenceWatch};
 use track::{Clock, Track};
 
@@ -49,7 +51,7 @@ const LAST_WORDS: Duration = Duration::from_millis(500);
 
 /// Names of the programs that make sound right now.
 pub fn enumerate_active_audio_apps() -> Vec<String> {
-    sessions::app_names(&sessions::scan_sessions())
+    sessions::app_names(&sessions::scan_sessions(&[], None))
 }
 
 pub struct AudioCaptureManager {
@@ -63,28 +65,22 @@ pub struct AudioCaptureManager {
     scan_now: bool,
     one_by_one: bool,
 
-    game: Track,
-    bound_route: Option<GameRoute>,
-    output: Output,
-    game_tries: Tries,
+    /// The game. With all sound on one track, everything is on this one.
+    game: Mixed,
+    /// Everything that is not the game and has no track of its own.
+    other: Mixed,
     silence: SilenceWatch,
-    listening_since: Option<Instant>,
 
     programs: [ProgramTrack; APP_TRACKS],
     microphone: Microphone,
 }
 
-/// The output device behind the game track, if it records one.
-#[derive(Default)]
-struct Output {
-    id: Option<String>,
-    tried: Option<Instant>,
-}
-
-/// The program that is being played.
+/// The game that is being played.
 struct Game {
+    /// The process with its window.
     pid: u32,
-    root: u32,
+    /// The one to record.
+    program: u32,
 }
 
 impl AudioCaptureManager {
@@ -98,12 +94,9 @@ impl AudioCaptureManager {
             last_scan: None,
             scan_now: false,
             one_by_one: false,
-            game: Track::new(PacketTrack::GameAudio),
-            bound_route: None,
-            output: Output::default(),
-            game_tries: Tries::default(),
+            game: Mixed::new(PacketTrack::GameAudio),
+            other: Mixed::new(PacketTrack::OtherAudio),
             silence: SilenceWatch::default(),
-            listening_since: None,
             programs: std::array::from_fn(|slot| ProgramTrack::new(PacketTrack::AppAudio(slot as u8))),
             microphone: Microphone::new(talks),
         }
@@ -120,13 +113,9 @@ impl AudioCaptureManager {
             return;
         }
         self.last_scan = None;
-        self.settings = None;
         self.one_by_one = false;
         self.game.clear();
-        self.bound_route = None;
-        self.output = Output::default();
-        self.game_tries.forget();
-        self.listening_since = None;
+        self.other.clear();
         self.programs.iter_mut().for_each(ProgramTrack::clear);
         self.microphone = Microphone::new(self.microphone.talks.clone());
     }
@@ -138,8 +127,9 @@ impl AudioCaptureManager {
         }
         self.playing = pid.map(|pid| Game {
             pid,
-            root: tree_root(pid),
+            program: sessions::program_of_game(pid),
         });
+        self.silence.start_over();
         self.scan_now = true;
     }
 
@@ -147,10 +137,7 @@ impl AudioCaptureManager {
     /// now. Cheap unless a scan is due. True if a stream had been lost.
     pub fn refresh(&mut self, cfg: &AppConfig) -> bool {
         let lost = self.streams().any(|stream| stream.lost);
-        let changed = !self
-            .settings
-            .as_ref()
-            .is_some_and(|settings| settings.matches(cfg));
+        let changed = self.has_new_settings(cfg);
         let every = if self.one_by_one {
             SCAN_PROGRAMS_EVERY
         } else {
@@ -159,21 +146,15 @@ impl AudioCaptureManager {
         if !(lost || changed || self.scan_now || is_over(self.last_scan, every)) {
             return false;
         }
-        if changed {
-            self.settings = Some(Settings::of(cfg));
-        }
         self.scan_now = false;
 
-        let scans = sessions::scan_sessions();
+        // What is turned off must not be heard before it was found.
+        let scans = sessions::scan_sessions(&cfg.sound.left_out, self.playing.as_ref());
         self.apps = sessions::app_names(&scans);
-        let game_root = self.playing.as_ref().map(|game| game.root);
-        let plan = Plan::new(&scans, cfg, game_root);
-        self.one_by_one = matches!(plan.game, GameRoute::Only(_))
-            || plan.programs.iter().any(|pids| !pids.is_empty());
-        self.update_game(cfg, &scans, plan.game);
-        // Without a stream it hears nothing, and the apps must not go with it.
-        let everything = self.bound_route == Some(GameRoute::Everything) && !self.game.streams.is_empty();
-        let everything_on = self.output.id.as_deref().filter(|_| everything);
+        let plan = Plan::new(&scans, cfg, self.the_game());
+        self.one_by_one = plan.is_one_by_one();
+        self.update_mixed(cfg, &scans, plan.game, plan.other);
+        let everything_on = self.game.whole_device().or(self.other.whole_device());
         for (program, pids) in self.programs.iter_mut().zip(&plan.programs) {
             let recorded: Vec<u32> = program.track.streams.iter().map(|stream| stream.program).collect();
             program.update(&not_twice(everything_on, &scans, pids, &recorded));
@@ -183,13 +164,29 @@ impl AudioCaptureManager {
         lost
     }
 
+    /// Whether something was chosen in the settings since the last call.
+    fn has_new_settings(&mut self, cfg: &AppConfig) -> bool {
+        let old = self.settings.as_ref();
+        if old.is_some_and(|old| old.matches(cfg)) {
+            return false;
+        }
+        if old.is_some_and(|old| !old.same_sound(cfg)) {
+            // That something could not be recorded says nothing about what is
+            // wanted now. All sound on one track would go on with the game
+            // although that was turned off.
+            self.silence.start_over();
+        }
+        self.settings = Some(Settings::of(cfg));
+        true
+    }
+
     /// All sound since the last call, at most one packet for each track. The
     /// streams gather it by themselves, so it can wait.
     pub fn read(&mut self, cfg: &AppConfig) -> Vec<EncodedPacket> {
-        let the_game = self.playing.as_ref().map(|game| game.root);
+        let the_game = self.the_game();
         let volume = |stream: &SoundStream| volume_of(&cfg.sound, the_game, stream.program, stream.only);
-        let game = self.game.read(volume);
-        let mut packets: Vec<EncodedPacket> = game.into_iter().collect();
+        let mixed = [&mut self.game, &mut self.other];
+        let mut packets: Vec<EncodedPacket> = mixed.into_iter().filter_map(|mixed| mixed.track.read(volume)).collect();
         for (program, app) in self.programs.iter_mut().zip(cfg.sound.apps()) {
             packets.extend(program.track.read(|_| app.volume));
         }
@@ -202,129 +199,86 @@ impl AudioCaptureManager {
         self.streams().any(SoundStream::has_more)
     }
 
+    /// The program that is recorded as the game.
+    fn the_game(&self) -> Option<u32> {
+        self.playing.as_ref().map(|game| game.program)
+    }
+
     fn streams(&self) -> impl Iterator<Item = &SoundStream> {
-        self.game
-            .streams
-            .iter()
+        [&self.game, &self.other]
+            .into_iter()
+            .flat_map(|mixed| &mixed.track.streams)
             .chain(self.programs.iter().flat_map(|program| &program.track.streams))
             .chain(&self.microphone.stream)
     }
 
-    // ---- Game track ----
+    // ---- The game and everything else ----
 
-    fn update_game(&mut self, cfg: &AppConfig, scans: &[SessionScan], planned: GameRoute) {
+    /// The game has to have sound, or without one what else there is. If that
+    /// does not work, all of it is recorded on one track.
+    fn update_mixed(&mut self, cfg: &AppConfig, scans: &[SessionScan], game: Route, other: Option<Route>) {
         let fix = self.check_silence(cfg, scans);
-        if fix == Fix::WholeSystem {
-            self.record_whole_system_for_now();
-        }
+        self.fell_back |= fix == Fix::WholeSystem;
         let reopen = fix != Fix::None;
+        let without_game = game.is_nothing() && other.is_some();
+        let (mut route, mut rest) = match other {
+            Some(other) if without_game => (other, Route::nothing()),
+            other => (game, other.unwrap_or_else(Route::nothing)),
+        };
         // Nothing at all needs no way around a program that cannot be recorded.
-        let nothing = GameRoute::Only(Vec::new());
-        let route = if self.silence.whole_system() && planned != nothing {
-            GameRoute::Everything
-        } else {
-            planned
-        };
-        let works = match &route {
-            GameRoute::Only(programs) => self.record_only(programs, scans, reopen),
-            _ => self.record_mix(&route, cfg, reopen),
-        };
-        if works {
-            self.bound_route = Some(route);
-            return;
+        if self.silence.whole_system() && !route.is_nothing() {
+            (route, rest) = (Route::Everything, Route::nothing());
         }
-        crate::log::warn(
-            "sound",
-            &format!("{route:?} failed; recording the whole system"),
-        );
-        self.record_whole_system_for_now();
-        self.record_mix(&GameRoute::Everything, cfg, true);
-        self.bound_route = Some(GameRoute::Everything);
-    }
-
-    fn record_whole_system_for_now(&mut self) {
-        self.silence.use_whole_system();
-        self.fell_back = true;
-    }
-
-    /// False if one that is playing could not be recorded.
-    fn record_only(&mut self, programs: &[u32], scans: &[SessionScan], reopen: bool) -> bool {
-        if reopen || !matches!(self.bound_route, Some(GameRoute::Only(_))) {
-            self.game.clear();
-            self.game_tries.forget();
-            self.listening_since = None;
+        let (track, beside) =
+            if without_game { (&mut self.other, &mut self.game) } else { (&mut self.game, &mut self.other) };
+        if !track.record(&route, cfg, scans, reopen, true) {
+            crate::log::warn(
+                "sound",
+                &format!("{route:?} failed; recording the whole system"),
+            );
+            rest = Route::nothing();
+            track.record(&Route::Everything, cfg, scans, true, true);
+            self.silence.use_whole_system();
+            self.fell_back = true;
         }
-        self.output = Output::default();
-        let playing = |pid: u32| {
-            scans
-                .iter()
-                .any(|scan| scan.root_pid == pid && (scan.active || scan.peak > 0.0))
-        };
-        let failed = record_programs(&mut self.game, programs, &mut self.game_tries, playing);
-        !failed.into_iter().any(playing)
-    }
-
-    /// Records the output device, or all but one program. False only if that
-    /// program cannot be left out; a missing device is simply tried again.
-    fn record_mix(&mut self, route: &GameRoute, cfg: &AppConfig, reopen: bool) -> bool {
-        let device = match route {
-            GameRoute::Everything => devices::wanted(Way::Out, &cfg.sound.output),
-            _ => None,
-        };
-        if self.game.lost() {
-            self.game.clear();
-        }
-        let same = self.bound_route.as_ref() == Some(route) && self.output.id == device;
-        let settled = !self.game.streams.is_empty() || !is_over(self.output.tried, DEVICE_AGAIN);
-        if same && settled && !reopen {
-            return true;
-        }
-        self.game.clear();
-        self.game_tries.forget();
-        self.listening_since = None;
-        let streams = match route {
-            GameRoute::AllBut(pid) => vec![SoundStream::of_program(*pid, false)],
-            GameRoute::Both(game) => vec![SoundStream::of_program(*game, true), SoundStream::of_program(*game, false)],
-            _ => vec![device.as_deref().and_then(SoundStream::of_output)],
-        };
-        self.output = Output {
-            id: device,
-            tried: Some(Instant::now()),
-        };
-        let opened = streams.iter().all(Option::is_some);
-        self.game.streams.extend(streams.into_iter().flatten());
-        opened || *route == GameRoute::Everything
+        beside.record(&rest, cfg, scans, false, false);
     }
 
     /// Compares what was heard since the last scan with what should be there.
+    /// Next to a game the others may be silent: some never let themselves be
+    /// recorded.
     fn check_silence(&mut self, cfg: &AppConfig, scans: &[SessionScan]) -> Fix {
         let now = Instant::now();
-        let since = *self.listening_since.get_or_insert(now);
-        let Some(route) = &self.bound_route else {
+        let game = self.the_game().filter(|_| cfg.sound.records_game());
+        let mixed = if self.other.is_used() && !self.game.is_used() { &mut self.other } else { &mut self.game };
+        let since = *mixed.listening_since.get_or_insert(now);
+        let Some(route) = &mixed.route else {
             return Fix::None;
         };
-        if self.game.streams.is_empty() || self.game.lost() {
-            self.listening_since = None;
-            self.game.forget_heard();
+        if mixed.track.streams.is_empty() || mixed.track.lost() {
+            mixed.listening_since = None;
+            mixed.track.forget_heard();
             return Fix::None;
         }
         if now.duration_since(since) < LISTEN_AT_LEAST {
             return Fix::None;
         }
-        // Next to others the game is looked at alone: they would cover for it.
-        let game = self.playing.as_ref().map(|game| game.root).filter(|_| cfg.sound.records_game());
+        // On a track with others the game is looked at alone: they would cover for it.
         let is_game = |stream: &SoundStream| stream.only && game == Some(stream.program);
-        let by_itself = game.filter(|_| self.game.streams.iter().any(is_game)).map(|game| GameRoute::Only(vec![game]));
-        let heard = self.game.streams.iter().any(|stream| stream.heard && (by_itself.is_none() || is_game(stream)));
-        let expected = sessions::expected_peak(scans, by_itself.as_ref().unwrap_or(route), self.output.id.as_deref());
-        let per_program = *route != GameRoute::Everything;
-        let fix = self.silence.check(expected, heard, per_program);
-        self.game.forget_heard();
-        self.listening_since = Some(now);
+        let by_itself = game.filter(|_| mixed.track.streams.iter().any(is_game));
+        let heard = mixed.track.streams.iter().any(|stream| stream.heard && (by_itself.is_none() || is_game(stream)));
+        let expected = match by_itself {
+            Some(game) => sessions::peak_of(scans, game),
+            None => sessions::expected_peak(scans, route, mixed.device()),
+        };
+        let per_program = *route != Route::Everything;
+        let fix = self.silence.check(expected, heard, per_program, self.playing.is_some());
+        mixed.track.forget_heard();
+        mixed.listening_since = Some(now);
         if fix != Fix::None {
             crate::log::warn(
                 "sound",
-                &format!("game track silent while sound plays: {fix:?}"),
+                &format!("silent while sound plays: {fix:?}"),
             );
         }
         fix
@@ -498,7 +452,7 @@ impl Microphone {
         // Closed first: some drivers allow only one stream at a time.
         self.close();
         let gate = || Some(Gate::new(self.talks.clone()));
-        self.stream = device.as_deref().and_then(|id| SoundStream::of_microphone(id, gate()));
+        self.stream = device.as_deref().filter(|_| crate::store::microphone_opens()).and_then(|id| SoundStream::of_microphone(id, gate()));
         self.device = device;
         self.tried = Some(Instant::now());
     }
@@ -533,7 +487,7 @@ struct Settings {
     mic_device: String,
     mic_on: bool,
     excluded_apps: Vec<String>,
-    recorded: [bool; 3],
+    recorded: [bool; 4],
     apart: [Option<String>; APP_TRACKS],
 }
 
@@ -550,26 +504,22 @@ impl Settings {
     }
 
     /// The game, the rest, and whether they have to be told apart.
-    fn recorded(cfg: &AppConfig) -> [bool; 3] {
+    fn recorded(cfg: &AppConfig) -> [bool; 4] {
         let sound = &cfg.sound;
-        [sound.records_game(), sound.records_rest(), sound.output_volume != sound.rest_volume]
+        [sound.records_game(), sound.records_rest(), sound.separate_tracks, sound.output_volume != sound.rest_volume]
     }
 
     fn matches(&self, cfg: &AppConfig) -> bool {
+        self.mic_device == cfg.sound.mic.device && self.mic_on == cfg.sound.mic.on && self.same_sound(cfg)
+    }
+
+    /// All but the microphone.
+    fn same_sound(&self, cfg: &AppConfig) -> bool {
         self.game_device == cfg.sound.output
-            && self.mic_device == cfg.sound.mic.device
-            && self.mic_on == cfg.sound.mic.on
             && self.excluded_apps == cfg.sound.left_out
             && self.recorded == Self::recorded(cfg)
             && self.apart.iter().map(Option::as_deref).eq(cfg.sound.recorded_apart())
     }
-}
-
-fn tree_root(pid: u32) -> u32 {
-    crate::game_detector::build_process_tree_roots(&[pid])
-        .into_iter()
-        .find(|(of, _, _)| *of == pid)
-        .map_or(pid, |(_, _, root)| root)
 }
 
 /// True if `since` is at least `time` ago, or never was.
@@ -617,6 +567,27 @@ mod tests {
         assert_eq!(not_twice(None, &scans, &all, &[]), all);
     }
 
+    /// The game went on being heard for up to 15 minutes.
+    #[test]
+    fn another_choice_ends_the_recording_of_all_sound() {
+        let mut sounds = AudioCaptureManager::new(std::sync::Arc::new(|| true));
+        let mut cfg = AppConfig::default();
+        sounds.silence.use_whole_system();
+        // The same choice, and the microphone, change nothing about it.
+        assert!(sounds.has_new_settings(&cfg) && !sounds.has_new_settings(&cfg));
+        cfg.sound.mic.on = !cfg.sound.mic.on;
+        assert!(sounds.has_new_settings(&cfg) && sounds.silence.whole_system());
+        sounds.last_scan = Some(Instant::now());
+        sounds.clear();
+        assert!(!sounds.has_new_settings(&cfg) && sounds.silence.whole_system());
+        for game in [true, false] {
+            sounds.silence.use_whole_system();
+            cfg.sound.game = game;
+            cfg.sound.left_out.push("a.exe".into());
+            assert!(sounds.has_new_settings(&cfg) && !sounds.silence.whole_system());
+        }
+    }
+
     #[test]
     fn a_failed_program_waits_unless_it_plays() {
         let mut tries = Tries::default();
@@ -636,7 +607,7 @@ mod tests {
     #[test]
     #[ignore]
     fn live_game_apart_from_the_rest() {
-        let scans = sessions::scan_sessions();
+        let scans = sessions::scan_sessions(&[], None);
         let game = scans.iter().max_by(|a, b| a.peak.total_cmp(&b.peak)).expect("a program with sound");
         println!("as the game: {} at {:.3}", game.exe_name, game.peak);
         let mut cfg = AppConfig::default();
@@ -651,13 +622,13 @@ mod tests {
                 for packet in sounds.read(&cfg) {
                     bytes += usize::from(packet.track == PacketTrack::GameAudio) * packet.data.len();
                 }
-                for stream in &sounds.game.streams {
+                for stream in &sounds.game.track.streams {
                     heard[usize::from(!(stream.only && stream.program == game.root_pid))] |= stream.heard;
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
-            let streams = sounds.game.streams.len();
-            println!("{loud}/{rest}: {:?}, {streams} streams, {:.2} s, heard game {} other {}", sounds.bound_route, bytes as f64 / 192_000.0, heard[0], heard[1]);
+            let streams = sounds.game.track.streams.len();
+            println!("{loud}/{rest}: {:?}, {streams} streams, {:.2} s, heard game {} other {}", sounds.game.route, bytes as f64 / 192_000.0, heard[0], heard[1]);
             assert!(!sounds.fell_back);
             assert_eq!(streams, if loud > 0 && rest > 0 && loud != rest { 2 } else { 1 });
         }

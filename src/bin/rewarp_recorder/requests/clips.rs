@@ -14,11 +14,18 @@ pub(in super::super) fn sync_library(core: &Core) {
         g.library_synced_at = Some(Instant::now());
         PathBuf::from(&g.config.library.folder)
     };
+    let _coming = limit::ComingIn::begin(core);
     match sync(&folder) {
         Ok(()) => {
             let _ = core.lock().map(|mut g| g.clips_dirty = true);
         }
-        Err(e) => rewarp::log::warn("library", &format!("sync failed: {e}")),
+        Err(e) => log_failed(Err(e)),
+    }
+}
+
+fn log_failed(synced: Result<(), String>) {
+    if let Err(e) = synced {
+        rewarp::log::warn("library", &format!("sync failed: {e}"));
     }
 }
 
@@ -51,6 +58,13 @@ pub(super) fn change_many(core: &Core, ids: &[i64], change: &ClipChange) -> Answ
             library.all_at_once(all)
         }
     });
+    let what = match change {
+        ClipChange::ToTrash => "moved to the Trash",
+        ClipChange::OutOfTrash => "taken out of the Trash",
+        ClipChange::Folder(_) => "put into another folder",
+        _ => "changed",
+    };
+    rewarp::log::info("request", &format!("{} clips {what}", ids.len()));
     let mut c = hold(core);
     c.clips_dirty = true;
     let message = match change {
@@ -59,11 +73,11 @@ pub(super) fn change_many(core: &Core, ids: &[i64], change: &ClipChange) -> Answ
             c.pending_undo = None;
             Some("Moved to the Trash".to_owned())
         }
-        ClipChange::OutOfTrash => {
-            c.forget_undo(|deleted| ids.contains(&deleted));
-            None
-        }
         _ => {
+            if matches!(change, ClipChange::OutOfTrash) {
+                c.forget_undo(|deleted| ids.contains(&deleted));
+                ids.iter().for_each(|&id| c.room.keep(id));
+            }
             for &id in ids {
                 c.tag_later(id);
             }
@@ -80,38 +94,41 @@ pub(super) fn set_folder(core: &Core, path: String) -> Answer {
     if !Path::new(&path).is_dir() {
         return Err("Clips folder does not exist".to_owned());
     }
-    {
-        let mut g = lock(core)?;
-        g.use_clips_folder(path.clone());
-        g.save_settings();
-    }
-    let _ = sync(Path::new(&path));
-    let mut g = lock(core)?;
-    g.clips_dirty = true;
-    done(&mut g, "Clips folder updated".to_owned())
+    limit::bring_in(core, || {
+        {
+            let mut g = lock(core)?;
+            g.use_clips_folder(path.clone());
+            g.save_settings();
+        }
+        rewarp::log::info("request", "another clips folder was chosen");
+        log_failed(sync(Path::new(&path)));
+        Ok("Clips folder updated".to_owned())
+    })
 }
 
 pub(super) fn import(core: &Core, folders: Vec<String>, move_files: bool) -> Answer {
+    // The window does not wait for a long one, so a second could be asked for.
+    static RUNS: AtomicBool = AtomicBool::new(false);
+    let _claim = Claim::take(&RUNS).ok_or("Clips are being imported already")?;
     let root = PathBuf::from(&lock(core)?.config.library.folder);
     let folders: Vec<PathBuf> = folders.into_iter().map(PathBuf::from).collect();
-    let (imported, skipped) = import_external_clips(&folders, &root, move_files)?;
-    let synced = sync(&root);
-    // They came into folders of their games, which tell the game.
-    let layout = lock(core)?.config.library.layout();
-    if layout != Layout::ByGame {
-        file_all_away(core, &root, layout);
-    }
-    let mut g = lock(core)?;
-    g.clips_dirty = true;
-    let message = if let Err(e) = synced {
-        rewarp::log::warn("daemon", &format!("import sync failed: {e}"));
-        format!("Imported {imported} clip(s) — library refresh failed, see log")
-    } else if skipped > 0 {
-        format!("Imported {imported} clip(s) ({skipped} already present)")
-    } else {
-        format!("Imported {imported} clip(s) into NoxClip")
-    };
-    done(&mut g, message)
+    limit::bring_in(core, || {
+        let brought = import_external_clips(&folders, &root, move_files)?;
+        let synced = sync(&root);
+        // They came into folders of their games, which tell the game.
+        let layout = lock(core)?.config.library.layout();
+        if layout != Layout::ByGame {
+            file_all_away(core, &root, layout);
+        }
+        let message = if let Err(e) = synced {
+            rewarp::log::warn("daemon", &format!("import sync failed: {e}"));
+            format!("Imported {} clip(s) — library refresh failed, see log", brought.imported)
+        } else {
+            brought.message()
+        };
+        lock(core)?.push_event(message.clone());
+        Ok(message)
+    })
 }
 
 pub(super) fn restore(core: &Core, file: &Path, real_folders: bool) -> Answer {
@@ -122,28 +139,28 @@ pub(super) fn restore(core: &Core, file: &Path, real_folders: bool) -> Answer {
         Some(root) => root,
         None => PathBuf::from(&lock(core)?.config.library.folder),
     };
-    let _ = sync(&root);
-    // With many clips this takes a while, so the recorder's state is free.
-    let (restored, missing) = with_library(core, |library| {
-        rewarp::backup::apply_backup(library, &backup, &root)
-    })?;
-    if real_folders {
-        file_all_away(core, &root, Layout::AsInApp);
-    }
-    let clips = with_library(core, ClipLibrary::list_active_clips).unwrap_or_default();
-    let mut g = lock(core)?;
-    g.use_clips_folder(root.to_string_lossy().into_owned());
-    rewarp::backup::merge_config(&mut g.config, &backup);
-    g.config.library.real_files = real_folders;
-    for clip in clips {
-        g.tag_later(clip.id);
-    }
-    g.save_settings();
-    g.clips_dirty = true;
-    let message = if missing > 0 {
-        format!("Restored {restored} clips ({missing} from the backup were not found)")
-    } else {
-        format!("Restored {restored} clips")
-    };
-    done(&mut g, message)
+    limit::bring_in(core, || {
+        log_failed(sync(&root));
+        // With many clips this takes a while, so the recorder's state is free.
+        let (restored, missing) = with_library(core, |library| {
+            rewarp::backup::apply_backup(library, &backup, &root)
+        })?;
+        if real_folders {
+            file_all_away(core, &root, Layout::AsInApp);
+        }
+        let clips = with_library(core, ClipLibrary::list_active_clips).unwrap_or_default();
+        let mut g = lock(core)?;
+        g.use_clips_folder(root.to_string_lossy().into_owned());
+        rewarp::backup::merge_config(&mut g.config, &backup);
+        g.config.library.real_files = real_folders;
+        for clip in clips {
+            g.tag_later(clip.id);
+        }
+        g.save_settings();
+        Ok(if missing > 0 {
+            format!("Restored {restored} clips ({missing} from the backup were not found)")
+        } else {
+            format!("Restored {restored} clips")
+        })
+    })
 }

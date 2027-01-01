@@ -7,7 +7,8 @@ use rewarp::ui_kit::theme::{color, space, text};
 use rewarp::ui_kit::Button;
 
 use super::settings::setup_pages as pages;
-use crate::state::{RewarpUiState};
+use super::{page_bar, topbar};
+use crate::state::RewarpUiState;
 use crate::ui::tr_ui;
 
 struct Step {
@@ -65,8 +66,8 @@ pub(in crate::ui) fn render(ctx: &egui::Context, state: &mut RewarpUiState, now_
     let screen = ctx.screen_rect();
 
     // One solid layer over the whole app. It sits below the menu layer, so
-    // dropdowns open on top of it. It also covers the title bar, so it moves
-    // the window when dragged and has its own window buttons.
+    // dropdowns open on top of it. It also covers the title bar, so it has one
+    // of its own, and moves the window when dragged anywhere.
     egui::Area::new(Id::new("page_setup"))
         .order(Order::Middle)
         .fixed_pos(screen.left_top())
@@ -77,13 +78,14 @@ pub(in crate::ui) fn render(ctx: &egui::Context, state: &mut RewarpUiState, now_
             if bg.drag_started() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
-            window_buttons(ui, ctx, screen);
+            let [top, below] = page_bar::split(ctx);
+            bar(ui, state, top);
 
-            let avail = screen.shrink2(Vec2::new(space::XXL, 0.0));
-            let h = COLUMN.y.min(avail.height() - 72.0);
-            let top = (avail.center().y - h * 0.5).max(avail.top() + 54.0);
-            let w = COLUMN.x.min(avail.width());
-            let col = Rect::from_min_size(Pos2::new(avail.center().x - w * 0.5, top), Vec2::new(w, h));
+            // In the middle of the window, or right below the bar.
+            let h = COLUMN.y.min(below.height() - space::LG);
+            let w = COLUMN.x.min(below.width() - 2.0 * space::XXL);
+            let top = (screen.center().y - h * 0.5).max(below.top());
+            let col = Rect::from_min_size(Pos2::new(screen.center().x - w * 0.5, top), Vec2::new(w, h));
             let mut page = ui.new_child(UiBuilder::new().max_rect(col).layout(Layout::top_down(Align::Min)));
             page.spacing_mut().item_spacing = Vec2::ZERO;
             progress(&mut page, state, step);
@@ -101,20 +103,18 @@ pub(in crate::ui) fn render(ctx: &egui::Context, state: &mut RewarpUiState, now_
             let mut foot = ui.new_child(UiBuilder::new().max_rect(foot).layout(Layout::right_to_left(Align::Center)));
             footer(&mut foot, state, step, now_secs);
         });
+    if state.first_run.step != step {
+        // Or a double-click would leave out a step.
+        crate::ui::second_click::once(ctx);
+    }
 }
 
-fn window_buttons(ui: &mut Ui, ctx: &egui::Context, screen: Rect) {
-    let bar = Rect::from_min_size(screen.min, Vec2::new(screen.width(), 48.0)).shrink2(Vec2::new(space::SM, 0.0));
-    let mut right = ui.new_child(UiBuilder::new().max_rect(bar).layout(Layout::right_to_left(Align::Center)));
-    right.spacing_mut().item_spacing.x = 2.0;
-    for (icon, cmd) in [
-        (crate::ui::WindowButton::Close, egui::ViewportCommand::Close),
-        (crate::ui::WindowButton::Minimize, egui::ViewportCommand::Minimized(true)),
-    ] {
-        if crate::ui::window_ctrl_button(&mut right, icon).clicked() {
-            ctx.send_viewport_cmd(cmd);
-        }
-    }
+/// The bar of every other page: logo and window buttons at the same places.
+fn bar(ui: &mut Ui, state: &mut RewarpUiState, r: Rect) {
+    page_bar::drag(ui, state, r);
+    let mut left = ui.new_child(UiBuilder::new().max_rect(r).layout(Layout::left_to_right(Align::Center)));
+    topbar::logo(&mut left, state);
+    page_bar::right(ui, state, r, r.left());
 }
 
 /// One bar per step, lit up to the current one, names underneath. Steps

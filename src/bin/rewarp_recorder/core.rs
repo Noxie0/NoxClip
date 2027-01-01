@@ -26,6 +26,7 @@ use rewarp::{audio::gate, log};
 use super::hardware::{effective_config, replay_budget};
 use super::lifecycle::Background;
 use super::recording::{left_folder, unfinished};
+use super::requests::Room;
 use super::saving::KEEP_FOOTAGE_SECS;
 use settings_file::SettingsFile;
 
@@ -118,6 +119,7 @@ pub(super) struct DaemonCore {
     /// No file could be opened, so other connections would not see the clips.
     pub(super) library_in_memory: bool,
     pub(super) clips_dirty: bool,
+    pub(super) room: Room,
     clips: Vec<ClipRecord>,
     trashed_clips: Vec<ClipRecord>,
     clips_rev: u64,
@@ -166,6 +168,9 @@ pub(super) struct DaemonCore {
     pub(super) recording_target: Option<String>,
     /// Desktop was chosen only because there was nothing else to record.
     pub(super) desktop_for_recording: bool,
+    /// The recorded game closed while a recording runs. The desktop has to wait for the end of
+    /// that, or it would be on it.
+    pub(super) desktop_after_recording: bool,
     /// Only this part of the desktop is captured.
     pub(super) area: Option<ScreenArea>,
     /// The part the capture was last opened for.
@@ -224,6 +229,7 @@ impl DaemonCore {
             library_was_lost: false,
             library_in_memory: false,
             clips_dirty: true,
+            room: Room::default(),
             clips: Vec::new(),
             trashed_clips: Vec::new(),
             // Far above any version a recorder before this one gave out.
@@ -258,6 +264,7 @@ impl DaemonCore {
             recording_started_at_secs,
             recording_target: None,
             desktop_for_recording: false,
+            desktop_after_recording: false,
             area: None,
             area_captured: None,
             area_recorded: false,
@@ -292,19 +299,22 @@ impl DaemonCore {
     /// Uses another clips folder from now on. Settings are not saved yet.
     pub(super) fn use_clips_folder(&mut self, folder: String) {
         let old = std::mem::replace(&mut self.config.library.folder, folder);
-        self.clips_folder_left(&old);
+        if old != self.config.library.folder {
+            self.room.leave_folder();
+            // The size of the old folder says nothing about this one.
+            self.clips_dirty = true;
+            self.clips_folder_left(&old);
+        }
     }
 
     /// A recording may still be on its way in the folder used until now. Looked
     /// for elsewhere, as its drive may take a while to answer.
-    pub(super) fn clips_folder_left(&self, old: &str) {
-        if old != self.config.library.folder {
-            let (work, data_dir, old) = (self.background.begin(), self.data_dir.clone(), PathBuf::from(old));
-            std::thread::spawn(move || {
-                let _work = work;
-                left_folder(&data_dir, &old);
-            });
-        }
+    fn clips_folder_left(&self, old: &str) {
+        let (work, data_dir, old) = (self.background.begin(), self.data_dir.clone(), PathBuf::from(old));
+        std::thread::spawn(move || {
+            let _work = work;
+            left_folder(&data_dir, &old);
+        });
     }
 
     pub(super) fn unfinished_recordings(&self) -> Vec<PathBuf> {
@@ -499,6 +509,9 @@ impl DaemonCore {
     /// A game takes the place of the desktop, after the area if one is
     /// recorded. False if the desktop was not chosen or has to stay.
     pub(super) fn leave_desktop(&mut self) -> bool {
+        if std::mem::take(&mut self.desktop_after_recording) {
+            return true;
+        }
         let source = match &mut self.before_area {
             Some(before) => before,
             None if self.desktop_for_recording => return false,
@@ -520,7 +533,7 @@ impl DaemonCore {
 
     pub(super) fn set_replay(&mut self, on: bool) {
         super::lifecycle::source_changed();
-        self.config.replay.on = on;
+        self.config.replay.switch(on);
         {
             let mut sink = hold(&self.packet_sink);
             sink.keep_replay = on;
@@ -534,13 +547,14 @@ impl DaemonCore {
             self.forget_footage_names();
         }
         self.save_settings();
-        self.push_event(if on { "Instant Replay enabled" } else { "Instant Replay paused" });
+        self.push_event(if on { "Instant replay turned on" } else { "Instant replay turned off" });
     }
 
     pub(super) fn set_microphone(&mut self, on: bool) {
         self.config.sound.mic.on = on;
         gate::set_mic_on(on);
         self.save_settings();
+        log::info("sound", if on { "microphone turned on" } else { "microphone muted" });
         play(if on { Chime::MicOn } else { Chime::MicOff });
     }
 
@@ -740,7 +754,7 @@ mod tests {
         c.set_replay(false);
         assert!(!c.has_recent_footage() && !c.capture_active && !c.config.replay.on);
         assert_eq!(c.ring_buffer_bytes.load(Ordering::Relaxed), 0);
-        assert_eq!(c.events[0].message, "Instant Replay paused");
+        assert_eq!(c.events[0].message, "Instant replay turned off");
     }
 
     #[cfg(feature = "auto-clips")]

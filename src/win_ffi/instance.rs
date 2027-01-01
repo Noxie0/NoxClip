@@ -43,7 +43,9 @@ pub fn become_the_window() -> bool {
         }
         let _ = CloseHandle(held);
     }
-    show_existing_window();
+    let shown = show_existing_window();
+    let then = if shown { "its window was brought to the front" } else { "but it has no window" };
+    crate::log::info("start", &format!("Rewarp is open already; {then}"));
     false
 }
 

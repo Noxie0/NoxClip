@@ -1,6 +1,7 @@
 //! Makes sure the recorder is running.
 
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR};
@@ -30,6 +31,13 @@ pub fn is_recorder_running() -> bool {
     }
 }
 
+static MISSING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the recorder was not beside this program when it was to be started.
+pub fn recorder_is_missing() -> bool {
+    MISSING.load(Ordering::Relaxed)
+}
+
 /// Starts the recorder if there is none, and waits until it answers. Can take
 /// seconds.
 pub fn ensure_daemon_running() {
@@ -39,14 +47,22 @@ pub fn ensure_daemon_running() {
     }
     if !is_recorder_running() {
         let recorder = std::env::current_exe().ok().map(|me| me.with_file_name(super::RECORDER_EXE)).filter(|p| p.exists());
-        let Some(recorder) = recorder else { return };
+        MISSING.store(recorder.is_none(), Ordering::Relaxed);
+        let Some(recorder) = recorder else {
+            crate::log::warn_once("ipc", "the recorder's file is missing. An antivirus program may have removed it");
+            return;
+        };
         if let Err(e) = Command::new(recorder).spawn() {
             crate::log::error("ipc", &format!("the recorder could not be started: {e}"));
             return;
         }
     }
     let end = Instant::now() + Duration::from_secs(15);
-    while !answers() && Instant::now() < end {
+    while !answers() {
+        if Instant::now() >= end {
+            crate::log::warn_once("ipc", "the recorder runs but does not answer");
+            return;
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
 }

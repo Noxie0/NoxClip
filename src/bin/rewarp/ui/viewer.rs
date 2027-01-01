@@ -7,6 +7,7 @@ mod action_row;
 pub(in crate::ui) mod actions;
 mod arrows;
 mod backdrop;
+mod bar;
 pub(crate) mod compress;
 mod controls;
 mod copy_job;
@@ -15,7 +16,6 @@ pub(crate) mod film;
 mod fit;
 pub(crate) mod full_motion;
 mod fullscreen;
-mod header;
 mod hud;
 mod keys;
 mod layout;
@@ -70,6 +70,17 @@ fn is_trimmed(state: &RewarpUiState, dur: f32) -> bool {
     state.viewer.trim.from > 0.05 || state.viewer.trim.to < dur - 0.05
 }
 
+/// How long a clip counts as at least.
+fn secs_of(clip: &ClipRecord) -> f32 {
+    clip.secs.max(0.5)
+}
+
+/// Whether the open clip has changes that would be lost now.
+pub(crate) fn has_unsaved_edits(state: &RewarpUiState) -> bool {
+    let clip = state.viewer.clip.and_then(|id| state.any_clip(id));
+    clip.is_some_and(|clip| is_trimmed(state, secs_of(clip)) || !state.viewer.muted_tracks.is_empty())
+}
+
 pub(in crate::ui) fn render_clip_modal(ctx: &egui::Context, state: &mut RewarpUiState, now_secs: f64) {
     let Some(id) = state.viewer.clip else { return };
     let Some(clip) = shared_clip(ctx, state, id) else {
@@ -79,7 +90,7 @@ pub(in crate::ui) fn render_clip_modal(ctx: &egui::Context, state: &mut RewarpUi
     let smooth_pos = state.player.pos_secs;
     let trashed = state.snapshot.library.trash.iter().any(|c| c.id == id);
     let around = neighbours::cached(ctx, state, id, trashed);
-    let dur = clip.secs.max(0.5);
+    let dur = secs_of(&clip);
     let f = ViewerFrame {
         ctx,
         clip: &clip,
@@ -87,9 +98,9 @@ pub(in crate::ui) fn render_clip_modal(ctx: &egui::Context, state: &mut RewarpUi
         now_secs,
         prev_clip_id: around.prev,
         next_clip_id: around.next,
-        has_unsaved_edits: is_trimmed(state, dur) || !state.viewer.muted_tracks.is_empty(),
+        has_unsaved_edits: has_unsaved_edits(state),
         trashed,
-        modal_blocked: state.viewer.ask_discard
+        modal_blocked: state.viewer.ask_discard.is_some()
             || state.viewer.trim.ask_replace.is_some()
             || state.pages.forever.is_some()
             || state.pages.deleting.is_some()
@@ -174,7 +185,3 @@ pub(in crate::ui) fn format_kbps(kbps: u32) -> String {
     }
 }
 
-/// The video fills the lower part of the card, so only its bottom is rounded.
-fn video_rounding(radius: f32) -> Rounding {
-    Rounding { nw: 0.0, ne: 0.0, sw: radius, se: radius }
-}

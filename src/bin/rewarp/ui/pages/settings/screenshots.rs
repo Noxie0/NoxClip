@@ -21,7 +21,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     card(ui, "Capture", |ui| {
         default_app_row(ui, now);
         divider(ui);
-        row(ui, "Toolbar", tr_ui("The bar at the top while you take a screenshot."), |ui| {
+        row(ui, "Snipping tool style", tr_ui("The bar at the top while you take a screenshot."), |ui| {
             let options = SnipBar::ALL.map(|b| (b, b.label()));
             if let Some(chosen) = kit::segmented(ui, "snip_bar", &options, state.snapshot.config.screenshots.bar) {
                 state.snapshot.config.screenshots.bar = chosen;

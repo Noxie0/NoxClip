@@ -11,24 +11,22 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use rewarp::config::AppConfig;
-use rewarp::installed::{self, SETUP_EXE};
+use rewarp::installed::{self, create_shortcut, had_no_snipping, ICON, SETUP_EXE};
 use rewarp::ipc::RECORDER_EXE;
 use rewarp::self_update::{self, remove_replaced, APP_EXE};
 use rewarp::updater::{self, ReleaseInfo};
 use rewarp::win_ffi::{
-    can_be_admin, is_elevated, set_start_with_windows, start_as_admin, start_as_user, start_task_for, to_wide_null,
+    can_be_admin, is_elevated, set_start_with_windows, start_as_admin, start_as_user, start_task_for,
     STARTUP_NAME,
 };
-use rewarp::{scripted, stats};
-use windows::core::{Interface, PCWSTR};
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER};
-use windows::Win32::UI::Shell::{FOLDERID_Desktop, IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT};
+use rewarp::{nvidia_opengl, scripted, stats};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 
 /// The programs, put in here by tools/build.ps1.
 const APP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/noxclip.exe"));
 const RECORDER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/noxclip-recorder.exe"));
 
-const ICON: &str = "noxclip.ico";
 const PORTABLE: &str = "portable.flag";
 const ADMIN: &str = "Only an administrator can change this folder.";
 
@@ -282,13 +280,15 @@ fn put_everything(to: &Target, newer: Option<&ReleaseInfo>, progress: &AtomicU32
             let wanted = match place {
                 Place::Desktop if existed => link.exists(),
                 Place::Desktop => to.desktop,
-                Place::StartMenu if existed => link.exists() || repairs || there.is_none(),
-                Place::StartMenu => to.start_menu,
+                Place::StartMenu | Place::Snipping if !existed => to.start_menu,
+                Place::StartMenu => link.exists() || repairs || there.is_none(),
+                // Versions before had none.
+                Place::Snipping => link.exists() || repairs || there.as_deref().is_none_or(had_no_snipping),
             };
             if !wanted {
                 continue;
             }
-            if let Err(e) = create_shortcut(&link, &app, &dir, &icon) {
+            if let Err(e) = create_shortcut(&link, if place == Place::Snipping { &recorder } else { &app }, &dir, &icon, place == Place::Snipping) {
                 rewarp::log::warn("installer", &format!("no shortcut at {}: {e}", link.display()));
             }
         }
@@ -359,6 +359,7 @@ pub fn uninstall(keep: bool, progress: &AtomicU32, force: bool) -> Result<Option
             left = Some("The overlay helper is still there. Open Setup again to remove it.");
         }
     }
+    give_back_opengl(&data_dir(&target));
     step(65);
     for exe in [&app, &recorder] {
         remove_patiently(exe).map_err(|e| format!("{} could not be removed: {e}", exe.file_name().unwrap_or_default().to_string_lossy()))?;
@@ -389,6 +390,29 @@ pub fn uninstall(keep: bool, progress: &AtomicU32, force: bool) -> Result<Option
     let _ = fs::remove_dir(&dir);
     step(100);
     Ok(left)
+}
+
+/// The setting of the NVIDIA driver goes back to what it was before NoxClip.
+fn give_back_opengl(data: &Path) {
+    let Some(mut cfg) = settings_in(data) else { return };
+    if scripted::var("REWARP_DEV_NAME").is_some() || cfg.app.opengl_before < 0 {
+        return;
+    }
+    if let Some(before) = nvidia_opengl::goes_back_to(cfg.app.opengl_before, nvidia_opengl::read()) {
+        if let Err(e) = nvidia_opengl::write(before) {
+            rewarp::log::warn("installer", &format!("the NVIDIA setting stays: {e}"));
+            return;
+        }
+    }
+    // For the next install, if the settings stay.
+    (cfg.app.opengl_done, cfg.app.opengl_before) = (false, -1);
+    let _ = cfg.save_to_dir(data);
+}
+
+/// Whether NoxClip is going to change the setting, which it does once.
+pub fn changes_nvidia() -> bool {
+    let done = found().and_then(|target| settings_in(&data_dir(&target))).is_some_and(|cfg| cfg.app.opengl_done);
+    !done && nvidia_opengl::read().is_some_and(|now| now != nvidia_opengl::LAYERED)
 }
 
 /// Settings, projects and the list of clips, and the backups beside the clips.
@@ -422,13 +446,16 @@ fn remove_patiently(path: &Path) -> io::Result<()> {
 enum Place {
     Desktop,
     StartMenu,
+    /// Of the snipping tool, in the Start menu too.
+    Snipping,
 }
 
 fn shortcuts() -> Vec<(PathBuf, Place)> {
     let file = format!("{}.lnk", installed::name());
     let desktop = desktop().map(|dir| (dir.join(&file), Place::Desktop));
-    let start = env_dir("APPDATA").map(|d| (d.join(r"Microsoft\Windows\Start Menu\Programs").join(&file), Place::StartMenu));
-    desktop.into_iter().chain(start).collect()
+    let start = installed::start_menu_link().map(|link| (link, Place::StartMenu));
+    let snipping = installed::snipping_link().map(|link| (link, Place::Snipping));
+    desktop.into_iter().chain(start).chain(snipping).collect()
 }
 
 /// OneDrive can have it somewhere else than in the folder of the user.
@@ -439,23 +466,6 @@ fn desktop() -> Option<PathBuf> {
         let text = path.to_string().ok();
         CoTaskMemFree(Some(path.0.cast()));
         text.map(PathBuf::from)
-    }
-}
-
-fn create_shortcut(link: &Path, exe: &Path, dir: &Path, icon: &Path) -> windows::core::Result<()> {
-    if let Some(folder) = link.parent() {
-        let _ = fs::create_dir_all(folder);
-    }
-    let wide = |p: &Path| to_wide_null(&p.to_string_lossy());
-    let _com = rewarp::mf::Com::start();
-    // SAFETY: every text lives until the end of the block.
-    unsafe {
-        let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
-        let (exe, dir, icon, link) = (wide(exe), wide(dir), wide(icon), wide(link));
-        shortcut.SetPath(PCWSTR(exe.as_ptr()))?;
-        shortcut.SetWorkingDirectory(PCWSTR(dir.as_ptr()))?;
-        shortcut.SetIconLocation(PCWSTR(icon.as_ptr()), 0)?;
-        shortcut.cast::<IPersistFile>()?.Save(PCWSTR(link.as_ptr()), true)
     }
 }
 
@@ -515,14 +525,5 @@ mod tests {
         cfg.save_to_dir(&dir).unwrap();
         forget_everything(&dir);
         assert!(!dir.exists());
-    }
-
-    #[test]
-    fn a_shortcut_is_made() {
-        let dir = test_folder("link");
-        let link = dir.join("NoxClip.lnk");
-        create_shortcut(&link, &dir.join(APP_EXE), &dir, &dir.join(ICON)).unwrap();
-        assert!(fs::metadata(&link).unwrap().len() > 100);
-        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,4 +1,6 @@
 //! What is being marked: an area drawn with the mouse, or the window under it.
+//! Where an area can be drawn, a click takes the window as well, and a double-click
+//! the screen (see `overlay`).
 
 use windows::Win32::Foundation::{POINT, RECT};
 
@@ -50,7 +52,7 @@ impl Choice {
     pub(super) fn point(&mut self, at: POINT) {
         self.pointer = at;
         if let Some(from) = self.pressed {
-            self.drawing |= self.shape == Shape::Area && ((at.x - from.x).abs() >= DRAWN || (at.y - from.y).abs() >= DRAWN);
+            self.drawing |= self.shape == Shape::Area && moved(from, at);
         }
     }
 
@@ -58,7 +60,7 @@ impl Choice {
     pub(super) fn release(&mut self, at: POINT) -> Option<RECT> {
         self.pressed?;
         self.point(at);
-        let chosen = self.marked();
+        let chosen = self.marked().or_else(|| self.under());
         self.pressed = None;
         self.drawing = false;
         chosen
@@ -85,6 +87,11 @@ impl Choice {
             Shape::Screen => return Some(self.screen()),
             Shape::Window => {}
         }
+        self.under()
+    }
+
+    /// The window in front under the pointer, or the screen.
+    pub(super) fn under(&self) -> Option<RECT> {
         self.windows.iter().copied().find(|w| holds(w, self.pointer))
     }
 
@@ -98,8 +105,18 @@ impl Choice {
     }
 }
 
+/// The mouse went from one to the other on purpose.
+pub(super) fn moved(from: POINT, to: POINT) -> bool {
+    (to.x - from.x).abs() >= DRAWN || (to.y - from.y).abs() >= DRAWN
+}
+
 fn holds(area: &RECT, at: POINT) -> bool {
     (area.left..area.right).contains(&at.x) && (area.top..area.bottom).contains(&at.y)
+}
+
+/// Just large enough for the two.
+pub(super) fn both(a: RECT, b: RECT) -> RECT {
+    RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) }
 }
 
 /// The part both have, if any.
@@ -137,14 +154,16 @@ mod tests {
     #[test]
     fn a_click_takes_the_window_in_front_or_the_screen() {
         let mut c = choice();
-        assert_eq!(c.marked(), None, "nothing before something is drawn");
-        c.set_shape(Shape::Window);
-        // Only what can be seen of a window counts.
-        for (point, want) in [(at(40, 40), rect(0, 10, 50, 60)), (at(80, 80), BACK), (at(95, 5), LEFT), (at(200, 50), RIGHT)] {
-            c.point(point);
-            assert_eq!(c.marked(), Some(want));
-            c.press(point);
-            assert_eq!(c.release(at(point.x + 2, point.y + 2)), Some(want));
+        for shape in [Shape::Area, Shape::Window] {
+            c.set_shape(shape);
+            // Only what can be seen of a window counts.
+            for (point, want) in [(at(40, 40), rect(0, 10, 50, 60)), (at(80, 80), BACK), (at(95, 5), LEFT), (at(200, 50), RIGHT)] {
+                c.point(point);
+                // Nothing is marked before an area is drawn.
+                assert_eq!((c.marked(), c.under()), ((shape == Shape::Window).then_some(want), Some(want)));
+                c.press(point);
+                assert_eq!(c.release(at(point.x + 2, point.y + 2)), Some(want));
+            }
         }
     }
 
@@ -173,13 +192,6 @@ mod tests {
         c.press(at(10, 10));
         c.point(at(40, 40));
         assert_eq!(c.release(at(11, 11)), Some(rect(10, 10, 12, 12)));
-    }
-
-    #[test]
-    fn a_click_draws_no_area() {
-        let mut c = choice();
-        c.press(at(40, 40));
-        assert_eq!(c.release(at(41, 41)), None);
     }
 
     #[test]

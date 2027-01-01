@@ -327,8 +327,7 @@ fn ways() {
 }
 
 /// Whether a window of ours can be seen over each kind of full screen, at the
-/// size of the screen and at another one. With `REWARP_TEST_SWITCH=1` the game
-/// is made borderless first.
+/// size of the screen and at another one.
 #[test]
 #[ignore]
 fn over_it() {
@@ -354,9 +353,6 @@ fn over_it() {
                 (area.right, area.bottom) = (area.left + 1280, area.top + 720);
             }
             let (_game, game) = start_game(mode, area);
-            if std::env::var_os("REWARP_TEST_SWITCH").is_some() {
-                println!("  switch: {:?}", crate::borderless::make_borderless(game.0 as isize));
-            }
             let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
             let now = crate::win_ffi::monitor_rect(screen_at(area)).unwrap();
             let (x, y) = ((now.left + now.right) / 2 - 100, (now.top + now.bottom) / 2 - 100);
@@ -416,8 +412,18 @@ fn every_kind_of_full_screen_is_recorded() {
             let monitor = crate::game_detector::monitor_for_hwnd(window);
             let mut sources = Sources::open(&device, Some(window), monitor, cursor, false);
             let mut pace = crate::pace::Pacer::new(60);
+            let (start, mut way, mut blacks, mut slowest) = (Instant::now(), "", Vec::new(), 0);
             let mut tick = |seen: &mut Seen| {
+                let (before, call) = (seen.black, Instant::now());
                 let got = sources.latest(true, |t| Some(seen.look(&device, &context, t)));
+                slowest = slowest.max(call.elapsed().as_millis());
+                if way != sources.name() {
+                    way = sources.name();
+                    println!("  at {} ms: {way}", start.elapsed().as_millis());
+                }
+                if seen.black > before {
+                    blacks.push(start.elapsed().as_millis());
+                }
                 pace.wait();
                 got.is_some()
             };
@@ -431,7 +437,9 @@ fn every_kind_of_full_screen_is_recorded() {
                 repeats = if tick(&mut seen) { 0 } else { repeats + 1 };
                 most = most.max(repeats);
             }
-            println!("  {}: {} of 240 new, {} black, {most} repeats in a row at most", sources.name(), seen.pictures, seen.black);
+            println!("  black at {blacks:?} ms; the slowest call took {slowest} ms; Windows says {:?}", SHQueryUserNotificationState());
+            let in_front = GetForegroundWindow().0 as isize == window;
+            println!("  {}: {} of 240 new, {} black, {most} repeats in a row at most, in front: {in_front}", sources.name(), seen.pictures, seen.black);
             assert!(seen.pictures >= if mode == Mode::Exclusive { 100 } else { 200 }, "only {} pictures", seen.pictures);
             assert_eq!(seen.foreign, 0);
             assert!(seen.black <= 2, "{} black pictures", seen.black);

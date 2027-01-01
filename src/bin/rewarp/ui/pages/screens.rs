@@ -4,7 +4,8 @@
 
 use std::sync::Arc;
 
-use egui::{Align2, CursorIcon, Id, Pos2, Rect, Rounding, Sense, Ui, Vec2};
+use egui::{Align2, Context, CursorIcon, Id, Pos2, Rect, Rounding, Sense, Ui, Vec2};
+use rewarp::config::{AppConfig, FrameRate};
 use rewarp::ipc::Request;
 use rewarp::ui_kit::icons;
 use rewarp::ui_kit::theme::{color, radius, space, text};
@@ -20,24 +21,41 @@ pub(super) fn records_desktop(state: &RewarpUiState) -> bool {
     state.snapshot.capture.source.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(DESKTOP))
 }
 
-/// The screens, looked up again now and then: they get plugged in.
-fn screens(ui: &Ui, now: f64) -> Arc<Vec<Monitor>> {
+/// How long the list of screens is good for where one chooses from it.
+const FRESH: f64 = 3.0;
+
+/// The screens, looked up again when that was longer ago: they get plugged in.
+fn screens(ctx: &Context, now: f64, fresh: f64) -> Arc<Vec<Monitor>> {
     let key = Id::new("page_screens");
-    match ui.data(|d| d.get_temp::<(f64, Arc<Vec<Monitor>>)>(key)) {
-        Some((at, list)) if now - at < 3.0 => list,
+    match ctx.data(|d| d.get_temp::<(f64, Arc<Vec<Monitor>>)>(key)) {
+        Some((at, list)) if now - at < fresh => list,
         _ => {
             let list = Arc::new(rewarp::win_ffi::monitors());
-            ui.data_mut(|d| d.insert_temp(key, (now, list.clone())));
+            ctx.data_mut(|d| d.insert_temp(key, (now, list.clone())));
             list
         }
     }
 }
 
-/// The size of the screen that is recorded, for what Native comes to.
-pub(super) fn recorded_size(ui: &Ui, state: &RewarpUiState, now: f64) -> (u32, u32) {
-    let list = screens(ui, now);
-    let chosen = list.iter().find(|m| m.name == state.snapshot.config.video.screen).or(list.first());
-    chosen.map_or((1920, 1080), |m| (m.width, m.height))
+/// The size of the screen that is recorded, for what Native comes to. Of
+/// interest all the time, so it is not looked up as often.
+pub(in crate::ui) fn recorded_size(ctx: &Context, config: &AppConfig, now: f64) -> (u32, u32) {
+    recorded(ctx, config, now, 30.0).map_or((1920, 1080), |m| (m.width, m.height))
+}
+
+/// How many pictures per second the screen shows that is recorded.
+pub(super) fn recorded_hz(ctx: &Context, config: &AppConfig, now: f64) -> Option<u32> {
+    recorded(ctx, config, now, FRESH).map(|m| FrameRate::nominal_hz(m.hz)).filter(|hz| *hz > 0)
+}
+
+/// The frame rates that look best on that screen.
+pub(super) fn smooth_rates(ctx: &Context, config: &AppConfig, now: f64) -> Vec<u32> {
+    recorded_hz(ctx, config, now).map(FrameRate::smooth_rates).unwrap_or_default()
+}
+
+fn recorded(ctx: &Context, config: &AppConfig, now: f64, fresh: f64) -> Option<Monitor> {
+    let list = screens(ctx, now, fresh);
+    list.iter().find(|m| m.name == config.video.screen).or(list.first()).cloned()
 }
 
 /// Its own name; the screen of a laptop has none.
@@ -80,7 +98,7 @@ pub(super) fn choose(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
             pick = Some(Pick::Game(Some(game)));
         }
     }
-    let list = screens(ui, now);
+    let list = screens(ui.ctx(), now, FRESH);
     // The main one is the first, and stands in for one that is gone.
     let chosen = list.iter().position(|m| m.name == state.snapshot.config.video.screen).unwrap_or(0);
     if list.len() < 2 {

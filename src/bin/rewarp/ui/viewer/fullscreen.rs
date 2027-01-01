@@ -23,10 +23,9 @@ pub(super) fn render_fullscreen(state: &mut RewarpUiState, f: &ViewerFrame, l: &
         let shape = size.unwrap_or(if known.contains(&0) { [1920, 1080] } else { known });
         let rect = video::fit(state, visible, shape, ppp);
         video::prepare(ctx, state, rect, ppp);
-        ui.data_mut(|d| {
-            d.insert_temp(Id::new(swap::VIDEO_RECT), rect);
-            d.insert_temp(Id::new(crate::ui::toast::CLEAR_BOTTOM), rect.bottom() - 72.0);
-        });
+        ui.data_mut(|d| d.insert_temp(Id::new(swap::VIDEO_RECT), rect));
+        // Above the buttons in the picture.
+        crate::ui::toast::keep_above(ctx, rect.center().x, rect.bottom() - 60.0);
 
         let (rect, settled) = full_motion::step(ctx, state, rect, now_secs);
         let moving = settled < 1.0;
