@@ -7,7 +7,7 @@
 use super::paths::default_clips_folder;
 use super::{
     ScreenshotCard, SnipBar, AutoKeep, ClipLength, ContainerFormat, EcoMode,
-    FrameRate, Hotkey, OverlayItem, OverlayMode, OverlayPlace, RateControl, Resolution, SharpenLevel, UiSound, VideoCodec,
+    FrameRate, Hotkey, OverlayItem, OverlayMode, OverlayPlace, RateControl, Resolution, SharpenLevel, UiSound, UploadTo, VideoCodec,
 };
 use serde::{Deserialize, Serialize};
 
@@ -273,6 +273,7 @@ group! {
 group! {
     /// Making a clip smaller for others. 0 = pick the best.
     SharingSettings {
+        upload_to: UploadTo = UploadTo::Noxie,
         // What Discord takes without Nitro.
         mb: u32 = 20,
         height: u32 = 0,

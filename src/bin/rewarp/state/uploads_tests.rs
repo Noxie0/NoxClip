@@ -61,6 +61,7 @@ impl RewarpUiState {
         }
         self.uploads = Uploads { cloud: cloud.clone(), place, ..uploads };
         self.snapshot.config.cloud = cloud;
+        self.snapshot.config.sharing.upload_to = rewarp::config::UploadTo::Own;
         self
     }
 }

@@ -101,6 +101,8 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
     let connected = state.snapshot.config.cloud.is_connected();
     let marks: Vec<Option<CloudMark>> = if connected { chosen(state, &targets).map(|c| state.uploads.mark(c)).collect() } else { Vec::new() };
 
+    let own = state.uploads_to_own();
+
     enum Act {
         Edit,
         Montage,
@@ -108,8 +110,6 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
         Copy,
         Reveal,
         Compress(u32),
-        /// To pic.noxie.xyz. The ones below are about the user's own storage.
-        Share,
         Details,
         Favorite,
         MoveTo(String),
@@ -151,14 +151,15 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
             }
             exp_at = menu_submenu(ui, "export", "Compress");
             // The viewer has a button for it, which knows about unsaved edits.
-            if !viewing && menu_item(ui, "Upload", ItemKind::Normal, None) {
-                act = Some(Act::Share);
+            if !viewing && (!own || marks.is_empty()) && menu_item(ui, "Upload", ItemKind::Normal, None) {
+                act = Some(Act::Upload);
             }
         }
-        if !marks.is_empty() {
+        let can_go = own && !viewing && marks.contains(&None);
+        if can_go || marks.iter().any(Option::is_some) {
             menu_divider(ui);
         }
-        if marks.contains(&None) && menu_item(ui, "Upload to cloud", ItemKind::Normal, None) {
+        if can_go && menu_item(ui, "Upload", ItemKind::Normal, None) {
             act = Some(Act::Upload);
         }
         let going = marks.iter().flatten().find(|mark| **mark != CloudMark::There);
@@ -245,7 +246,6 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
                 let o = crate::ui::compress_options(state, mb);
                 state.start_compress(&clip, o, None, now_secs)
             },
-            Act::Share => state.start_upload(&clip, now_secs),
             Act::Details => state.pages.details = Some(clip.id),
             Act::Favorite => {
                 star_clips(state, &targets, many || !clip.favorite, now_secs);
@@ -266,7 +266,7 @@ pub(in crate::ui) fn render_clip_menu(ctx: &egui::Context, state: &mut RewarpUiS
                 }
                 crate::ui::pages::deleting::clips(state, targets.clone(), now_secs);
             }
-            Act::Upload => state.upload_clips(&targets, now_secs),
+            Act::Upload => state.upload(&targets, now_secs),
             Act::StopUpload => state.uploads.stop(&targets),
             Act::CopyLinks => state.copy_cloud_links(&targets),
             Act::RemoveFromCloud => {

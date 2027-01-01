@@ -21,7 +21,7 @@ is being recorded, and has its own look.
 
 | | |
 | --- | --- |
-| **Upload** | Sends a clip or screenshot to [pic.noxie.xyz](https://pic.noxie.xyz) and copies the link. It is in the clip menu, the viewer and the menu of the corner card. Up to 5 GB, no MKV. |
+| **Upload** | Sends a clip or screenshot to [pic.noxie.xyz](https://pic.noxie.xyz) and copies the link. It is in the clip menu, the viewer and the menu of the corner card. Clips can go to your own cloud storage instead: **Settings > Cloud storage > Upload provider**. Up to 5 GB, no MKV. |
 | **Clip saved** | A card in the corner shows the new clip. If saving failed, it says why. |
 | **Not recording** | When no new picture arrives for ten seconds, you get a card, a tray notice, a red light on the tray icon and a sound. |
 | **Restarts** | The recorder starts again after a crash, however often that happens. |

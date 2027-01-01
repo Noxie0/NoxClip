@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rewarp::cloud::{self, Name, Problem, Storage, Watch};
-use rewarp::config::{AppConfig, CloudSettings};
+use rewarp::config::{AppConfig, CloudSettings, UploadTo};
 use rewarp::ipc::Request;
 use rewarp::library::ClipRecord;
 use serde::{Deserialize, Serialize};
@@ -704,6 +704,9 @@ impl RewarpUiState {
                     many => format!("{many} {}", tr_ui("clips uploaded")),
                 };
                 self.show_banner(words.clone(), now_secs + LONGER);
+                if self.uploads_to_own() {
+                    self.copy_cloud_links(&clips);
+                }
                 self.uploads.said = Some((words, clips));
             }
             News::Failed(why) => self.show_banner(format!("{} {}", tr_ui("Could not upload:"), tr_ui(why.words())), now_secs + LONGER),
@@ -715,6 +718,25 @@ impl RewarpUiState {
             News::Gone => self.show_banner("No longer in your cloud storage. Upload it again.", now_secs),
             News::Removed => self.show_banner("Removed from your cloud storage", now_secs),
             News::NotRemoved(why) => self.show_banner(format!("{} {}", tr_ui("Could not remove:"), tr_ui(why.words())), now_secs + LONGER),
+        }
+    }
+
+    /// Whether **Upload** is for the user's own storage.
+    pub fn uploads_to_own(&self) -> bool {
+        self.snapshot.config.sharing.upload_to == UploadTo::Own
+    }
+
+    /// **Upload**: to wherever the settings say. Never anywhere else, so without
+    /// a storage it only shows where to connect one.
+    pub fn upload(&mut self, clips: &[i64], now_secs: f64) {
+        if !self.uploads_to_own() {
+            if let Some(clip) = clips.first().and_then(|id| self.any_clip(*id)).cloned() {
+                self.start_upload(&clip, now_secs);
+            }
+        } else if self.snapshot.config.cloud.is_connected() {
+            self.upload_clips(clips, now_secs);
+        } else {
+            self.pages.cloud.connect(&self.snapshot.config.cloud);
         }
     }
 

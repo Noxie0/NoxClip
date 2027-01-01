@@ -57,6 +57,15 @@ impl UiSound {
 }
 
 choices! {
+    /// Where **Upload** sends a clip.
+    UploadTo {
+        Noxie = "pic.noxie.xyz",
+        /// The one in `CloudSettings`.
+        Own = "Own storage",
+    }
+}
+
+choices! {
     /// Whether the app saves power; `Auto` leaves the decision to the app.
     EcoMode {
         Auto = "Auto",

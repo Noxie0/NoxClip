@@ -71,6 +71,8 @@ impl AppConfig {
         fresh.app.welcomed = kept.app.welcomed;
         fresh.replay.switch_like(&kept.replay);
         fresh.cloud = super::CloudSettings { new_clips_from: 0, ..kept.cloud };
+        // Or clips for the own storage would go to everybody's.
+        fresh.sharing.upload_to = kept.sharing.upload_to;
         fresh
     }
 

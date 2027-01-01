@@ -9,7 +9,7 @@ use std::thread;
 
 use egui::{Id, ScrollArea, Ui, Vec2};
 use rewarp::cloud::{self, Place, Problem, Public, Storage};
-use rewarp::config::CloudSettings;
+use rewarp::config::{CloudSettings, UploadTo};
 use rewarp::ui_kit::theme::space;
 use rewarp::ui_kit::{icons, modal, ConfirmDialog, DialogOutcome};
 use rewarp::updater::open_url;
@@ -324,6 +324,10 @@ fn take_answer(state: &mut RewarpUiState, now: f64) {
     };
     let key_id = form.key_id.trim().to_owned();
     (state.pages.cloud.form, state.pages.cloud.open) = (Form::default(), false);
+    if matches!(found, Found::Storage(_)) && !state.snapshot.config.cloud.is_connected() {
+        // Whoever connects one wants to use it.
+        state.snapshot.config.sharing.upload_to = UploadTo::Own;
+    }
     let settings = &mut state.snapshot.config.cloud;
     let words = match found {
         Found::Storage(place) => {

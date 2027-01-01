@@ -2,18 +2,22 @@
 //! what goes there by itself and what is on its way.
 
 use egui::{Sense, Ui, Vec2};
+use rewarp::config::UploadTo;
 use rewarp::ui_kit::theme::{color, size};
 use rewarp::ui_kit::{paint_tick, Button, Toggle};
 
 use super::commit;
-use super::kit::{card, divider, row};
+use super::kit::{card, divider, row, segmented};
 use crate::state::RewarpUiState;
 use crate::ui::pages::cloud::{name_of, on_page};
 use crate::ui::{format_file_size, tr_ui};
 
 pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
+    provider(ui, state, now);
     if !state.snapshot.config.cloud.is_connected() {
-        on_page(ui, state, now);
+        if state.uploads_to_own() {
+            on_page(ui, state, now);
+        }
         return;
     }
     on_their_way(ui, state);
@@ -47,6 +51,22 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
             }
             if ui.add(Button::secondary(tr_ui(if address.is_empty() { "Set up" } else { "Change" }))).clicked() {
                 state.pages.cloud.set_up_links(&state.snapshot.config.cloud);
+            }
+        });
+    });
+}
+
+fn provider(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
+    let chosen = state.snapshot.config.sharing.upload_to;
+    let about = match chosen {
+        UploadTo::Noxie => "Clips and screenshots go to pic.noxie.xyz. Nothing to set up.",
+        UploadTo::Own => "Clips go to your own storage. Screenshots still go to pic.noxie.xyz.",
+    };
+    card(ui, "", |ui| {
+        row(ui, "Upload provider", tr_ui(about), |ui| {
+            if let Some(new) = segmented(ui, "upload_to", &UploadTo::ALL.map(|to| (to, to.label())), chosen) {
+                state.snapshot.config.sharing.upload_to = new;
+                commit(state, now);
             }
         });
     });
