@@ -46,6 +46,10 @@ impl RewarpUiState {
         let waker = self.waker.clone();
         self.opengl.answer = Some(rx);
         thread::spawn(move || {
+            // A new driver may have forgotten it.
+            if by_itself {
+                nvidia_opengl::keep_own_windows_out();
+            }
             let before = nvidia_opengl::read();
             let changed = before.and_then(wanted).map(|value| nvidia_opengl::write(value).map(|()| value));
             let _ = tx.send(Answer { before, changed, by_itself });
@@ -58,8 +62,9 @@ impl RewarpUiState {
         let Some(before) = answer.before else { return };
         self.opengl.on = Some(before == LAYERED);
         let app = &mut self.snapshot.config.app;
+        let own_is_new = !std::mem::replace(&mut app.opengl_own, true);
         match answer.changed {
-            None if app.opengl_done => return,
+            None if app.opengl_done && !own_is_new => return,
             None => {}
             Some(Ok(value)) => {
                 rewarp::log::info("nvidia", &format!("OpenGL present method changed from {before} to {value}"));
@@ -103,7 +108,7 @@ mod tests {
 
         after(&mut state, Some(AUTO), Some(LAYERED), true);
         let app = &state.snapshot.config.app;
-        assert_eq!((app.opengl_done, app.opengl_before), (true, 2));
+        assert_eq!((app.opengl_done, app.opengl_before, app.opengl_own), (true, 2, true));
         assert!(state.opengl.tell && state.opengl.on == Some(true));
 
         // Changed back by the user: it stays so.

@@ -315,6 +315,8 @@ group! {
         opengl_done: bool = false,
         /// What its setting was before we changed it; -1 if we did not.
         opengl_before: i64 = -1,
+        /// The driver keeps the windows of NoxClip out of it.
+        opengl_own: bool = false,
         /// Closing the window during a recording needs no explanation any more.
         close_without_notice: bool = false,
         autoplay: bool = true,

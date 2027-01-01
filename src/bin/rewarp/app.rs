@@ -49,6 +49,11 @@ pub fn run(role: Role, scripted: bool, setup_step: Option<usize>) {
     };
     let title = if for_photo { PHOTO_TITLE } else { TITLE };
     dev::boot_mark("settings read");
+    // Asking the driver takes longer than the rest of the start, so only once
+    // here. Later it is looked after while the window is open.
+    if !scripted && !AppConfig::load_from_dir(&AppConfig::app_data_dir()).app.opengl_own {
+        rewarp::nvidia_opengl::keep_own_windows_out();
+    }
     let icon =
         egui::IconData { rgba: rewarp::app_icon::render_icon_rgba(256), width: 256, height: 256 };
     dev::boot_mark("icon drawn");

@@ -21,6 +21,7 @@ use egui::{
     Align, Context, CursorIcon, Id, Layout, Margin, Pos2, Rect, RichText, Rounding, Sense, Ui, Vec2,
     ViewportCommand,
 };
+use rewarp::nvidia_opengl;
 use rewarp::scripted::{self, Script};
 use rewarp::ui_kit::theme::{color, radius, space, text};
 use rewarp::ui_kit::{close_button_at, icons, Button, Toggle};
@@ -560,6 +561,10 @@ fn main() -> eframe::Result<()> {
         .with_decorations(false)
         .with_icon(icon);
     let at = scripted::window_pos();
+    // This window would flicker, too.
+    if at.is_none() && job == Job::Install && nvidia_opengl::read() == Some(nvidia_opengl::LAYERED) {
+        nvidia_opengl::keep_own_windows_out();
+    }
     if let Some(at) = at {
         viewport = viewport.with_position(at).with_active(false).with_taskbar(false);
     }

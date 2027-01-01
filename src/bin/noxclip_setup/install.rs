@@ -394,10 +394,11 @@ pub fn uninstall(keep: bool, progress: &AtomicU32, force: bool) -> Result<Option
 
 /// The setting of the NVIDIA driver goes back to what it was before NoxClip.
 fn give_back_opengl(data: &Path) {
-    let Some(mut cfg) = settings_in(data) else { return };
-    if scripted::var("REWARP_DEV_NAME").is_some() || cfg.app.opengl_before < 0 {
+    if scripted::var("REWARP_DEV_NAME").is_some() {
         return;
     }
+    nvidia_opengl::forget_own_windows();
+    let Some(mut cfg) = settings_in(data) else { return };
     if let Some(before) = nvidia_opengl::goes_back_to(cfg.app.opengl_before, nvidia_opengl::read()) {
         if let Err(e) = nvidia_opengl::write(before) {
             rewarp::log::warn("installer", &format!("the NVIDIA setting stays: {e}"));
@@ -405,7 +406,10 @@ fn give_back_opengl(data: &Path) {
         }
     }
     // For the next install, if the settings stay.
-    (cfg.app.opengl_done, cfg.app.opengl_before) = (false, -1);
+    cfg.app.opengl_own = false;
+    if cfg.app.opengl_before >= 0 {
+        (cfg.app.opengl_done, cfg.app.opengl_before) = (false, -1);
+    }
     let _ = cfg.save_to_dir(data);
 }
 

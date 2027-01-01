@@ -71,6 +71,7 @@ impl AppConfig {
         fresh.app.welcomed = kept.app.welcomed;
         // It is about the driver, which a reset leaves as it is.
         (fresh.app.opengl_done, fresh.app.opengl_before) = (kept.app.opengl_done, kept.app.opengl_before);
+        fresh.app.opengl_own = kept.app.opengl_own;
         fresh.replay.switch_like(&kept.replay);
         fresh.cloud = super::CloudSettings { new_clips_from: 0, ..kept.cloud };
         // Or clips for the own storage would go to everybody's.
