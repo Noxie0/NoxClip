@@ -104,6 +104,9 @@ each mode.
   NVIDIA card, unless the driver shows them through Windows. NoxClip sets that once, at its first
   start, and tells you: "Vulkan/OpenGL present method" becomes "Prefer layered on DXGI Swapchain" for
   all games. Change it back in that message or in Settings, Capture. Uninstalling puts it back.
+  The downsides: OpenGL and Vulkan games can have slightly more input lag or a little less FPS, and a
+  few programs may flicker. For one game alone, choose "Prefer native" under Program Settings in the
+  NVIDIA Control Panel; that game is then black in full screen again.
 - The overlay can only be moved while the game is in a window or in windowed full screen (borderless).
 - GPU clock and power are only shown for NVIDIA cards.
 

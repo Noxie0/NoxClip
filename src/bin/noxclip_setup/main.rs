@@ -182,7 +182,7 @@ impl Setup {
             ui.add_space(space::SM);
             row(ui, |ui| {
                 two_lines(ui, "Changes an NVIDIA setting", "So OpenGL games like Minecraft are not black in full screen.").on_hover_text(
-                    "NoxClip sets \"Vulkan/OpenGL present method\" to \"Prefer layered on DXGI Swapchain\" for all games when it first opens. You can change it back there or in its settings.",
+                    "NoxClip sets \"Vulkan/OpenGL present method\" to \"Prefer layered on DXGI Swapchain\" for all games when it first opens. OpenGL and Vulkan games can have slightly more input lag or a little less FPS, and a few programs may flicker. You can change it back there or in its settings.",
                 );
             });
         }
