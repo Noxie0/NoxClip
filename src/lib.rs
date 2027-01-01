@@ -51,6 +51,7 @@ pub mod ui_kit;
 // Windows and the PC.
 pub mod compat;
 pub mod crash;
+pub mod go_to;
 pub mod gpu;
 pub mod health;
 pub mod limits;

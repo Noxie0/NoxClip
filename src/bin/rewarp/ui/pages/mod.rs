@@ -104,6 +104,8 @@ pub struct PagesState {
     pub panel_menu: Option<egui::Pos2>,
     /// Right-click menu on a folder row: (folder, position).
     pub folder_menu: Option<(String, egui::Pos2)>,
+    /// The file of a clip to open as soon as it is there, and until when.
+    pub wanted_clip: Option<(String, f64)>,
     /// Clip right-click menu: (clip id, position).
     pub clip_menu: Option<(i64, egui::Pos2)>,
     /// Waits for a yes before it is deleted for good.

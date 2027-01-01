@@ -84,6 +84,7 @@ Shared by all three binaries.
 | `ipc` + `ipc/` | UI ⇄ daemon message types, the pipe (`pipe`), and starting the recorder (`start`). |
 | `win_ffi` + `win_ffi/` | Win32 helpers, one file per topic: pickers, window state, monitors, keys, registry, timers. Look here before calling Windows directly. |
 | `borderless` | Whether a game has the screen to itself, so nothing can be seen over it. |
+| `go_to` | What the window is to show when another program of ours opens it: the screenshots, or a clip. |
 | `nvidia_opengl` | The NVIDIA driver setting that lets OpenGL games be recorded in full screen. |
 | `stats` + `stats/` | How busy the PC is: `nvidia` (NVML), `other_cards`, `counters` and `details` (Windows' own counters). `helper` puts the program with admin rights in place, `link` is the memory it writes to. `panel` draws the overlay, over the game and on its settings page. |
 | `installed` | The entry in Windows' list of apps. |

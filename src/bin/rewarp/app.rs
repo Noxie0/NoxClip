@@ -30,6 +30,8 @@ const LAST_CHANGES: Duration = Duration::from_secs(8);
 /// Windows may still adjust the window while it appears, so its place is
 /// checked during this many frames.
 const PLACING_FRAMES: u32 = 3;
+/// How often a window in front looks for a wish of another program of ours.
+const LISTENS_EVERY_SECS: f64 = 0.5;
 
 /// The first is drawn before eframe shows the window. The second is on the
 /// screen for sure.
@@ -129,6 +131,8 @@ struct App {
     script: Option<dev::Script>,
     let_go: ui::let_go::LetGo,
     was_front: bool,
+    /// When another program of ours was last listened to.
+    wish_looked_at: f64,
     dev_log: bool,
     frame: u32,
     start: Option<PxRect>,
@@ -210,6 +214,7 @@ impl App {
             script: scripted.then(dev::Script::default),
             let_go: Default::default(),
             was_front: false,
+            wish_looked_at: 0.0,
             dev_log: scripted && dev::logging(),
             frame: 0,
             start: place.exact.filter(|_| !unseen),
@@ -231,8 +236,14 @@ impl App {
         }
         let front = ctx.input(|i| i.focused);
         let came = front && !std::mem::replace(&mut self.was_front, front);
-        if (came || self.frame == 1) && !self.for_photo && self.script.is_none() && ui::go_to::is_wanted() {
-            self.state.navigate(crate::state::NavTab::Screenshots);
+        let now = ctx.input(|i| i.time);
+        if !self.for_photo && self.script.is_none() {
+            // It may be in front already, so that alone is not enough.
+            if came || self.frame == 1 || now - self.wish_looked_at >= LISTENS_EVERY_SECS {
+                self.wish_looked_at = now;
+                ui::go_to::look(&mut self.state, now);
+            }
+            ui::go_to::open_wanted_clip(ctx, &mut self.state, now);
         }
         if !self.corners_done {
             self.corners_done = win_ffi::apply_win11_rounded_corners_to_active_window();

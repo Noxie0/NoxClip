@@ -385,6 +385,7 @@ impl Card {
         }
         let done = match choice {
             Choice::Edit if self.rows == CLIP_ROWS => {
+                rewarp::go_to::wish(&rewarp::go_to::GoTo::Clip(self.file.to_string_lossy().into_owned()));
                 crate::window::open();
                 true
             }
