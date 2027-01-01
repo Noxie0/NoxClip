@@ -19,6 +19,8 @@ enum Kind {
 fn kind_of(class: &str) -> Option<Kind> {
     Some(match class.to_ascii_lowercase().as_str() {
         "#32770" | "progman" | "workerw" | "shell_traywnd" | "shell_secondarytraywnd" => Kind::Desktop,
+        // The new Run dialog: its window is as large as the screen.
+        "shelluxframewindowclass" => Kind::Desktop,
         // Unreal and Unity, then Valorant and League, Source, old Roblox.
         "unrealwindow" | "unitywndclass" => Kind::Engine,
         "riotwindowclass" | "valve001" | "windowsclient" => Kind::Engine,
@@ -260,7 +262,7 @@ mod tests {
     #[test]
     fn the_shell_and_dialogs_are_never_games() {
         let custom = list(&["setup.exe"]);
-        for (title, class) in [("", "UnrealWindow"), ("Setup", "Progman"), ("Setup", "#32770")] {
+        for (title, class) in [("", "UnrealWindow"), ("Setup", "Progman"), ("Setup", "#32770"), ("Run Dialog", "ShellUXFrameWindowClass")] {
             let look = judge_look(title, class, true, &custom, &[]);
             assert_eq!(look, Verdict::Never);
             assert_eq!(judge_program(look, Some("setup.exe"), &custom, &[]), None);
