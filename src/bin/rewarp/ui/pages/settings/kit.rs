@@ -90,6 +90,12 @@ pub(super) fn section_header(ui: &mut Ui, icon: &str, title: &str) {
     ui.add_space(space::MD);
 }
 
+/// Bold and red, under the row it is about.
+pub(super) fn warning(ui: &mut Ui, words: &str) {
+    ui.add(Label::new(RichText::new(tr_ui(words)).font(label_font()).color(color::DANGER)).wrap());
+    ui.add_space(space::MD);
+}
+
 /// A rounded `SURFACE` card with a title row and a hairline under it. No
 /// title ("") when the tab already says it.
 pub(super) fn card(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {

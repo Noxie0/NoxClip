@@ -101,6 +101,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         hotkey_row(ui, state, Hotkey::OverlayMode);
         divider(ui);
         hotkey_row(ui, state, Hotkey::MoveOverlay);
+        kit::warning(ui, "Only works in windowed or windowed full screen (borderless), not in full screen.");
         divider(ui);
         let mode = state.snapshot.config.overlay.mode;
         let about = match mode {
@@ -112,12 +113,6 @@ pub(super) fn page(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         row(ui, "Mode", tr_ui(about), |ui| {
             if let Some(mode) = kit::segmented(ui, "overlay_mode", &OverlayMode::ALL.map(|m| (m, m.label())), mode) {
                 state.snapshot.config.overlay.mode = mode;
-                commit(state, now);
-            }
-        });
-        divider(ui);
-        row(ui, "Make full screen games borderless", tr_ui("Full screen hides the overlay. Presses Alt+Enter in the game once."), |ui| {
-            if ui.add(Toggle::new(&mut state.snapshot.config.overlay.borderless, color::ACCENT_DEFAULT)).changed() {
                 commit(state, now);
             }
         });

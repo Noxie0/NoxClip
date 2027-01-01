@@ -91,6 +91,8 @@ struct Setup {
     script: Script,
     /// What the check of this PC found; it runs while the window is up.
     pc: checks::PcCheck,
+    /// NoxClip will change a setting of the NVIDIA driver at its first start.
+    changes_nvidia: bool,
 }
 
 impl Setup {
@@ -122,6 +124,7 @@ impl Setup {
             rounded: false,
             script: Script::default(),
             pc,
+            changes_nvidia: job == Job::Install && install::changes_nvidia(),
         }
     }
 
@@ -174,6 +177,14 @@ impl Setup {
             toggle_row(ui, "Start menu shortcut", &mut self.target.start_menu);
             ui.add_space(space::SM);
             toggle_row(ui, "Start with Windows", &mut self.target.start_with_windows);
+        }
+        if self.changes_nvidia && !self.target.portable {
+            ui.add_space(space::SM);
+            row(ui, |ui| {
+                two_lines(ui, "Changes an NVIDIA setting", "So OpenGL games like Minecraft are not black in full screen.").on_hover_text(
+                    "NoxClip sets \"Vulkan/OpenGL present method\" to \"Prefer layered on DXGI Swapchain\" for all games when it first opens. You can change it back there or in its settings.",
+                );
+            });
         }
         if task == Task::Repair {
             ui.add_space(space::SM);

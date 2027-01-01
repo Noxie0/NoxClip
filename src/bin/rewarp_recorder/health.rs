@@ -56,6 +56,9 @@ pub(super) fn opened(trouble: Trouble) {
 }
 
 fn why() -> &'static str {
+    if rewarp::capture::copy_is_black() {
+        return "the game is black in full screen, use borderless";
+    }
     match TROUBLE.load(Ordering::Acquire) {
         n if n == Trouble::NoSource as u8 => "the picture of the game cannot be opened",
         n if n == Trouble::NoEncoder as u8 => "the encoder of the graphics card is not available",
@@ -135,7 +138,7 @@ pub(super) fn run_health(core: &Core, stop: &AtomicBool) {
             (on, c.has_capture_source(), c.recorded_window())
         };
         let count = PICTURES.load(Ordering::Acquire);
-        let moved = std::mem::replace(&mut last, count) != count;
+        let moved = std::mem::replace(&mut last, count) != count && !rewarp::capture::copy_is_black();
         // SAFETY: only asks; a window that is gone is not minimised.
         let minimised = window.is_some_and(|w| unsafe { IsIconic(HWND(w as *mut _)) }.as_bool());
         let excused = minimised || PROBE_ACTIVE.load(Ordering::Acquire);

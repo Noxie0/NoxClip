@@ -19,7 +19,7 @@ use rewarp::win_ffi::{
     can_be_admin, is_elevated, set_start_with_windows, start_as_admin, start_as_user, start_task_for,
     STARTUP_NAME,
 };
-use rewarp::{scripted, stats};
+use rewarp::{nvidia_opengl, scripted, stats};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 
@@ -359,6 +359,7 @@ pub fn uninstall(keep: bool, progress: &AtomicU32, force: bool) -> Result<Option
             left = Some("The overlay helper is still there. Open Setup again to remove it.");
         }
     }
+    give_back_opengl(&data_dir(&target));
     step(65);
     for exe in [&app, &recorder] {
         remove_patiently(exe).map_err(|e| format!("{} could not be removed: {e}", exe.file_name().unwrap_or_default().to_string_lossy()))?;
@@ -389,6 +390,29 @@ pub fn uninstall(keep: bool, progress: &AtomicU32, force: bool) -> Result<Option
     let _ = fs::remove_dir(&dir);
     step(100);
     Ok(left)
+}
+
+/// The setting of the NVIDIA driver goes back to what it was before NoxClip.
+fn give_back_opengl(data: &Path) {
+    let Some(mut cfg) = settings_in(data) else { return };
+    if scripted::var("REWARP_DEV_NAME").is_some() || cfg.app.opengl_before < 0 {
+        return;
+    }
+    if let Some(before) = nvidia_opengl::goes_back_to(cfg.app.opengl_before, nvidia_opengl::read()) {
+        if let Err(e) = nvidia_opengl::write(before) {
+            rewarp::log::warn("installer", &format!("the NVIDIA setting stays: {e}"));
+            return;
+        }
+    }
+    // For the next install, if the settings stay.
+    (cfg.app.opengl_done, cfg.app.opengl_before) = (false, -1);
+    let _ = cfg.save_to_dir(data);
+}
+
+/// Whether NoxClip is going to change the setting, which it does once.
+pub fn changes_nvidia() -> bool {
+    let done = found().and_then(|target| settings_in(&data_dir(&target))).is_some_and(|cfg| cfg.app.opengl_done);
+    !done && nvidia_opengl::read().is_some_and(|now| now != nvidia_opengl::LAYERED)
 }
 
 /// Settings, projects and the list of clips, and the backups beside the clips.

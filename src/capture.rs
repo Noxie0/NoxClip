@@ -5,6 +5,7 @@
 //! packets come out, and the recorder opens a new pipeline.
 
 mod asked;
+mod black_copy;
 mod encoder;
 mod hardware;
 mod laps;
@@ -31,6 +32,7 @@ mod remake_test;
 #[cfg(test)]
 mod quality_test;
 
+pub use black_copy::copy_is_black;
 pub use hardware::{detect_hardware, detect_hardware_anew, is_eco_active, Codecs, Gpu, HardwareInfo};
 pub use laps::lap;
 pub use probe::probe_encode_budget;

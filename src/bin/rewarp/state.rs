@@ -7,6 +7,7 @@
 
 mod jobs;
 mod nav;
+mod opengl;
 mod parts;
 mod pictures;
 mod player;
@@ -196,6 +197,7 @@ pub struct RewarpUiState {
     pub pictures: Pictures,
     pub waiting: Waiting,
     pub uploads: Uploads,
+    pub opengl: opengl::OpenGl,
     /// Text and the time it was set; shown for 3.5 s from that time.
     pub banner: Option<(String, f64)>,
     /// What the recorder said last when it did not do something.
@@ -251,6 +253,7 @@ impl RewarpUiState {
             pictures: Default::default(),
             waiting: Default::default(),
             uploads: Uploads::new(waker.clone()),
+            opengl: Default::default(),
             banner: None,
             refused: None,
             reveal_tx,

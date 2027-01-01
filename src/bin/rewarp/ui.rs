@@ -64,6 +64,7 @@ pub fn render_app(ctx: &egui::Context, state: &mut RewarpUiState) {
     state.poll_background_ipc(ctx, now);
     // Not in the window for a single picture, or both would upload.
     state.poll_uploads(now);
+    state.poll_opengl(now);
 
     let captured = hotkey_capture::run(ctx, state, now);
     if !captured {
@@ -139,6 +140,7 @@ fn draw_on_top(ctx: &egui::Context, state: &mut RewarpUiState, now: f64, setup: 
     pages::deleting::render(ctx, state, now);
     pages::cloud::render(ctx, state, now);
     modals::render_close_notice(ctx, state, now);
+    modals::render_opengl(ctx, state);
     editor::render_close_question(ctx, state);
     toast::render_toast(ctx, state, now);
     modals::render_encoder_warning(ctx, &state.snapshot, now);

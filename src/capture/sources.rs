@@ -5,6 +5,7 @@
 //! are black or stop, and the screen is copied until the game leaves that mode.
 
 use super::asked::Asked;
+use super::black_copy::BlackCopy;
 use super::hardware::other_card_showing;
 use super::surface::{is_hdr_by, BlackCheck, TURNED};
 use super::*;
@@ -49,6 +50,7 @@ pub(super) struct Sources {
     /// none comes now, nothing moves in it.
     window_works: bool,
     black: BlackCheck,
+    black_copy: BlackCopy,
     next_black_check: i64,
     no_copy_before: i64,
     no_return_before: i64,
@@ -136,6 +138,7 @@ impl Sources {
             health: Health::new(now),
             window_works: false,
             black: BlackCheck::default(),
+            black_copy: BlackCopy::default(),
             next_black_check: now,
             no_copy_before: now,
             no_return_before: now,
@@ -216,9 +219,18 @@ impl Sources {
                 frame.flatten()
             }
             Active::Copy { .. } if hidden => None,
-            Active::Copy { copy, .. } => {
+            Active::Copy { copy, why } => {
                 let wait = if seen_any { 0 } else { FIRST_PICTURE_WAIT_MS };
-                copy.latest(wait, use_it)
+                let look = *why == Why::FullScreen && now >= self.next_black_check;
+                let (black, device) = (&mut self.black, &self.device);
+                let next_look = &mut self.next_black_check;
+                copy.latest(wait, |tex| {
+                    if look {
+                        *next_look = now + BLACK_CHECK_EVERY;
+                        black.start(device, tex);
+                    }
+                    use_it(tex)
+                })
             }
         }
     }
@@ -252,6 +264,9 @@ impl Sources {
                 }
             }
             Active::Copy { copy, why: Why::FullScreen } => {
+                if let Some(black) = self.black.result() {
+                    self.black_copy.look(black);
+                }
                 if let Some(end) = copy_ends(in_front && full, copy.given_up()) {
                     self.go_back(now, end);
                 }
@@ -309,6 +324,7 @@ impl Sources {
         };
         crate::log::info("capture", reason);
         self.active = Active::Window { capture, whole_screen: self.window.is_none() };
+        (self.black, self.black_copy) = Default::default();
         self.health = Health::new(now);
     }
 }

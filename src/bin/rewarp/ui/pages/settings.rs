@@ -84,7 +84,7 @@ fn meta(cat: SettingsCategory) -> PageMeta {
             "Video",
             "Resolution, frame rate and encoding.",
             &["Quality", "Advanced"],
-            "capture quality resolution fps frame rate codec hevc av1 h264 bitrate kbps rate control cqp vbr cbr container mp4 mkv encoder gpu graphics card nvidia amd intel nvenc amf qsv sharpen mouse pointer cursor",
+            "capture quality resolution fps frame rate codec hevc av1 h264 bitrate kbps rate control cqp vbr cbr container mp4 mkv encoder gpu graphics card nvidia amd intel nvenc amf qsv sharpen mouse pointer cursor opengl minecraft full screen black vulkan present",
         ),
         C::Screenshots => (
             icons::SCREENSHOTS,
@@ -126,7 +126,7 @@ fn meta(cat: SettingsCategory) -> PageMeta {
             "Overlay",
             "Frame rate, usage and temperatures over your game.",
             &["General", "Appearance", "Custom"],
-            "overlay fps counter frame rate performance monitor cpu gpu usage load temperature temp vram ram memory stats hud 1% low frametime clock power network exclude excluded exclusion hide borderless position corner custom size color opacity background text shadow appearance look items order frame time graph",
+            "overlay fps counter frame rate performance monitor cpu gpu usage load temperature temp vram ram memory stats hud 1% low frametime clock power network exclude excluded exclusion hide move windowed full screen borderless position corner custom size color opacity background text shadow appearance look items order frame time graph",
         ),
         C::Storage => (
             icons::STORAGE,
@@ -364,6 +364,7 @@ fn page_body(ui: &mut Ui, state: &mut RewarpUiState, cat: SettingsCategory, tab:
         (C::Capture, 0) => {
             recording::quality(ui, state, now);
             recording::pointer(ui, state, now);
+            recording::opengl(ui, state);
         }
         (C::Capture, _) => {
             recording::encoding(ui, state, now);

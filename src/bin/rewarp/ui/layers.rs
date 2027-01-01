@@ -21,6 +21,7 @@ pub struct Layers {
     pub deleting: bool,
     pub mover: bool,
     pub cloud: bool,
+    pub opengl: bool,
 }
 
 impl Layers {
@@ -38,6 +39,7 @@ impl Layers {
             deleting: state.pages.deleting.is_some(),
             mover: state.settings.mover.is_some(),
             cloud: state.pages.cloud.is_open(),
+            opengl: state.opengl.tell,
         }
     }
 
@@ -63,6 +65,7 @@ impl Layers {
             || self.deleting
             || self.mover
             || self.cloud
+            || self.opengl
     }
 }
 
@@ -105,6 +108,7 @@ mod tests {
             Layers { logs: true, ..none },
             Layers { mover: true, ..none },
             Layers { cloud: true, ..none },
+            Layers { opengl: true, ..none },
         ] {
             assert!(!open.esc_is_free());
         }

@@ -54,6 +54,7 @@ pub mod crash;
 pub mod gpu;
 pub mod health;
 pub mod limits;
+pub mod nvidia_opengl;
 pub mod log;
 pub mod mf;
 pub mod pace;

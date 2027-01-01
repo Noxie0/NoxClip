@@ -120,7 +120,6 @@ fn as_at_first(now: &OverlaySettings) -> OverlaySettings {
     OverlaySettings {
         on: now.on,
         mode: now.mode,
-        borderless: now.borderless,
         excluded: now.excluded.clone(),
         rows: now.rows.clone(),
         ..Default::default()
@@ -264,7 +263,7 @@ mod tests {
 
     #[test]
     fn a_reset_keeps_what_is_not_on_this_page() {
-        let mut overlay = OverlaySettings { on: true, mode: OverlayMode::Expanded, borderless: false, excluded: vec!["a.exe".into()], ..Default::default() };
+        let mut overlay = OverlaySettings { on: true, mode: OverlayMode::Expanded, excluded: vec!["a.exe".into()], ..Default::default() };
         let before = overlay.clone();
         overlay.spots.set(OverlayMode::Simple, [4, 5]);
         overlay.look = OverlayLook { size: 200, back: [1, 2, 3], ..Default::default() };

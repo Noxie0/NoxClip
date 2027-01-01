@@ -311,6 +311,10 @@ group! {
         close_for_games: bool = false,
         /// The first run is over.
         welcomed: bool = false,
+        /// The NVIDIA driver was asked to let OpenGL games be recorded.
+        opengl_done: bool = false,
+        /// What its setting was before we changed it; -1 if we did not.
+        opengl_before: i64 = -1,
         /// Closing the window during a recording needs no explanation any more.
         close_without_notice: bool = false,
         autoplay: bool = true,
@@ -358,9 +362,6 @@ group! {
         on: bool = false,
         mode: OverlayMode = OverlayMode::Advanced,
         place: OverlayPlace = OverlayPlace::TopLeft,
-        /// Games that have the screen to themselves are made borderless, or
-        /// nothing could be seen over them.
-        borderless: bool = true,
         /// Programs or names of games it is never shown over.
         excluded: Vec<String> = Vec::new(),
         /// Points between it and the edges, in a corner.

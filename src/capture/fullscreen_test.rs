@@ -327,8 +327,7 @@ fn ways() {
 }
 
 /// Whether a window of ours can be seen over each kind of full screen, at the
-/// size of the screen and at another one. With `REWARP_TEST_SWITCH=1` the game
-/// is made borderless first.
+/// size of the screen and at another one.
 #[test]
 #[ignore]
 fn over_it() {
@@ -354,9 +353,6 @@ fn over_it() {
                 (area.right, area.bottom) = (area.left + 1280, area.top + 720);
             }
             let (_game, game) = start_game(mode, area);
-            if std::env::var_os("REWARP_TEST_SWITCH").is_some() {
-                println!("  switch: {:?}", crate::borderless::make_borderless(game.0 as isize));
-            }
             let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
             let now = crate::win_ffi::monitor_rect(screen_at(area)).unwrap();
             let (x, y) = ((now.left + now.right) / 2 - 100, (now.top + now.bottom) / 2 - 100);

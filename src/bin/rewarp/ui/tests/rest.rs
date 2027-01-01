@@ -40,6 +40,7 @@ pub(super) const PLACES: &[(&str, Open)] = &[
     ("sending logs", |_, s| s.pages.send_logs = Some(pages::send_logs::SendLogs::asked())),
     ("import", |_, s| s.import.open = true),
     ("closing", |_, s| s.frame.close_notice = true),
+    ("NVIDIA setting", |_, s| s.opengl.tell = true),
     ("message", |_, s| s.banner = Some(("Clip saved".into(), 0.0))),
     ("message with Undo", |_, s| s.snapshot.library.undo = Some(1)),
     ("zoom", |ctx, _| hold_zoom_notice(ctx)),

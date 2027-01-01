@@ -83,7 +83,8 @@ Shared by all three binaries.
 | `game_detector`, `local_game_icons` | Detecting the running game (`names` decides what is a game, `apps` lists open programs, `processes` running ones, `known` holds names for programs); its icon comes from the exe, Steam's cache, Epic's list, the installed-programs list, or from the game's window when an anti-cheat program guards the exe (`window_icon`; no network). |
 | `ipc` + `ipc/` | UI ⇄ daemon message types, the pipe (`pipe`), and starting the recorder (`start`). |
 | `win_ffi` + `win_ffi/` | Win32 helpers, one file per topic: pickers, window state, monitors, keys, registry, timers. Look here before calling Windows directly. |
-| `borderless` | Makes a game in exclusive full screen borderless with Alt+Enter, for the overlay. |
+| `borderless` | Whether a game has the screen to itself, so nothing can be seen over it. |
+| `nvidia_opengl` | The NVIDIA driver setting that lets OpenGL games be recorded in full screen. |
 | `stats` + `stats/` | How busy the PC is: `nvidia` (NVML), `other_cards`, `counters` and `details` (Windows' own counters). `helper` puts the program with admin rights in place, `link` is the memory it writes to. `panel` draws the overlay, over the game and on its settings page. |
 | `installed` | The entry in Windows' list of apps. |
 | `mf` | Media Foundation helpers for everybody: keeping it running, opening and seeking clips, finding encoders. |

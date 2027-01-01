@@ -99,9 +99,12 @@ each mode.
 - CPU temperature and power also need the [PawnIO](https://pawnio.eu) driver. NoxClip does not install
   it. Without it, those two values stay empty.
 - Nothing is put into the game. Because of that the overlay cannot be seen over a game in exclusive
-  full screen. NoxClip makes such a game borderless: it presses Alt+Enter once and lets the window
-  fill the screen. You can switch that off on the same page. If a game does not know Alt+Enter, choose
-  borderless in its own settings.
+  full screen. Choose borderless in such a game.
+- OpenGL games like Minecraft and osu! are black in clips and hide the overlay in full screen with an
+  NVIDIA card, unless the driver shows them through Windows. NoxClip sets that once, at its first
+  start, and tells you: "Vulkan/OpenGL present method" becomes "Prefer layered on DXGI Swapchain" for
+  all games. Change it back in that message or in Settings, Capture. Uninstalling puts it back.
+- The overlay can only be moved while the game is in a window or in windowed full screen (borderless).
 - GPU clock and power are only shown for NVIDIA cards.
 
 ## Keys

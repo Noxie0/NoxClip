@@ -427,6 +427,19 @@ pub(super) fn pointer(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     });
 }
 
+/// Only with an NVIDIA card.
+pub(super) fn opengl(ui: &mut Ui, state: &mut RewarpUiState) {
+    let Some(mut on) = state.opengl.on else { return };
+    let about = "For Minecraft, osu! and other OpenGL games. Sets \"Vulkan/OpenGL present method\" in the NVIDIA settings. Restart the game after a change.";
+    card(ui, "", |ui| {
+        row(ui, "Record OpenGL games in full screen", tr_ui(about), |ui| {
+            if ui.add(Toggle::new(&mut on, color::ACCENT_DEFAULT)).changed() {
+                state.set_opengl(on);
+            }
+        });
+    });
+}
+
 /// What runs in the background. Which screen is chosen where one records.
 fn source_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     let current = Records::of(&state.snapshot.config.replay);
