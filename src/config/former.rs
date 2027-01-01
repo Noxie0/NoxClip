@@ -130,7 +130,7 @@ mod tests {
     }
 
     /// Settings there never was an old key for.
-    const NEW: [&str; 60] = [
+    const NEW: [&str; 61] = [
         "keys.overlay", "keys.overlay_mode", "keys.benchmark", "keys.move_overlay", "overlay.on", "overlay.mode", "overlay.place", "overlay.borderless", "overlay.excluded",
         "overlay.margin", "overlay.across", "overlay.down", "overlay.look.size", "overlay.look.text", "overlay.look.names", "overlay.look.graph",
         "overlay.look.ink_opacity", "overlay.look.shadow", "overlay.look.back", "overlay.look.back_opacity", "overlay.look.round",
@@ -141,7 +141,7 @@ mod tests {
         "screenshots.pointer", "screenshots.save", "keys.quick_screenshot",
         "games.auto.keep", "games.auto.moments.aces", "games.auto.moments.kills", "games.auto.moments.multikills",
         "games.auto.moments.rounds", "games.auto.moments.wins", "games.auto.words", "video.own_choice", "video.max_mbps", "video.gpu",
-        "replay.saved_card", "window.fullscreen", "window.maximized",
+        "replay.saved_card", "replay.whole_screen", "window.fullscreen", "window.maximized",
     ];
 
     /// Every place exists, and every other setting is reached by some old key.

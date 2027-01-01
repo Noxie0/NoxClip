@@ -105,7 +105,7 @@ pub(super) struct Live {
     card_is_back: u32,
     /// Nothing is captured while there is no game and no need for the desktop.
     pub(super) capturing: bool,
-    /// The game's window; `None` for the desktop.
+    /// The game's window; `None` for a screen.
     pub(super) window: Option<isize>,
     /// A recording runs, not only the replay.
     recording: bool,
@@ -137,13 +137,17 @@ impl Live {
         cfg.replay.length = g.length_to_keep(cfg.replay.length);
         if let Some(area) = &area {
             cfg.video.screen.clone_from(&area.screen);
+        } else if g.records_games_screen() {
+            // The one the game is on, which need not be the chosen one.
+            let screen = g.active_hwnd.and_then(monitor_for_hwnd).and_then(rewarp::win_ffi::monitor_name);
+            cfg.video.screen = screen.unwrap_or(cfg.video.screen);
         }
         *live = Some(Self {
             cfg,
             hardware: g.hardware.clone(),
             card_is_back: g.card_is_back,
             capturing,
-            window: g.active_hwnd.filter(|_| !desktop),
+            window: g.recorded_window(),
             recording,
             area,
             taken: Instant::now(),

@@ -13,6 +13,7 @@ use rewarp::config::{AutoClipSettings, AutoKeep};
 use rewarp::win_ffi::qpc_now_100ns;
 use serde_json::Value;
 
+use super::stats_overlay::is_in_front;
 use super::*;
 
 /// How often the loop looks around while a game can send something.
@@ -44,7 +45,10 @@ fn wanted(core: &Arc<Mutex<DaemonCore>>) -> Option<Wanted> {
         recording: g.is_recording(),
         tail_ms: u64::from(tail.min(15)) * 1000,
         game: game.and_then(AutoGame::of),
-        words: g.capture_active && game.is_some_and(words::reads),
+        // Of the whole screen only while the game is in front, or a web page could count.
+        words: g.capture_active
+            && game.is_some_and(words::reads)
+            && (!g.records_games_screen() || g.active_hwnd.is_some_and(is_in_front)),
     })
 }
 

@@ -25,6 +25,7 @@ is being recorded, and has its own look.
 | **Clip saved** | A card in the corner shows the new clip. If saving failed, it says why. |
 | **Not recording** | When no new picture arrives for ten seconds, you get a card, a tray notice, a red light on the tray icon and a sound. |
 | **Restarts** | The recorder starts again after a crash, however often that happens. |
+| **Whole screen** | Clips of a game can show its whole screen, so what you switch to is in them too. Off by default. |
 | **Overlay** | FPS, usage and temperatures over your game, in three sizes or as you like it. Off by default. See [Overlay](#overlay). |
 | **FPS** | Benchmarks a game from one press of a key to the next, then shows average, 1% and 0.1% lows, stutters, frame times and what the PC was doing. |
 | **Badges** | A short word at the top of the screen when you mute the microphone or start and stop a benchmark. Not in your clips. |

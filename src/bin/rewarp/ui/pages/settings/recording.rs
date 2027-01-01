@@ -336,6 +336,10 @@ pub(super) fn clips(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     card(ui, "Instant replay", |ui| {
         source_row(ui, state, now);
         divider(ui);
+        if Records::of(&state.snapshot.config.replay) != Records::Desktop {
+            whole_screen_row(ui, state, now);
+            divider(ui);
+        }
         clip_length_rows(ui, state, now);
         divider(ui);
         let tail = state.snapshot.config.replay.after_secs;
@@ -366,7 +370,7 @@ pub(super) fn clips(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
 /// The mouse in recordings of the screen.
 pub(super) fn pointer(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     card(ui, "", |ui| {
-        row(ui, "Show mouse cursor", tr_ui("Only for desktop recordings."), |ui| {
+        row(ui, "Show mouse cursor", tr_ui("Only when your screen is recorded."), |ui| {
             if ui.add(Toggle::new(&mut state.snapshot.config.video.pointer, color::ACCENT_DEFAULT)).changed() {
                 commit(state, now);
             }
@@ -386,6 +390,15 @@ fn source_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         let all = [(Records::Games, "Games"), (Records::Both, "Games and desktop"), (Records::Desktop, "Desktop")];
         if let Some(new) = kit::choice(ui, "records", current, &all, DD_W) {
             new.set(&mut state.snapshot.config.replay);
+            commit(state, now);
+        }
+    });
+}
+
+fn whole_screen_row(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
+    let about = "Clips of a game also show what you switch to, like your browser.";
+    row(ui, "Record the whole screen", tr_ui(about), |ui| {
+        if ui.add(Toggle::new(&mut state.snapshot.config.replay.whole_screen, color::ACCENT_DEFAULT)).changed() {
             commit(state, now);
         }
     });

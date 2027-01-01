@@ -55,7 +55,7 @@ use rewarp::audio::{
 use rewarp::capture::{GpuCapturePipeline, HardwareInfo, Source};
 use rewarp::config::{AppConfig, VideoCodec};
 use rewarp::discord_rpc::DiscordRpcClient;
-use rewarp::game_detector::is_window_alive;
+use rewarp::game_detector::{is_window_alive, monitor_for_hwnd};
 use rewarp::ipc::Reply;
 use rewarp::library::{import_external_clips, total_disk_usage_bytes, ClipLibrary};
 use rewarp::pace::Pacer;

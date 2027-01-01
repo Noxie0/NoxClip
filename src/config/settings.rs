@@ -94,6 +94,8 @@ group! {
         /// The desktop too, while no game runs.
         desktop: bool = false,
         follow_games: bool = false,
+        /// A game's clips show its whole screen, with whatever else is on it.
+        whole_screen: bool = false,
         bookmark_lead_secs: u32 = 3,
         /// Before a full recording starts.
         countdown_secs: u32 = 3,

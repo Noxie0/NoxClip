@@ -321,6 +321,16 @@ impl DaemonCore {
         self.active_game.as_deref().filter(|_| !self.records_desktop())
     }
 
+    /// A game is recorded by its whole screen, not by its window.
+    pub(super) fn records_games_screen(&self) -> bool {
+        self.config.replay.whole_screen && self.recorded_game().is_some()
+    }
+
+    /// The window that is recorded; `None` while it is a screen.
+    pub(super) fn recorded_window(&self) -> Option<isize> {
+        self.active_hwnd.filter(|_| !self.records_desktop() && !self.records_games_screen())
+    }
+
     /// The game for the Discord status: one that was never in front counts too.
     pub(super) fn played_game(&self) -> Option<&str> {
         self.active_game.as_deref().or(self.open_game.as_deref())
@@ -654,6 +664,22 @@ mod tests {
         c.manual_source = Some(DESKTOP.into());
         assert_eq!((c.recorded_game(), c.source_name()), (None, Some(DESKTOP)));
         assert!(c.has_capture_source());
+    }
+
+    #[test]
+    fn a_game_can_be_recorded_by_its_whole_screen() {
+        let core = TestCore::new();
+        let mut c = core.hold();
+        c.config.replay.whole_screen = true;
+        assert!(!c.records_games_screen() && !c.has_capture_source(), "nothing without a game");
+        c.track_game(&game(1, "Quake"));
+        assert_eq!((c.recorded_window(), c.records_games_screen()), (None, true));
+        assert_eq!(c.clip_source(), "Quake", "its clips stay with the game");
+        c.manual_source = Some(DESKTOP.into());
+        assert!(!c.records_games_screen(), "the chosen screen counts");
+        c.manual_source = None;
+        c.config.replay.whole_screen = false;
+        assert_eq!((c.recorded_window(), c.records_games_screen()), (Some(1), false));
     }
 
     #[test]

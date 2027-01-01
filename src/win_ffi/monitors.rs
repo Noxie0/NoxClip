@@ -115,6 +115,15 @@ pub fn find_monitor(name: &str) -> Option<Monitor> {
     monitors().into_iter().find(|m| m.name == name)
 }
 
+/// Windows' name for a screen.
+pub fn monitor_name(screen: HMONITOR) -> Option<String> {
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    // SAFETY: `info` says how large it is, and a screen that is gone gives an error.
+    let known = unsafe { GetMonitorInfoW(screen, std::ptr::from_mut(&mut info).cast()) }.as_bool();
+    known.then(|| String::from_utf16_lossy(&info.szDevice).trim_end_matches('\0').to_owned())
+}
+
 /// Where a screen is on the desktop.
 pub fn monitor_rect(screen: HMONITOR) -> Option<RECT> {
     let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };

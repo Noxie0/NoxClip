@@ -132,7 +132,7 @@ pub(super) fn run_health(core: &Core, stop: &AtomicBool) {
         let (on, source, window) = {
             let c = hold(core);
             let on = c.config.replay.on || c.is_recording() || c.area.is_some();
-            (on, c.has_capture_source(), c.active_hwnd.filter(|_| !c.records_desktop()))
+            (on, c.has_capture_source(), c.recorded_window())
         };
         let count = PICTURES.load(Ordering::Acquire);
         let moved = std::mem::replace(&mut last, count) != count;
