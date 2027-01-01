@@ -32,7 +32,7 @@ mod install;
 
 use install::{Target, Task};
 
-const SIZE: Vec2 = Vec2::new(520.0, 572.0);
+const SIZE: Vec2 = Vec2::new(520.0, 632.0);
 /// The strip at the top that moves the window.
 const BAR_H: f32 = 44.0;
 /// NoxClip usually closes within this time.
@@ -181,7 +181,9 @@ impl Setup {
         if self.changes_nvidia && !self.target.portable {
             ui.add_space(space::SM);
             row(ui, |ui| {
-                two_lines(ui, "Changes an NVIDIA setting", "So OpenGL games like Minecraft are not black in full screen.").on_hover_text(
+                ui.label(RichText::new("EXPERIMENTAL").font(text::title()).color(color::WARNING));
+                ui.add_space(space::SM);
+                two_lines(ui, "Changes an NVIDIA setting", "For OpenGL games like Minecraft.").on_hover_text(
                     "NoxClip sets \"Vulkan/OpenGL present method\" to \"Prefer layered on DXGI Swapchain\" for all games when it first opens. OpenGL and Vulkan games can have slightly more input lag or a little less FPS, and a few programs may flicker. You can change it back there or in its settings.",
                 );
             });
@@ -414,6 +416,12 @@ impl eframe::App for Setup {
 
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.rounded = self.rounded || apply_win11_rounded_corners_to_active_window();
+        self.draw(ctx);
+    }
+}
+
+impl Setup {
+    fn draw(&mut self, ctx: &Context) {
         let now = ctx.input(|i| i.time);
         if let Newest::Looking(found) = &self.newest {
             if let Ok(found) = found.try_recv() {
@@ -582,5 +590,36 @@ mod tests {
         assert!(setup.to_open().is_none());
         (setup.run, setup.phase) = (true, Phase::Failed(String::new()));
         assert!(setup.to_open().is_none(), "nothing is there");
+    }
+
+    /// Where every text lies, in a window of our size. It lays out twice, as the
+    /// buttons at the bottom take what the frame before left.
+    fn texts(setup: &mut Setup, ctx: &Context) -> Vec<(String, Rect)> {
+        let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)), ..Default::default() };
+        let mut draw = || ctx.run(input(), |ctx| setup.draw(ctx));
+        draw();
+        let shapes = draw().shapes;
+        let text = |s: egui::epaint::ClippedShape| match s.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect())),
+            _ => None,
+        };
+        shapes.into_iter().filter_map(text).collect()
+    }
+
+    /// The fullest page: all switches of a first install, and the NVIDIA row.
+    #[test]
+    fn a_first_install_with_an_nvidia_card_fits() {
+        let ctx = Context::default();
+        let mut setup = Setup::new(&ctx, Job::Remove, Arc::default());
+        setup.job = Job::Install;
+        setup.target = Target::at(Path::new(r"C:\no such folder\NoxClip"));
+        setup.changes_nvidia = true;
+        setup.pc = checks::PcCheck::waiting();
+        let all = texts(&mut setup, &ctx);
+        let find = |what: &str| all.iter().find(|(text, _)| text == what).unwrap_or_else(|| panic!("{what}: {all:?}")).1;
+        let (experimental, about) = (find("EXPERIMENTAL"), find("Changes an NVIDIA setting"));
+        assert!(experimental.right() < about.left() && about.right() < SIZE.x - space::XXL);
+        let (check, go) = (find("Checking your PC"), find("Install"));
+        assert!(check.bottom() + space::LG < go.top() && go.bottom() < SIZE.y, "{check} {go}");
     }
 }

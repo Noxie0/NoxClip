@@ -8,6 +8,8 @@ use rewarp::ui_kit::theme::{color, radius, semibold, space, text};
 use rewarp::ui_kit::{modal, Button};
 
 const WIDTH: f32 = 420.0;
+/// In front of everything about this setting.
+pub const EXPERIMENTAL: &str = "EXPERIMENTAL";
 const DOWNSIDES: [&str; 3] = [
     "Slightly more input lag in OpenGL and Vulkan games",
     "A little less FPS in some of them",
@@ -20,6 +22,8 @@ pub fn render(ctx: &egui::Context, state: &mut RewarpUiState) {
     }
     let ((ok, back), dismissed) = modal(ctx, Id::new("opengl_changed"), WIDTH, |ui| {
         ui.spacing_mut().item_spacing = Vec2::new(space::SM, 0.0);
+        ui.label(RichText::new(tr_ui(EXPERIMENTAL)).font(text::heading()).color(color::WARNING));
+        ui.add_space(space::XS);
         ui.label(RichText::new(tr_ui("An NVIDIA setting was changed")).font(text::title()).color(color::TEXT));
         ui.add_space(space::SM);
         words(ui, "Full screen OpenGL games like Minecraft and osu! were black in your clips. NoxClip fixed that for all games.");
@@ -83,7 +87,7 @@ mod tests {
         (state.opengl.tell, state.opengl.on) = (true, Some(true));
         frame(&ctx, &mut state, vec![]);
         let shown = texts(&frame(&ctx, &mut state, vec![]));
-        for one in DOWNSIDES {
+        for one in DOWNSIDES.into_iter().chain([EXPERIMENTAL]) {
             assert!(shown.iter().any(|t| t.contains(one)), "{one}: {shown:?}");
         }
         frame(&ctx, &mut state, key(Key::Enter));

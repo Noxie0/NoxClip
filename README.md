@@ -100,7 +100,7 @@ each mode.
   it. Without it, those two values stay empty.
 - Nothing is put into the game. Because of that the overlay cannot be seen over a game in exclusive
   full screen. Choose borderless in such a game.
-- OpenGL games like Minecraft and osu! are black in clips and hide the overlay in full screen with an
+- **Experimental:** OpenGL games like Minecraft and osu! are black in clips and hide the overlay in full screen with an
   NVIDIA card, unless the driver shows them through Windows. NoxClip sets that once, at its first
   start, and tells you: "Vulkan/OpenGL present method" becomes "Prefer layered on DXGI Swapchain" for
   all games. Change it back in that message or in Settings, Capture. Uninstalling puts it back.

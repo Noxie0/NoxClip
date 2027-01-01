@@ -7,7 +7,7 @@ use rewarp::config::{
     fits_encode_budget, ClipLength, ContainerFormat,
     FrameRate, RateControl, ReplaySettings, Resolution, SharpenLevel, VideoCodec, VideoQuality, VideoSettings, recommended_mbps, MBPS_RANGE, QP_RANGE,
 };
-use rewarp::ui_kit::theme::{color, space};
+use rewarp::ui_kit::theme::{color, space, text};
 use rewarp::ui_kit::Toggle;
 
 use super::kit::{self, card, divider, row};
@@ -432,6 +432,8 @@ pub(super) fn opengl(ui: &mut Ui, state: &mut RewarpUiState) {
     let Some(mut on) = state.opengl.on else { return };
     let about = "For Minecraft, osu! and other OpenGL games. Sets \"Vulkan/OpenGL present method\" in the NVIDIA settings. Can add a little input lag in OpenGL and Vulkan games. Restart the game after a change.";
     card(ui, "", |ui| {
+        ui.add_space(space::MD);
+        ui.label(egui::RichText::new(tr_ui(crate::ui::modals::EXPERIMENTAL)).font(text::heading()).color(color::WARNING));
         row(ui, "Record OpenGL games in full screen", tr_ui(about), |ui| {
             if ui.add(Toggle::new(&mut on, color::ACCENT_DEFAULT)).changed() {
                 state.set_opengl(on);
