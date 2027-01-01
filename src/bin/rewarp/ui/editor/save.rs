@@ -172,7 +172,7 @@ fn start(ctx: &egui::Context, e: &Editor, library: &LibrarySettings, clips: &[Cl
     let title = e.name.trim().to_owned();
     let job = SaveJob { progress: progress.clone(), cancel: cancel.clone(), rx, out: out.clone() };
     let (project, ctx) = (e.h.now().clone(), ctx.clone());
-    let used = project.media.iter().filter_map(|media| media.clip).collect();
+    let used = used(&project, clips);
     let add = Request::AddEdited { path: out.to_string_lossy().into_owned(), source_id: e.clip.id, title, used };
     // The same format as the clip, so it plays wherever that does. Very wide
     // pictures do not fit into H.264.
@@ -205,7 +205,7 @@ pub(super) fn save(ctx: &egui::Context, e: &mut Editor, state: &mut RewarpUiStat
         return;
     }
     e.preview.pause();
-    state.editor_save = Some(start(ctx, e, &state.snapshot.config.library));
+    state.editor_save = Some(start(ctx, e, &state.snapshot.config.library, &state.snapshot.library.clips));
     state.banner = None;
 }
 
