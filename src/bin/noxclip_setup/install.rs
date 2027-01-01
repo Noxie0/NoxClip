@@ -11,29 +11,22 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use rewarp::config::AppConfig;
-use rewarp::installed::{self, SETUP_EXE};
+use rewarp::installed::{self, create_shortcut, had_no_snipping, ICON, SETUP_EXE};
 use rewarp::ipc::RECORDER_EXE;
-use rewarp::screenshot::app;
 use rewarp::self_update::{self, remove_replaced, APP_EXE};
 use rewarp::updater::{self, ReleaseInfo};
 use rewarp::win_ffi::{
-    can_be_admin, is_elevated, set_start_with_windows, start_as_admin, start_as_user, start_task_for, to_wide_null,
+    can_be_admin, is_elevated, set_start_with_windows, start_as_admin, start_as_user, start_task_for,
     STARTUP_NAME,
 };
 use rewarp::{scripted, stats};
-use windows::core::{Interface, PCWSTR, PROPVARIANT};
-use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER};
-use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-use windows::Win32::UI::Shell::{FOLDERID_Desktop, IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 
 /// The programs, put in here by tools/build.ps1.
 const APP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/noxclip.exe"));
 const RECORDER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/noxclip-recorder.exe"));
 
-/// The first version with a shortcut for the snipping tool.
-const FIRST_WITH_SNIPPING: &str = "2.6.0-noxclip.1";
-const ICON: &str = "noxclip.ico";
 const PORTABLE: &str = "portable.flag";
 const ADMIN: &str = "Only an administrator can change this folder.";
 
@@ -290,7 +283,7 @@ fn put_everything(to: &Target, newer: Option<&ReleaseInfo>, progress: &AtomicU32
                 Place::StartMenu | Place::Snipping if !existed => to.start_menu,
                 Place::StartMenu => link.exists() || repairs || there.is_none(),
                 // Versions before had none.
-                Place::Snipping => link.exists() || repairs || there.as_deref().is_none_or(|there| updater::is_newer_build(FIRST_WITH_SNIPPING, there)),
+                Place::Snipping => link.exists() || repairs || there.as_deref().is_none_or(had_no_snipping),
             };
             if !wanted {
                 continue;
@@ -436,8 +429,8 @@ enum Place {
 fn shortcuts() -> Vec<(PathBuf, Place)> {
     let file = format!("{}.lnk", installed::name());
     let desktop = desktop().map(|dir| (dir.join(&file), Place::Desktop));
-    let start = env_dir("APPDATA").map(|d| (d.join(r"Microsoft\Windows\Start Menu\Programs").join(&file), Place::StartMenu));
-    let snipping = start.as_ref().map(|(link, _)| (link.with_file_name(format!("{} Snipping Tool.lnk", installed::name())), Place::Snipping));
+    let start = installed::start_menu_link().map(|link| (link, Place::StartMenu));
+    let snipping = installed::snipping_link().map(|link| (link, Place::Snipping));
     desktop.into_iter().chain(start).chain(snipping).collect()
 }
 
@@ -449,30 +442,6 @@ fn desktop() -> Option<PathBuf> {
         let text = path.to_string().ok();
         CoTaskMemFree(Some(path.0.cast()));
         text.map(PathBuf::from)
-    }
-}
-
-/// `snipping`: for the snipping tool, which Windows then knows by its own name.
-fn create_shortcut(link: &Path, exe: &Path, dir: &Path, icon: &Path, snipping: bool) -> windows::core::Result<()> {
-    if let Some(folder) = link.parent() {
-        let _ = fs::create_dir_all(folder);
-    }
-    let wide = |p: &Path| to_wide_null(&p.to_string_lossy());
-    let _com = rewarp::mf::Com::start();
-    // SAFETY: every text lives until the end of the block.
-    unsafe {
-        let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
-        let (exe, dir, icon, link) = (wide(exe), wide(dir), wide(icon), wide(link));
-        shortcut.SetPath(PCWSTR(exe.as_ptr()))?;
-        shortcut.SetWorkingDirectory(PCWSTR(dir.as_ptr()))?;
-        shortcut.SetIconLocation(PCWSTR(icon.as_ptr()), 0)?;
-        if snipping {
-            shortcut.SetArguments(PCWSTR(to_wide_null(app::TOOL).as_ptr()))?;
-            let store: IPropertyStore = shortcut.cast()?;
-            store.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(app::TOOL_ID))?;
-            store.Commit()?;
-        }
-        shortcut.cast::<IPersistFile>()?.Save(PCWSTR(link.as_ptr()), true)
     }
 }
 
@@ -532,20 +501,5 @@ mod tests {
         cfg.save_to_dir(&dir).unwrap();
         forget_everything(&dir);
         assert!(!dir.exists());
-    }
-
-    #[test]
-    fn a_shortcut_is_made() {
-        let dir = test_folder("link");
-        let link = dir.join("NoxClip.lnk");
-        create_shortcut(&link, &dir.join(APP_EXE), &dir, &dir.join(ICON), false).unwrap();
-        assert!(fs::metadata(&link).unwrap().len() > 100);
-        create_shortcut(&link, &dir.join(RECORDER_EXE), &dir, &dir.join(ICON), true).unwrap();
-        let bytes = fs::read(&link).unwrap();
-        for text in [app::TOOL, app::TOOL_ID] {
-            let wide: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
-            assert!(bytes.windows(wide.len()).any(|part| part == wide), "{text}");
-        }
-        let _ = fs::remove_dir_all(&dir);
     }
 }

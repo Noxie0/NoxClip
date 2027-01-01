@@ -43,7 +43,10 @@ pub fn recorder_beside(app: &Path) -> PathBuf {
 pub fn run(dir: &Path) {
     let result = update(dir);
     match &result {
-        Ok(()) => log::info("updater", &format!("now {}", crate::fork::version())),
+        Ok(()) => {
+            log::info("updater", &format!("now {}", crate::fork::version()));
+            crate::installed::add_snipping(dir);
+        }
         Err(why) => log::error("updater", why),
     }
     // The recorder first: the replay should not wait for the window. One that
