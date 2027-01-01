@@ -35,8 +35,9 @@ pub(super) fn render_player_controls_overlay(
     let bar = Rect::from_min_size(Pos2::new(ctrl_bounds.left(), top), Vec2::new(ctrl_bounds.width(), BAR_H));
     let whole = ui.clip_rect();
     ui.set_clip_rect(whole.intersect(ctrl_bounds));
-    let radius = if state.viewer.fullscreen { 0.0 } else { VIDEO_RADIUS };
-    ui.painter().rect_filled(bar, video_rounding(radius), Color32::from_black_alpha(90));
+    let low = if state.viewer.fullscreen { 0.0 } else { VIDEO_RADIUS };
+    let round = Rounding { nw: 0.0, ne: 0.0, sw: low, se: low };
+    ui.painter().rect_filled(bar, round, Color32::from_black_alpha(90));
     let hover = progress::line(ui, state, f, bar);
     buttons(ui, state, f, bar);
     ui.set_clip_rect(whole);

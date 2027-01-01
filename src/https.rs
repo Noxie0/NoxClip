@@ -1,5 +1,9 @@
 //! Web requests with Windows' own WinHTTP: no other program is started for
 //! them. Only https, also after a redirect, and with the proxy of the PC.
+//! `line` is for a server that is asked many things, like cloud storage.
+
+mod line;
+pub use line::{Answer, Ask, Line};
 
 use std::ffi::c_void;
 use std::fmt;
@@ -34,6 +38,10 @@ const BETWEEN_TRIES: Duration = Duration::from_secs(2);
 pub enum Fail {
     /// The server answered, but not with what was asked for.
     Status(u32),
+    /// An error of WinHTTP. Windows has no words for them.
+    Windows(u32),
+    /// Whoever wanted it does not want it any more.
+    Stopped,
     Other(String),
 }
 
@@ -41,6 +49,8 @@ impl fmt::Display for Fail {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Self::Status(status) => write!(f, "The server answered {status}"),
+            Self::Windows(code) => write!(f, "error {code}"),
+            Self::Stopped => f.write_str("Stopped"),
             Self::Other(why) => f.write_str(why.trim()),
         }
     }
@@ -48,11 +58,10 @@ impl fmt::Display for Fail {
 
 impl From<windows::core::Error> for Fail {
     fn from(e: windows::core::Error) -> Self {
-        // Windows has no words for the errors of WinHTTP.
-        Self::Other(match e.message() {
-            words if words.trim().is_empty() => format!("error {}", e.code().0 & 0xffff),
-            words => words,
-        })
+        match e.message() {
+            words if words.trim().is_empty() => Self::Windows((e.code().0 & 0xffff) as u32),
+            words => Self::Other(words),
+        }
     }
 }
 
@@ -67,7 +76,8 @@ impl Fail {
     fn passes(&self) -> bool {
         match self {
             Self::Status(status) => matches!(status, 408 | 429 | 500 | 502 | 503 | 504),
-            Self::Other(_) => true,
+            Self::Windows(_) | Self::Other(_) => true,
+            Self::Stopped => false,
         }
     }
 }

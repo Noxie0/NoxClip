@@ -7,10 +7,13 @@ use std::time::Instant;
 
 use rewarp::auto_clip::Highlight;
 use rewarp::config::{AppNames, ContainerFormat};
+use rewarp::library::rights::when_free;
 use rewarp::library::{ensure_thumbnail, free_disk_space_bytes, thumb_path_for, Layout, Mark};
 use rewarp::log;
-use rewarp::remuxer::{probe_mp4_metadata, save_packets, Mp4Metadata};
-use rewarp::ring_buffer::{FootagePart, PacketTrack};
+use rewarp::recorder::ReadyClip;
+use rewarp::remuxer::{can_be_heard, probe_mp4_metadata, save_packets, Mp4Metadata};
+use rewarp::ring_buffer::{FootagePart, PacketTrack, StreamFormat};
+use rewarp::win_ffi::rename_new;
 
 use super::names::{claim_path, made_up_title};
 use crate::core::{hold, with_library, Bookmark, Core, TICKS_PER_SEC};
@@ -18,6 +21,8 @@ use crate::core::{hold, with_library, Bookmark, Core, TICKS_PER_SEC};
 const MIB: u64 = 1 << 20;
 const RESERVE_BYTES: u64 = 500 * MIB;
 const SHORTEST_CLIP_SECS: f32 = 0.5;
+/// A finished file may be this much longer or shorter than what was recorded.
+const MOST_OFF_SECS: f64 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -70,36 +75,71 @@ pub(crate) fn write_part(
         ),
     );
     let (path, meta) = result?;
+    Ok(enter(core, job, part, path, &meta, created_unix))
+}
 
+/// Takes over a file that is a whole clip already. `ready` says what is in it. The file stays where it is when this fails.
+pub(crate) fn move_in(
+    core: &Core,
+    job: &ClipJob,
+    file: &Path,
+    ready: &ReadyClip,
+    created_unix: i64,
+) -> Result<Written, String> {
+    let began = Instant::now();
+    let &ReadyClip { format, start_100ns, end_100ns, tracks, .. } = ready;
+    let part = &FootagePart { format, packets: Vec::new(), gaps: Default::default(), start_100ns, end_100ns };
+    if !ready.is_whole(file).map_err(|e| format!("read recording: {e}"))? {
+        return Err("it is not as it was finished".into());
+    }
+    let mut meta = probe_mp4_metadata(file)?;
+    if meta.track_count != tracks {
+        return Err(format!("it has {} tracks, not {tracks}", meta.track_count));
+    }
+    if (f64::from(meta.duration_secs) - part.secs()).abs() > MOST_OFF_SECS {
+        return Err(format!("it is {:.1} s long, not {:.1} s", meta.duration_secs, part.secs()));
+    }
+    let StreamFormat { width, height, fps, codec } = part.format;
+    (meta.width, meta.height, meta.fps, meta.codec) = (width, height, fps, codec.short_name().to_owned());
+    let dir = job.layout.dir(&job.root, None, &job.game);
+    fs::create_dir_all(&dir).map_err(|e| format!("create folder: {e}"))?;
+    let path = save_under_free_name(
+        || claim_path(&dir, &job.game, job.kind, created_unix, job.container.ext()),
+        |path| when_free(|| rename_new(file, path)).map_err(|e| format!("rename recording: {e}")),
+    )?;
+    let took = began.elapsed().as_millis();
+    log::info("save", &format!("recording moved in {took} ms, {:.1} s, {tracks} tracks", part.secs()));
+    Ok(enter(core, job, part, path, &meta, created_unix))
+}
+
+fn enter(core: &Core, job: &ClipJob, part: &FootagePart, path: PathBuf, meta: &Mp4Metadata, created_unix: i64) -> Written {
     // Made here because reading a picture out of the video takes a while.
     ensure_thumbnail(&path, &thumb_path_for(&job.root, &path), meta.duration_secs);
     let title = job
         .title
         .clone()
         .unwrap_or_else(|| made_up_title(&job.game, job.kind, created_unix));
-    let id = register(core, job, part, &path, &meta, &title, created_unix);
+    let id = register(core, job, part, &path, meta, &title, created_unix);
     if let Some(id) = id {
         // Rewrites part of the file, so not under the core lock.
         if with_library(core, |library| library.write_tag(id)).is_err() {
             hold(core).tag_later(id);
         }
     }
-    Ok(Written { id, title, file: path })
+    Written { id, title, file: path }
 }
 
 fn make_file(job: &ClipJob, part: &FootagePart, created_unix: i64) -> Result<(PathBuf, Mp4Metadata), String> {
     check_space(free_space_near(&job.root), part.video_bytes())?;
-    let path = claim_path(&job.layout.dir(&job.root, None, &job.game), &job.game, job.kind, created_unix, job.container.ext());
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| format!("create folder: {e}"))?;
-    }
+    let dir = job.layout.dir(&job.root, None, &job.game);
+    fs::create_dir_all(&dir).map_err(|e| format!("create folder: {e}"))?;
     let format = part.format;
-    save_packets(&path, &part.packets, format, job.container, job.separate_audio.as_ref()).inspect_err(|_| {
-        // The name was free, so a file there now is our own broken one.
-        let _ = fs::remove_file(&path);
-    })?;
+    let path = save_under_free_name(
+        || claim_path(&dir, &job.game, job.kind, created_unix, job.container.ext()),
+        |path| save_packets(path, &part.packets, format, job.container, job.separate_audio.as_ref()),
+    )?;
 
-    let read = probe_mp4_metadata(&path).ok();
+    let read = probe_mp4_metadata(&path).inspect_err(|e| log::warn("save", &format!("the new file cannot be read: {e}"))).ok();
     let secs = read.as_ref().map(|m| m.duration_secs).filter(|s| s.is_finite() && *s > 0.0);
     let meta = Mp4Metadata {
         duration_secs: secs.unwrap_or_else(|| part.secs() as f32).max(SHORTEST_CLIP_SECS),
@@ -110,6 +150,22 @@ fn make_file(job: &ClipJob, part: &FootagePart, created_unix: i64) -> Result<(Pa
         track_count: read.map_or_else(|| packets_by_track(part).len(), |m| m.track_count),
     };
     Ok((path, meta))
+}
+
+/// The name was free, so when saving fails and there is a file with it now, that
+/// came meanwhile from somebody else: it stays, and ours gets another name.
+fn save_under_free_name(
+    free: impl Fn() -> PathBuf,
+    save: impl Fn(&Path) -> Result<(), String>,
+) -> Result<PathBuf, String> {
+    let path = free();
+    match save(&path) {
+        Err(_) if path.exists() => {
+            let other = free();
+            save(&other).map(|()| other)
+        }
+        saved => saved.map(|()| path),
+    }
 }
 
 /// Puts the file into the library. If that fails the file stays, and the user
@@ -181,32 +237,45 @@ fn check_space(free: Option<u64>, video_bytes: u64) -> Result<(), String> {
     }
 }
 
+fn name_of(track: PacketTrack) -> &'static str {
+    match track {
+        PacketTrack::Video => "video",
+        PacketTrack::GameAudio => "game",
+        PacketTrack::OtherAudio => "other",
+        PacketTrack::MicAudio => "microphone",
+        PacketTrack::AppAudio(slot) => ["app 1", "app 2", "app 3", "app 4"].get(usize::from(slot)).copied().unwrap_or("app"),
+    }
+}
+
 /// Every track with how many packets it has.
 fn packets_by_track(part: &FootagePart) -> BTreeMap<&'static str, usize> {
     let mut counts = BTreeMap::new();
     for packet in &part.packets {
-        let name = match packet.track {
-            PacketTrack::Video => "video",
-            PacketTrack::GameAudio => "game",
-            PacketTrack::MicAudio => "microphone",
-            PacketTrack::AppAudio(slot) => ["app 1", "app 2", "app 3", "app 4"].get(usize::from(slot)).copied().unwrap_or("app"),
-        };
-        *counts.entry(name).or_insert(0) += 1;
+        *counts.entry(name_of(packet.track)).or_insert(0) += 1;
     }
     counts
 }
 
+/// Whether nothing can be heard in the `count` packets of a track, going by
+/// some of them.
+fn is_silent(part: &FootagePart, track: &str, count: usize) -> bool {
+    const LISTENED_TO: usize = 600;
+    let packets = part.packets.iter().filter(|p| p.track != PacketTrack::Video && name_of(p.track) == track);
+    track != name_of(PacketTrack::Video) && !packets.step_by((count / LISTENED_TO).max(5)).any(can_be_heard)
+}
+
 /// "My clip has no sound" is the most common report, so note what was there.
+/// Not the name of the speakers, which can have that of their owner in it.
 fn log_sound(core: &Core, job: &ClipJob, part: &FootagePart) {
-    let device = hold(core).config.sound.output.clone();
-    let packets: Vec<String> =
-        packets_by_track(part).iter().map(|(track, n)| format!("{track} {n}")).collect();
+    let is_default = hold(core).config.sound.output.is_empty();
+    let track = |(track, n): (&'static str, usize)| format!("{track} {n}{}", if is_silent(part, track, n) { " (silent)" } else { "" });
+    let packets: Vec<String> = packets_by_track(part).into_iter().map(track).collect();
     log::info(
         "sound",
         &format!(
-            "{}: device '{}', separate tracks {}, {}x{}, {:.1} s, packets: {}",
+            "{}: {} speakers, separate tracks {}, {}x{}, {:.1} s, packets: {}",
             job.game,
-            if device.is_empty() { "default" } else { &device },
+            if is_default { "default" } else { "chosen" },
             job.separate_audio.is_some(),
             part.format.width,
             part.format.height,
@@ -265,6 +334,34 @@ mod tests {
             check_space(Some(599 * MIB), 100 * MIB).unwrap_err(),
             "Low disk space: 599 MB free, need 600 MB (incl. 500 MB reserve)"
         );
+    }
+
+    #[test]
+    fn a_file_of_somebody_else_stays_and_the_clip_gets_another_name() {
+        let core = TestCore::new();
+        let folder = core.clips_folder();
+        fs::create_dir_all(&folder).unwrap();
+        let free = || claim_path(&folder, "Quake", Kind::Clip, 1_700_000_000, "mp4");
+        let tries = std::cell::Cell::new(0);
+        let saved = save_under_free_name(free, |path| {
+            tries.set(tries.get() + 1);
+            if tries.get() == 1 {
+                // It comes while the clip is written.
+                fs::write(path, "theirs").unwrap();
+                return Err("Output file already exists".into());
+            }
+            fs::write(path, "ours").map_err(|e| e.to_string())
+        });
+        let saved = saved.unwrap();
+        let theirs = fs::read_dir(&folder).unwrap().flatten().map(|e| e.path()).find(|p| *p != saved).unwrap();
+        assert_eq!((fs::read_to_string(&saved).unwrap(), fs::read_to_string(theirs).unwrap()), ("ours".into(), "theirs".into()));
+        // Any other trouble is told at once.
+        tries.set(0);
+        let failed = save_under_free_name(free, |_| {
+            tries.set(tries.get() + 1);
+            Err("the disk is full".into())
+        });
+        assert_eq!((failed.unwrap_err().as_str(), tries.get()), ("the disk is full", 1));
     }
 
     #[test]

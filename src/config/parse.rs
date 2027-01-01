@@ -123,7 +123,7 @@ mod tests {
 
     #[test]
     fn missing_and_unknown_keys_are_fine() {
-        let cfg = toml("colour = 3\n[video]\nfps = \"Fps120\"\nlater = 2\n[cloud]\nr = 1");
+        let cfg = toml("colour = 3\n[video]\nfps = \"Fps120\"\nlater = 2\n[weather]\nr = 1");
         let mut expected = AppConfig::default();
         expected.video.set_size(Resolution::P1080, FrameRate::Fps120);
         assert_eq!(cfg, expected);

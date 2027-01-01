@@ -3,6 +3,7 @@
 use super::{os_to_wide_null, shell_path, verbatim_path, ComApartment};
 use std::path::{Path, PathBuf};
 use windows::core::{Result, HSTRING, PCWSTR, PWSTR};
+use windows::Win32::Foundation::ERROR_CANCELLED;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
@@ -62,7 +63,7 @@ pub fn pick_video_file_dialog() -> Option<String> {
 /// Asks for things to put into a video. Empty for cancel.
 pub fn pick_media_files_dialog() -> Vec<String> {
     let _com = ComApartment::enter();
-    show("Choose videos and pictures", Choice::Files(MEDIA), "").unwrap_or_default()
+    noted(show("Choose videos and pictures", Choice::Files(MEDIA), ""))
 }
 
 /// Asks for music or a sound. Videos are fine too, their sound is used.
@@ -80,12 +81,23 @@ pub fn pick_exe_file_dialog() -> Option<String> {
     pick("Select Game Executable (.exe)", choice, "")
 }
 
+/// What was chosen. Nothing for cancel and for any failure, which is only told
+/// apart in the log.
+fn noted(chosen: Result<Vec<String>>) -> Vec<String> {
+    chosen.unwrap_or_else(|e| {
+        if e.code() != ERROR_CANCELLED.to_hresult() {
+            crate::log::warn("window", &format!("the window for choosing files did not work: {e}"));
+        }
+        Vec::new()
+    })
+}
+
 /// Shows the picker and waits. `None` for cancel and for any failure, since
 /// the caller does the same in both cases: nothing.
 fn pick(title: &str, choice: Choice, initial_dir: &str) -> Option<String> {
     // Declared here so that COM goes last, after every object made in `show`.
     let _com = ComApartment::enter();
-    show(title, choice, initial_dir).ok()?.pop()
+    noted(show(title, choice, initial_dir)).pop()
 }
 
 fn show(title: &str, choice: Choice, initial_dir: &str) -> Result<Vec<String>> {

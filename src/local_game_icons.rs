@@ -1,9 +1,11 @@
 //! Finds icons of games on this PC and keeps them as small PNG files.
 
+mod epic;
 mod exe_icon;
 mod installed;
 mod names;
 mod steam;
+mod window_icon;
 
 pub use names::{installed_names, suggest, InstalledName};
 pub use steam::steam_libraries;
@@ -25,6 +27,9 @@ use crate::game_detector::DetectedGame;
 const ICON_SIZE: i32 = 128;
 const ASK_AGAIN: Duration = Duration::from_secs(10 * 60);
 const MAX_FOLDER_ENTRIES: usize = 500;
+/// Some games show their frame rate in the title, so it is another one all the
+/// time.
+const NAMES_PER_WINDOW: usize = 5;
 
 /// Longest first, so that the whole ending is cut off.
 const ANTI_CHEAT_ENDINGS: [&str; 4] = ["_battleye", "_eac_eos", "_eac", "_be"];
@@ -57,7 +62,8 @@ pub fn is_fetchable_game(game_name: &str) -> bool {
             .any(|none| name.eq_ignore_ascii_case(none))
 }
 
-/// Saves the icon of the program behind the game's window, in the background.
+/// Saves the game's icon in the background: that of its program, or what can be
+/// found without it.
 pub fn queue_exe_icon(game: &DetectedGame) {
     static QUEUE: Mutex<Queue> = Mutex::new(Queue {
         recent: Vec::new(),
@@ -76,8 +82,8 @@ pub fn queue_exe_icon(game: &DetectedGame) {
     }
 }
 
-/// The icon file of a game: saved before, or found now in Steam or among the
-/// installed programs. Reads the disk, so never call it from the UI thread.
+/// The icon file of a game: saved before, or found now by its name. Reads the
+/// disk, so never call it from the UI thread.
 pub fn resolve_local_icon(game_name: &str) -> Option<PathBuf> {
     if !is_fetchable_game(game_name) {
         return None;
@@ -86,9 +92,14 @@ pub fn resolve_local_icon(game_name: &str) -> Option<PathBuf> {
     if file.is_file() {
         return Some(file);
     }
-    let icon = steam::cached_icon(game_name)
-        .or_else(|| installed::installed_program_icon(game_name, ICON_SIZE))?;
-    save_icon(&file, icon).then_some(file)
+    save_icon(&file, named_icon(game_name)?).then_some(file)
+}
+
+/// The icon of an installed game: from Steam, from Epic or from Windows' list.
+fn named_icon(game_name: &str) -> Option<RgbaImage> {
+    steam::cached_icon(game_name)
+        .or_else(|| epic::icon(game_name))
+        .or_else(|| installed::installed_program_icon(game_name, ICON_SIZE))
 }
 
 // ---- Background thread ----
@@ -106,15 +117,13 @@ struct Queue {
 impl Queue {
     fn is_new(&mut self, job: &Job) -> bool {
         self.recent.retain(|(_, _, at)| at.elapsed() < ASK_AGAIN);
-        let known = self
-            .recent
-            .iter()
-            .any(|(name, window, _)| *window == job.window && *name == job.name);
-        if !known {
+        let of_window = || self.recent.iter().filter(|(_, window, _)| *window == job.window);
+        let is_new = of_window().all(|(name, _, _)| *name != job.name) && of_window().count() < NAMES_PER_WINDOW;
+        if is_new {
             self.recent
                 .push((job.name.clone(), job.window, Instant::now()));
         }
-        !known
+        is_new
     }
 
     fn send(&mut self, job: Job) {
@@ -146,21 +155,30 @@ fn work(jobs: Receiver<Job>) {
     for job in jobs {
         let program = crate::game_detector::shown_pid(job.window)
             .and_then(crate::game_detector::program_path);
-        if let Some(program) = program {
-            save_program_icon(&icon_file(&folder, &job.name), &program);
+        let file = icon_file(&folder, &job.name);
+        if let Some(program) = &program {
+            save_program_icon(&file, program);
         }
+        if !file.is_file() {
+            save_other_icon(&file, &job, program.as_deref());
+        }
+    }
+}
+
+/// Anti-cheat programs may keep everybody away from the game's own program. Its
+/// name and its window have to do then.
+fn save_other_icon(file: &Path, job: &Job, program: Option<&Path>) {
+    let shows_game = program.is_none_or(|program| !is_browser(program) && !is_anti_cheat(program));
+    let of_window = || if shows_game { window_icon::read(job.window) } else { None };
+    if let Some(icon) = named_icon(&job.name).or_else(of_window) {
+        save_icon(file, icon);
     }
 }
 
 /// Saves the game's own icon. One that is there already stays, unless it is the
 /// logo of an anti-cheat program, which older versions saved by mistake.
 fn save_program_icon(file: &Path, program: &Path) {
-    let game = if is_anti_cheat(program) {
-        game_beside(program)
-    } else {
-        Some(program.to_path_buf())
-    };
-    let Some(game) = game else {
+    let Some(game) = own_program(program) else {
         return;
     };
     let exists = file.is_file();
@@ -195,6 +213,15 @@ pub fn program_icon(file: &Path, size: i32) -> Option<RgbaImage> {
 
 fn is_browser(program: &Path) -> bool {
     program_name(program).is_some_and(|name| BROWSERS.contains(&name.as_str()))
+}
+
+/// The game itself for its anti-cheat program, else the program as it is.
+fn own_program(program: &Path) -> Option<PathBuf> {
+    if is_anti_cheat(program) {
+        game_beside(program)
+    } else {
+        Some(program.to_path_buf())
+    }
 }
 
 /// `Game.exe` for `Game_EAC.exe`, if it is there.
@@ -458,6 +485,15 @@ mod tests {
     }
 
     #[test]
+    fn a_name_nobody_knows_and_no_window_give_nothing() {
+        let folder = Folder::new("unknown");
+        let file = folder.0.join("icon.png");
+        let job = Job { name: "No game is called this 7431".to_owned(), window: 0 };
+        save_other_icon(&file, &job, None);
+        assert!(!file.exists());
+    }
+
+    #[test]
     fn same_name_and_window_is_asked_once() {
         let mut queue = Queue {
             recent: Vec::new(),
@@ -471,6 +507,14 @@ mod tests {
         assert!(!queue.is_new(&job("Hades", 1)));
         assert!(queue.is_new(&job("Hades", 2)));
         assert!(queue.is_new(&job("Celeste", 1)));
+    }
+
+    #[test]
+    fn a_title_that_always_changes_is_not_asked_for_ever() {
+        let mut queue = Queue { recent: Vec::new(), jobs: None };
+        let mut asked = |window, fps: usize| queue.is_new(&Job { name: format!("Quake - {fps} FPS"), window });
+        assert_eq!((0..200).filter(|fps| asked(1, *fps)).count(), NAMES_PER_WINDOW);
+        assert!(asked(2, 0));
     }
 
     #[test]

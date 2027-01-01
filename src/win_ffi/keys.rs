@@ -324,6 +324,11 @@ pub fn hotkey_display_label(combo: &str) -> String {
     labels.join("+")
 }
 
+/// The same, but nothing for a hotkey that is not set.
+pub fn hotkey_hint(combo: &str) -> String {
+    parse_hotkey_combo(combo).map_or_else(String::new, |_| hotkey_display_label(combo))
+}
+
 fn part_label(part: &str) -> String {
     if part.eq_ignore_ascii_case(NUMPAD_ADD) {
         return "Numpad+".to_string();
@@ -496,6 +501,7 @@ mod tests {
         assert_eq!(hotkey_display_label(" Alt + F10"), "Alt+F10");
         assert_eq!(hotkey_display_label("ctrl+c"), "ctrl+c");
         assert_eq!(hotkey_display_label(""), "None");
+        assert_eq!(["", "None", "Ctrl", "Alt+F10"].map(hotkey_hint), ["", "", "", "Alt+F10"]);
         assert_eq!(hotkey_display_label("OEM_99"), "OEM_99");
         assert_eq!(hotkey_display_label("VK_0x10"), "VK_0x10");
         assert!(!hotkey_display_label("OEM_1").is_empty());

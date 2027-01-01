@@ -1,7 +1,7 @@
 //! When the window may close.
 
-use super::editor;
-use crate::state::RewarpUiState;
+use super::{editor, viewer};
+use crate::state::{Leaving, RewarpUiState, Unfinished};
 use eframe::egui::{self, ViewportCommand};
 use std::sync::atomic::Ordering;
 
@@ -19,6 +19,9 @@ struct Facts {
     close_clicked: bool,
     saving_edit: bool,
     allowed: bool,
+    /// The open clip has changes that were not saved.
+    changed_clip: bool,
+    unfinished: Unfinished,
     /// Something goes on without the window that the user should know about.
     worth_a_notice: bool,
 }
@@ -28,14 +31,20 @@ enum Step {
     Nothing,
     CloseNow,
     AskAboutEdit,
+    AskAboutClip,
+    AskAboutWork,
     ShowNotice,
 }
 
 fn next_step(f: &Facts) -> Step {
-    if f.told_to_close && !f.saving_edit {
+    if f.told_to_close && !f.saving_edit && !f.unfinished.would_be_lost() {
         Step::CloseNow
     } else if f.close_clicked && f.saving_edit {
         Step::AskAboutEdit
+    } else if f.close_clicked && !f.allowed && f.changed_clip {
+        Step::AskAboutClip
+    } else if f.close_clicked && !f.allowed && f.unfinished.is_any() {
+        Step::AskAboutWork
     } else if f.close_clicked && !f.allowed && f.worth_a_notice {
         Step::ShowNotice
     } else {
@@ -75,9 +84,15 @@ pub fn handle(ctx: &egui::Context, state: &mut RewarpUiState) -> Frame {
             editor::hold_close(ctx, state);
             come_to_front(ctx, &mut state.frame);
         }
-        Step::ShowNotice => {
+        Step::AskAboutClip => {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            state.viewer.ask_discard = Some(Leaving::Window);
+            come_to_front(ctx, &mut state.frame);
+        }
+        step @ (Step::ShowNotice | Step::AskAboutWork) => {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             state.frame.close_notice = true;
+            state.frame.asks_about_work = step == Step::AskAboutWork;
             come_to_front(ctx, &mut state.frame);
         }
     }
@@ -102,12 +117,15 @@ fn come_to_front(ctx: &egui::Context, frame: &mut crate::state::Frame) {
 
 fn facts(ctx: &egui::Context, state: &RewarpUiState) -> Facts {
     let snapshot = &state.snapshot;
+    let close_clicked = ctx.input(|i| i.viewport().close_requested());
     Facts {
         told_to_close: state.frame.quit.load(Ordering::Relaxed) || state.frame.close_now,
-        close_clicked: ctx.input(|i| i.viewport().close_requested()),
+        close_clicked,
         saving_edit: state.editor_save.is_some(),
         allowed: state.frame.may_close,
-        worth_a_notice: state.link.up
+        changed_clip: close_clicked && viewer::has_unsaved_edits(state),
+        unfinished: state.unfinished(),
+        worth_a_notice: state.link.works()
             && (snapshot.capture.wanted || snapshot.recording.on)
             && !snapshot.config.app.close_without_notice,
     }
@@ -122,11 +140,14 @@ pub fn close_window(ctx: &egui::Context, state: &mut RewarpUiState) {
 mod tests {
     use super::*;
 
+    const NOTHING: Unfinished = Unfinished { export: false, compress: false, copy: false, upload: false };
     const QUIET: Facts = Facts {
         told_to_close: false,
         close_clicked: false,
         saving_edit: false,
         allowed: false,
+        changed_clip: false,
+        unfinished: NOTHING,
         worth_a_notice: true,
     };
 
@@ -157,8 +178,29 @@ mod tests {
         assert_eq!(next_step(&clicked), Step::ShowNotice);
         assert_eq!(next_step(&Facts { allowed: true, ..clicked }), Step::Nothing);
         assert_eq!(next_step(&Facts { worth_a_notice: false, ..clicked }), Step::Nothing);
+        let uploading = Facts { unfinished: Unfinished { upload: true, ..NOTHING }, ..clicked };
+        assert_eq!(next_step(&uploading), Step::AskAboutWork);
+        assert_eq!(next_step(&Facts { worth_a_notice: false, ..uploading }), Step::AskAboutWork);
+        assert_eq!(next_step(&Facts { allowed: true, ..uploading }), Step::Nothing);
+        assert_eq!(next_step(&Facts { told_to_close: true, ..uploading }), Step::CloseNow, "a game starts: it goes on later");
+        let changed = Facts { changed_clip: true, ..uploading };
+        assert_eq!(next_step(&changed), Step::AskAboutClip, "one question after the other");
+        assert_eq!(next_step(&Facts { allowed: true, ..changed }), Step::Nothing);
+        assert_eq!(next_step(&Facts { told_to_close: true, ..changed }), Step::CloseNow);
+        let written = [
+            Unfinished { export: true, ..NOTHING },
+            Unfinished { compress: true, upload: true, ..NOTHING },
+            Unfinished { copy: true, ..NOTHING },
+        ];
+        for unfinished in written {
+            let writing = Facts { unfinished, ..clicked };
+            assert_eq!(next_step(&writing), Step::AskAboutWork);
+            assert_eq!(next_step(&Facts { allowed: true, ..writing }), Step::Nothing, "it closes");
+            let told = Facts { told_to_close: true, close_clicked: false, ..writing };
+            assert_eq!(next_step(&told), Step::Nothing, "a game that starts waits for it");
+        }
         // An edit being saved comes first, even when closing was allowed.
-        let saving = Facts { saving_edit: true, allowed: true, told_to_close: true, ..clicked };
+        let saving = Facts { saving_edit: true, allowed: true, told_to_close: true, ..uploading };
         assert_eq!(next_step(&saving), Step::AskAboutEdit);
     }
 }

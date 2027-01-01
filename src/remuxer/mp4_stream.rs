@@ -169,7 +169,7 @@ impl Mp4Writer {
         let (width, height) = self.size;
         let stsd = build_video_stsd(self.codec, width, height, &self.params);
         let sound_stsd = build_aac_stsd(&self.asc);
-        let kind = Kind::Video { width, height };
+        let kind = Kind::Video { width, height, turned: None };
         let mut tracks = vec![Track { kind, timescale: TIMESCALE, ticks: total, stsd: &stsd, samples: &samples }];
         if !self.audio.is_empty() {
             let kind = Kind::Sound { name: "Sound", on: true };

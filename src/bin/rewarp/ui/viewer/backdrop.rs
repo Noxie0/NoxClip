@@ -1,7 +1,9 @@
 //! The blurred still picture of the app behind the viewer.
 
 use super::*;
+use crate::ui::pages::page_bar;
 use egui::ColorImage;
+use rewarp::ui_kit::theme::radius;
 use std::time::Duration;
 
 pub(super) const WAIT_SECS: f64 = 0.035;
@@ -31,7 +33,7 @@ pub(super) fn prepare(state: &mut RewarpUiState, f: &ViewerFrame) -> Picture {
 
     let waiting = f.now_secs - asked_at < WAIT_SECS;
     if let Some(shot) = shot_of_app(f.ctx) {
-        if let Some(soft) = soft_copy(&shot) {
+        if let Some(soft) = soft_copy(&shot, bar_rows(f.ctx)) {
             state.viewer.backdrop = Some(f.ctx.load_texture("viewer_backdrop", soft, TextureOptions::LINEAR));
             // A late picture must not start a running opening again.
             if waiting {
@@ -59,20 +61,26 @@ fn shot_of_app(ctx: &egui::Context) -> Option<std::sync::Arc<ColorImage>> {
 /// The app's picture, softened, once it has arrived.
 pub(super) fn taken(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let shot = shot_of_app(ctx)?;
-    let soft = soft_copy(&shot)?;
+    let soft = soft_copy(&shot, bar_rows(ctx))?;
     Some(ctx.load_texture("still_backdrop", soft, TextureOptions::LINEAR))
 }
 
-/// A quarter of the size, slightly blurred. Too small a picture gives none.
-fn soft_copy(shot: &ColorImage) -> Option<ColorImage> {
+/// How many rows of pixels the bar takes. The viewer has its own there.
+fn bar_rows(ctx: &egui::Context) -> usize {
+    (page_bar::H * ctx.pixels_per_point()).round() as usize
+}
+
+/// A quarter of the size, slightly blurred, without `skip` rows at the top.
+/// Too small a picture gives none.
+fn soft_copy(shot: &ColorImage, skip: usize) -> Option<ColorImage> {
     let [w, h] = shot.size;
-    let (sw, sh) = (w / 4, h / 4);
+    let (sw, sh) = (w / 4, h.saturating_sub(skip) / 4);
     if sw < 8 || sh < 8 {
         return None;
     }
     let mut small = image::RgbImage::new(sw as u32, sh as u32);
     for (x, y, out) in small.enumerate_pixels_mut() {
-        let first = y as usize * 4 * w + x as usize * 4;
+        let first = (skip + y as usize * 4) * w + x as usize * 4;
         // Four of the sixteen pixels are plenty with the blur after it.
         let picks = [first, first + 2, first + 2 * w, first + 2 * w + 2].map(|i| shot.pixels[i]);
         let mean = |channel: fn(&Color32) -> u8| {
@@ -92,14 +100,19 @@ pub(super) fn paint_backdrop(ui: &mut Ui, state: &RewarpUiState, l: &ModalLayout
 /// `opened`: how far the opening is, 0 to 1.
 pub(super) fn paint(ui: &Ui, picture: Option<&egui::TextureHandle>, screen: Rect, opened: f32) {
     let painter = ui.painter();
+    // Its upper corners are round below a bar.
+    let bar = screen.top() > ui.ctx().screen_rect().top();
+    let top = if bar { radius::LG } else { 0.0 };
+    let round = Rounding { nw: top, ne: top, sw: 0.0, se: 0.0 };
     let veil = |alpha: f32| Color32::from_rgba_unmultiplied(6, 8, 13, (alpha * opened) as u8);
     let Some(tex) = picture else {
         painter.rect_filled(screen, 0.0, veil(218.0));
         return;
     };
     let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-    painter.image(tex.id(), screen, uv, white_a((255.0 * opened) as u8));
-    painter.rect_filled(screen, 0.0, veil(150.0));
+    painter.rect_filled(screen.with_max_y(screen.top() + top), 0.0, color::SIDE.gamma_multiply(opened));
+    paint_rounded_image(painter, tex.id(), screen, round, uv, white_a((255.0 * opened) as u8));
+    painter.rect_filled(screen, round, veil(150.0));
 }
 
 #[cfg(test)]
@@ -109,10 +122,20 @@ mod tests {
     #[test]
     fn the_picture_is_a_quarter_and_keeps_its_colour() {
         let shot = ColorImage::new([64, 40], Color32::from_rgb(100, 50, 200));
-        let soft = soft_copy(&shot).unwrap();
+        let soft = soft_copy(&shot, 0).unwrap();
         assert_eq!(soft.size, [16, 10]);
         let p = soft.pixels[5 * 16 + 8];
         assert!(p.r().abs_diff(100) <= 1 && p.g().abs_diff(50) <= 1 && p.b().abs_diff(200) <= 1, "{p:?}");
-        assert!(soft_copy(&ColorImage::new([20, 400], Color32::RED)).is_none());
+        assert!(soft_copy(&ColorImage::new([20, 400], Color32::RED), 0).is_none());
+    }
+
+    #[test]
+    fn the_bar_is_not_in_the_picture() {
+        let mut shot = ColorImage::new([64, 100], Color32::BLACK);
+        shot.pixels[..64 * 60].fill(Color32::WHITE);
+        let soft = soft_copy(&shot, 60).unwrap();
+        assert_eq!(soft.size, [16, 10]);
+        assert!(soft.pixels.iter().all(|p| p.r() == 0));
+        assert!(soft_copy(&shot, 90).is_none() && soft_copy(&shot, 200).is_none());
     }
 }

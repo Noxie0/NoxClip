@@ -81,6 +81,8 @@ pub enum Request {
     /// Starts a benchmark of this game as soon as it is in front, or ends the
     /// one that runs.
     Benchmark(Option<String>),
+    /// The window of the snipping tool.
+    SnippingTool,
     /// What to capture instead of a game; `None` goes back to games.
     Source(Option<String>),
     /// The game to prefer while several run.

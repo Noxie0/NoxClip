@@ -3,6 +3,8 @@
 //! is handled by `supervised`, and footage that was being recorded by
 //! `recover_interrupted_recordings` at the new start.
 
+use rewarp::crash::{on_crash, Crash, What};
+
 use super::*;
 
 /// One that crashes sooner would most likely do so again and again. So there is
@@ -53,21 +55,14 @@ pub(super) static ENDING: AtomicBool = AtomicBool::new(false);
 
 static PROGRAM: OnceLock<(PathBuf, Instant)> = OnceLock::new();
 
-#[link(name = "kernel32")]
-extern "system" {
-    fn SetUnhandledExceptionFilter(filter: unsafe extern "system" fn(*const *const u32) -> i32) -> *const std::ffi::c_void;
-}
-
 pub(super) fn restart_after_crash() {
     if let Ok(exe) = std::env::current_exe() {
         let _ = PROGRAM.set((exe, Instant::now()));
-        // SAFETY: the function given is there as long as the program.
-        unsafe { SetUnhandledExceptionFilter(crashed) };
+        on_crash(crashed);
     }
 }
 
-/// What went wrong is described by a record that begins with its number.
-unsafe extern "system" fn crashed(what: *const *const u32) -> i32 {
+unsafe extern "system" fn crashed(what: What) -> i32 {
     /// Ends the program at once, without a window from Windows.
     const END: i32 = 1;
     static HANDLED: AtomicBool = AtomicBool::new(false);
@@ -81,16 +76,9 @@ unsafe extern "system" fn crashed(what: *const *const u32) -> i32 {
             // Waits for this one to be gone.
             let _ = std::process::Command::new(exe).arg(how).spawn();
         }
-        let code = if what.is_null() || (*what).is_null() { 0 } else { **what };
-        // Last, and on another thread: the log may be in use by the one that crashed.
-        let note = thread::spawn(move || {
-            let then = if ending { "it was closing" } else { "starting again" };
-            rewarp::log::error("daemon", &format!("CRASH {code:#010x}; {then}"));
-        });
-        let end = Instant::now() + Duration::from_millis(300);
-        while !note.is_finished() && Instant::now() < end {
-            thread::sleep(Duration::from_millis(10));
-        }
+        let then = if ending { "it was closing" } else { "starting again" };
+        // Last, because it can take a moment.
+        Crash::read(what).log("daemon", then, !ending);
     }
     END
 }

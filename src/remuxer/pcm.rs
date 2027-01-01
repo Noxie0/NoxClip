@@ -8,11 +8,16 @@ use crate::ring_buffer::EncodedPacket;
 
 pub(super) const FRAME_BYTES: usize = 4;
 /// Clocks jitter. Packets this close (in samples, 1 ms) to the one before belong together.
-const JITTER: i64 = 48;
+pub(super) const JITTER: i64 = 48;
 
 /// Whole samples in a span of 100 ns units, rounded down.
 pub(super) fn frames_in(span_100ns: i64) -> i64 {
     rate_times(span_100ns, 0)
+}
+
+/// The sample on a line that begins at `v_start`.
+pub(super) fn place_in(pts_100ns: i64, v_start: i64) -> i64 {
+    rate_times(pts_100ns.saturating_sub(v_start), 5_000_000)
 }
 
 fn rate_times(time_100ns: i64, round: i128) -> i64 {
@@ -48,7 +53,7 @@ impl<'a> TimelineTrack<'a> {
         let mut placed: Vec<Placed<'a>> = Vec::new();
         for packet in sorted {
             let frames = (packet.data.len() / FRAME_BYTES) as i64;
-            let own = rate_times(packet.pts_100ns.saturating_sub(v_start), 5_000_000);
+            let own = place_in(packet.pts_100ns, v_start);
             let begin = match placed.last().map(|before| before.end as i64) {
                 Some(end) if own.saturating_sub(end).abs() <= JITTER => end,
                 _ => own,

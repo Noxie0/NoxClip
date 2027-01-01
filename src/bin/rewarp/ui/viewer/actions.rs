@@ -25,6 +25,7 @@ impl Action {
             Action::Open(id) => {
                 request_open(state, f, id);
             }
+            Action::Edit if f.has_unsaved_edits => crate::ui::editor::go_on_with(f.ctx, state, f.clip),
             Action::Edit => crate::ui::editor::open(f.ctx, state, f.clip),
             Action::Montage => crate::ui::editor::start_montage(f.ctx, state, vec![f.clip.clone()]),
             Action::Save { overwrite } => action_row::save_edits(state, f, l, overwrite),
@@ -37,8 +38,7 @@ impl Action {
 /// Closes the viewer, or asks first when edits would be lost. True = closed.
 pub(super) fn request_close(state: &mut RewarpUiState, f: &ViewerFrame) -> bool {
     if f.has_unsaved_edits {
-        state.viewer.ask_discard = true;
-        state.viewer.open_next = None;
+        state.viewer.ask_discard = Some(Leaving::Clip);
         return false;
     }
     state.close_clip_modal();
@@ -52,8 +52,7 @@ pub(super) fn request_open(state: &mut RewarpUiState, f: &ViewerFrame, id: i64) 
         return false;
     }
     if f.has_unsaved_edits {
-        state.viewer.ask_discard = true;
-        state.viewer.open_next = Some(id);
+        state.viewer.ask_discard = Some(Leaving::ForClip(id));
         return false;
     }
     open_other_clip(f.ctx, state, id, f.now_secs)
@@ -86,6 +85,7 @@ pub(super) fn delete_clip(state: &mut RewarpUiState, f: &ViewerFrame) {
 /// The open clip was deleted: shows the first of these that is there.
 pub(in crate::ui) fn go_on_after(ctx: &egui::Context, state: &mut RewarpUiState, after: Vec<i64>, now_secs: f64) {
     let after = after.into_iter().find_map(|id| state.any_clip(id).cloned());
+    crate::ui::second_click::once(ctx);
     state.viewer.swap = None;
     match after {
         Some(clip) => open_keeping_fullscreen(ctx, state, &clip, now_secs),

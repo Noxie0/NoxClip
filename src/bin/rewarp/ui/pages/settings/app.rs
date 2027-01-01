@@ -295,7 +295,25 @@ pub(super) fn general(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     });
 }
 
-pub(super) fn help(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
+/// The small cards in the corner of the screen. That of a screenshot has its
+/// settings on the page for screenshots.
+pub(super) fn notifications(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
+    card(ui, "Notifications", |ui| {
+        let replay = &mut state.snapshot.config.replay;
+        let mut changed = false;
+        let mut switch = |ui: &mut Ui, name, about, on| {
+            row(ui, name, tr_ui(about), |ui| changed |= ui.add(Toggle::new(on, color::ACCENT_DEFAULT)).changed());
+        };
+        switch(ui, "Reminder when capture is disabled", "Appears when you start a game.", &mut replay.remind);
+        divider(ui);
+        switch(ui, "Capture turned on or off", "Appears when you press the hotkey.", &mut replay.say_switched);
+        if changed {
+            commit(state, now);
+        }
+    });
+}
+
+pub(super) fn setup(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
     card(ui, "Setup", |ui| {
         row(ui, "Run setup again", tr_ui("Opens the first-time setup again."), |ui| {
             if ui.add(Button::secondary(tr_ui("Start setup"))).clicked() {
@@ -308,21 +326,6 @@ pub(super) fn help(ui: &mut Ui, state: &mut RewarpUiState, now: f64) {
         row(ui, "Reset settings", tr_ui("Your clips and folders stay."), |ui| {
             if ui.add(Button::new(tr_ui("Reset"), ButtonKind::Danger)).clicked() {
                 state.pages.confirm_reset = true;
-            }
-        });
-    });
-    card(ui, "Help", |ui| {
-        if rewarp::fork::REPORTS {
-            row(ui, "Report a problem", tr_ui("Tell us what went wrong. Your logs go with it."), |ui| {
-                if ui.add(Button::secondary(tr_ui("Report"))).clicked() {
-                    state.pages.send_logs = Some(crate::ui::pages::send_logs::SendLogs::asked());
-                }
-            });
-            divider(ui);
-        }
-        row(ui, "Logs", tr_ui("Kept on this PC for 7 days."), |ui| {
-            if ui.add(Button::secondary(tr_ui("Open folder"))).clicked() {
-                rewarp::win_ffi::reveal_in_explorer(&rewarp::log::log_path().to_string_lossy());
             }
         });
     });

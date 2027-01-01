@@ -79,6 +79,9 @@ and a whole-file format buries the real change. Format only what you touch.
 - Every file starts with a `//!` line that says what it is for.
 - Shared logic goes in the lib crate (`src/lib.rs` modules) so the app and the
   daemon can both use it.
+- Whatever goes wrong is in the log with its reason (`log::warn`, or
+  `warn_once` for what repeats): a problem report has nothing else. Never write
+  clip names, device names, web addresses or keys there.
 - The UI process never blocks on disk, network or the daemon. Slow work runs
   in the daemon or a background thread and reports back.
 

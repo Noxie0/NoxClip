@@ -4,6 +4,7 @@
 //! file a helper lives in. This file holds the small process-wide helpers; the
 //! submodules hold one subject each.
 
+mod checksum;
 mod clock;
 mod curtain;
 mod dialogs;
@@ -12,12 +13,14 @@ mod icons;
 mod instance;
 mod keys;
 mod monitors;
+mod raw_input;
 mod registry;
 mod startup;
 pub mod tasks;
 mod timer;
 mod window;
 
+pub use checksum::{hex, hmac_sha256, sha256};
 pub use clock::*;
 pub use curtain::Curtain;
 pub use dialogs::*;
@@ -26,7 +29,9 @@ pub use icons::*;
 pub use instance::*;
 pub use keys::*;
 pub use monitors::*;
+pub use raw_input::*;
 pub use registry::*;
+pub(crate) use startup::entry_is_on as startup_entry_is_on;
 pub use startup::{
     can_be_admin, is_elevated, is_start_with_windows_enabled, session_user, set_start_with_windows, start_as_admin,
     start_as_user, start_task_for, STARTUP_NAME,
@@ -57,8 +62,8 @@ use windows::Win32::System::LibraryLoader::{
 };
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentThread, GetProcessHandleCount, GetProcessTimes, SetThreadPriority,
-    THREAD_PRIORITY, THREAD_PRIORITY_BELOW_NORMAL,
+    GetCurrentProcess, GetCurrentThread, GetProcessHandleCount, GetProcessTimes, GetThreadPriority,
+    SetThreadPriority, THREAD_PRIORITY, THREAD_PRIORITY_BELOW_NORMAL,
 };
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -220,6 +225,11 @@ pub fn lower_thread_priority() {
 fn set_current_thread_priority(priority: THREAD_PRIORITY) {
     // SAFETY: the pseudo handle of the calling thread is always valid.
     let _ = unsafe { SetThreadPriority(GetCurrentThread(), priority) };
+}
+
+fn current_thread_priority() -> THREAD_PRIORITY {
+    // SAFETY: the pseudo handle of the calling thread is always valid.
+    THREAD_PRIORITY(unsafe { GetThreadPriority(GetCurrentThread()) })
 }
 
 /// The process a window belongs to, or `None` when there is no such window.

@@ -82,7 +82,8 @@ fn boxes(f: &mut File) -> std::io::Result<Vec<(u64, u64, [u8; 4], u64)>> {
         } else if size == 0 {
             size = len - off;
         }
-        if size < hdr || off + size > len {
+        // Written so that no size, however large, can start this over.
+        if size < hdr || size > len - off {
             break;
         }
         out.push((off, size, kind, hdr));
@@ -176,6 +177,22 @@ mod tests {
             b.extend_from_slice(&body);
         }
         std::fs::write(path, b).unwrap();
+    }
+
+    #[test]
+    fn a_box_of_any_size_ends_the_list() {
+        let path = std::env::temp_dir().join(format!("rewarp_tag_size_{}.mp4", std::process::id()));
+        for size in [u64::MAX, u64::MAX - 15, 1 << 63, 17, 15] {
+            let mut bytes = vec![0, 0, 0, 16];
+            bytes.extend(b"ftypisom0000");
+            bytes.extend([0, 0, 0, 1]);
+            bytes.extend(b"mdat");
+            // Together with the 16 bytes before it this can come to 0 again.
+            bytes.extend(size.to_be_bytes());
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(boxes(&mut File::open(&path).unwrap()).unwrap().len(), 1, "{size}");
+        }
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

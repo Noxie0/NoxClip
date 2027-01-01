@@ -4,6 +4,7 @@
 //! seen. Exclusive full screen bypasses Windows' window pictures: then they
 //! are black or stop, and the screen is copied until the game leaves that mode.
 
+use super::asked::Asked;
 use super::hardware::other_card_showing;
 use super::surface::{is_hdr_by, BlackCheck, TURNED};
 use super::*;
@@ -16,12 +17,16 @@ use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 const MS: i64 = 10_000;
 const FULL_SCREEN_CHECK_EVERY: i64 = 100 * MS;
+/// Each look costs the graphics card a little, while a game needs all of it.
+const BLACK_CHECK_EVERY: i64 = 100 * MS;
 /// Windows' answer flickers; this many "no" in a row are not believed yet.
 const IGNORED_NOS: u32 = 3;
 /// In full screen, this long without a good picture means the window has none.
 const BAD_WINDOW_AFTER: i64 = 400 * MS;
 /// A window that never gave any picture is given up after this.
 const DEAD_WINDOW_AFTER: i64 = 1000 * MS;
+/// The same for one that goes in and out of full screen all the time.
+const DEAD_ANYWAY_AFTER: i64 = 3000 * MS;
 /// After a copy failed, leave it alone for this long.
 const COPY_BAN: i64 = 10_000 * MS;
 /// Pause between tries to capture a window again.
@@ -38,8 +43,13 @@ pub(super) struct Sources {
     cursor: bool,
     hdr: bool,
     full_screen: FullScreen,
+    asked: Asked,
     health: Health,
+    /// The window, or the screen if none is recorded, gave a picture before: if
+    /// none comes now, nothing moves in it.
+    window_works: bool,
     black: BlackCheck,
+    next_black_check: i64,
     no_copy_before: i64,
     no_return_before: i64,
     /// The screen has to be copied, which only this other card can do.
@@ -63,7 +73,7 @@ enum Active {
 enum Why {
     /// Until the game leaves full screen.
     FullScreen,
-    /// For good.
+    /// Nothing else gives pictures.
     OnlyWay,
 }
 
@@ -122,8 +132,11 @@ impl Sources {
             cursor,
             hdr,
             full_screen: FullScreen::default(),
+            asked: Asked::new(d3d_full_screen),
             health: Health::new(now),
+            window_works: false,
             black: BlackCheck::default(),
+            next_black_check: now,
             no_copy_before: now,
             no_return_before: now,
             other_card: None,
@@ -167,8 +180,13 @@ impl Sources {
     ) -> Option<T> {
         let now = qpc_now_100ns();
         let in_front = is_in_front(self.window, GetForegroundWindow().0 as isize);
-        let full = self.full_screen.check(now, in_front, d3d_full_screen);
-        self.switch_if_needed(now, seen_any, in_front, full);
+        let full = self.full_screen.check(in_front, self.asked.answer());
+        if in_front && self.full_screen.ask_now(now) {
+            self.asked.ask();
+        }
+        lap("the window in front");
+        self.switch_if_needed(now, in_front, full);
+        lap("changing the source");
 
         // Another program in front must never end up in a game's clip, not even
         // as the first picture: a game that closes leaves the desktop.
@@ -180,16 +198,20 @@ impl Sources {
                     capture.latest(|_| ());
                     return None;
                 }
-                let black = &mut self.black;
-                let device = &self.device;
+                let look = full && now >= self.next_black_check;
+                let (black, device) = (&mut self.black, &self.device);
+                let next_look = &mut self.next_black_check;
                 let frame = capture.latest(|tex| {
-                    if full {
+                    if look {
+                        *next_look = now + BLACK_CHECK_EVERY;
                         black.start(device, tex);
                     }
                     use_it(tex)
                 });
                 if frame.is_some() {
                     self.health.picture(now);
+                    // The whole screen can stand in for a window.
+                    self.window_works |= !*whole_screen || self.window.is_none();
                 }
                 frame.flatten()
             }
@@ -202,7 +224,7 @@ impl Sources {
     }
 
     /// Safety: as for `latest`.
-    unsafe fn switch_if_needed(&mut self, now: i64, seen_any: bool, in_front: bool, full: bool) {
+    unsafe fn switch_if_needed(&mut self, now: i64, in_front: bool, full: bool) {
         match &self.active {
             Active::Window { .. } => {
                 if let Some(black) = self.black.result() {
@@ -211,9 +233,16 @@ impl Sources {
                 self.health.tick(now, full);
                 self.health.wait_for_window(now, in_front);
                 if now >= self.no_copy_before {
-                    if let Some(why) = self.health.needs_copy(now, seen_any) {
+                    if let Some(why) = self.health.needs_copy(now, self.window_works) {
                         self.go_to_copy(now, why);
                     }
+                }
+            }
+            // So that was why. When the game leaves it, its window has pictures
+            // again, and the screen shows more than the game.
+            Active::Copy { why: Why::OnlyWay, .. } if full && self.window.is_some() => {
+                if let Active::Copy { why, .. } = &mut self.active {
+                    *why = Why::FullScreen;
                 }
             }
             Active::Copy { copy, why: Why::OnlyWay } => {
@@ -234,20 +263,24 @@ impl Sources {
     unsafe fn go_to_copy(&mut self, now: i64, why: Why) {
         // The game may have moved to another screen since the start.
         let monitor = self.window.and_then(monitor_for_hwnd).or(self.monitor);
-        let Ok(copy) = ScreenCopy::open(&self.device, monitor, self.hdr) else {
-            // For example a laptop whose screen is on the other card.
-            self.no_copy_before = now + COPY_BAN;
-            if why == Why::FullScreen {
-                self.other_card = monitor.and_then(|m| other_card_showing(&self.device, m));
+        let copy = match ScreenCopy::open(&self.device, monitor, self.hdr) {
+            Ok(copy) => copy,
+            Err(e) => {
+                // For example a laptop whose screen is on the other card.
+                crate::log::warn_once("capture", &format!("the screen cannot be copied instead of the window: {e}"));
+                self.no_copy_before = now + COPY_BAN;
+                if why == Why::FullScreen {
+                    self.other_card = monitor.and_then(|m| other_card_showing(&self.device, m));
+                }
+                return;
             }
-            return;
         };
         match why {
             Why::FullScreen => {
                 crate::log::info("capture", "the game has the screen to itself: copying the screen");
             }
             Why::OnlyWay => {
-                crate::log::warn("capture", "window capture gave nothing for 1 s: copying the screen");
+                crate::log::warn("capture", "window capture gave nothing: copying the screen");
             }
         }
         self.active = Active::Copy { copy, why };
@@ -311,34 +344,45 @@ fn copy_ends(still_full: bool, gave_up: bool) -> Option<CopyEnd> {
 struct FullScreen {
     on: bool,
     nos: u32,
-    next_check: Option<i64>,
+    next_question: Option<i64>,
 }
 
 impl FullScreen {
-    fn check(&mut self, now: i64, in_front: bool, ask_windows: impl FnOnce() -> bool) -> bool {
+    /// `answer`: what Windows said since the last call.
+    fn check(&mut self, in_front: bool, answer: Option<bool>) -> bool {
         if !in_front {
             *self = Self::default();
             return false;
         }
-        // Asking costs a little, so not at every picture.
-        if self.next_check.is_some_and(|at| now < at) {
-            return self.on;
-        }
-        self.next_check = Some(now + FULL_SCREEN_CHECK_EVERY);
-        if ask_windows() {
-            self.on = true;
-            self.nos = 0;
-        } else if self.on {
-            self.nos += 1;
-            self.on = self.nos <= IGNORED_NOS;
+        match answer {
+            Some(true) => {
+                self.on = true;
+                self.nos = 0;
+            }
+            Some(false) if self.on => {
+                self.nos += 1;
+                self.on = self.nos <= IGNORED_NOS;
+            }
+            _ => {}
         }
         self.on
+    }
+
+    /// Asking costs a little, so not at every picture.
+    fn ask_now(&mut self, now: i64) -> bool {
+        if self.next_question.is_some_and(|at| now < at) {
+            return false;
+        }
+        self.next_question = Some(now + FULL_SCREEN_CHECK_EVERY);
+        true
     }
 }
 
 /// How well window capture works.
 struct Health {
-    opened: i64,
+    /// When it was first asked for a picture. The start of the encoder comes
+    /// before that and can alone take longer than a window is given.
+    asked: Option<i64>,
     last_good: i64,
     any_picture: bool,
     full: bool,
@@ -348,10 +392,11 @@ struct Health {
 
 impl Health {
     fn new(now: i64) -> Self {
-        Self { opened: now, last_good: now, any_picture: false, full: false, black: false }
+        Self { asked: None, last_good: now, any_picture: false, full: false, black: false }
     }
 
     fn tick(&mut self, now: i64, full: bool) {
+        self.asked.get_or_insert(now);
         if full != self.full {
             // A menu may have stood still for minutes before: count from here.
             self.full = full;
@@ -364,7 +409,7 @@ impl Health {
     /// nothing about the capture.
     fn wait_for_window(&mut self, now: i64, in_front: bool) {
         if !in_front && !self.any_picture {
-            self.opened = now;
+            self.asked = Some(now);
         }
     }
 
@@ -375,14 +420,21 @@ impl Health {
         }
     }
 
-    fn needs_copy(&self, now: i64, seen_any: bool) -> Option<Why> {
-        if self.full && now - self.last_good >= BAD_WINDOW_AFTER {
-            Some(Why::FullScreen)
-        } else if !seen_any && !self.any_picture && now - self.opened >= DEAD_WINDOW_AFTER {
-            Some(Why::OnlyWay)
-        } else {
-            None
+    /// `works`: the window gave a picture before, maybe before the screen was
+    /// copied for a while.
+    fn needs_copy(&self, now: i64, works: bool) -> Option<Why> {
+        // Since when it owes its very first picture.
+        let owes = self.asked.filter(|_| !works && !self.any_picture);
+        let dead_anyway = owes.is_some_and(|since| now - since >= DEAD_ANYWAY_AFTER);
+        if self.full {
+            // Also when Windows says so only after a while: it is no reason to
+            // copy the screen for longer than that.
+            return (dead_anyway || now - self.last_good >= BAD_WINDOW_AFTER).then_some(Why::FullScreen);
         }
+        // What it did not show in full screen says nothing about now, so the
+        // time counts from the end of that.
+        let dead = owes.is_some_and(|since| now - since.max(self.last_good) >= DEAD_WINDOW_AFTER);
+        (dead_anyway || dead).then_some(Why::OnlyWay)
     }
 }
 
@@ -434,6 +486,8 @@ struct ScreenCopy {
     /// No good picture since the copy was opened.
     fresh: bool,
     retry: Retry,
+    /// Not in the log again before.
+    quiet_until: i64,
 }
 
 enum Look<T> {
@@ -457,6 +511,7 @@ impl ScreenCopy {
             size: None,
             fresh: true,
             retry: Retry::default(),
+            quiet_until: 0,
         }
     }
 
@@ -515,7 +570,10 @@ impl ScreenCopy {
         if picture.is_some() {
             self.retry = Retry::default();
         } else if let Some(error) = trouble {
-            if self.retry.failed(qpc_now_100ns()) {
+            let now = qpc_now_100ns();
+            // Good and bad ones can take turns many times a second.
+            if self.retry.failed(now) && now >= self.quiet_until {
+                self.quiet_until = now + 10_000 * MS;
                 crate::log::warn("capture", &format!("the screen cannot be copied now: {error}"));
             }
         }
@@ -627,19 +685,30 @@ mod tests {
     #[test]
     fn full_screen_ignores_three_nos() {
         let mut full = FullScreen::default();
-        let step = FULL_SCREEN_CHECK_EVERY;
-        assert!(!full.check(0, true, || false));
-        assert!(full.check(step, true, || true));
-        // Not asked again before its time.
-        assert!(full.check(step + 1, true, || panic!("asked too early")));
-        for i in 2..5 {
-            assert!(full.check(i * step, true, || false));
+        assert!(!full.check(true, None) && !full.check(true, Some(false)));
+        assert!(full.check(true, Some(true)));
+        for _ in 0..3 {
+            assert!(full.check(true, None), "no answer changes nothing");
+            assert!(full.check(true, Some(false)));
         }
-        assert!(!full.check(5 * step, true, || false));
+        assert!(!full.check(true, Some(false)));
         // Another window in front ends it at once.
-        assert!(full.check(6 * step, true, || true));
-        assert!(!full.check(6 * step + 1, false, || true));
-        assert!(full.check(6 * step + 2, true, || true));
+        assert!(full.check(true, Some(true)));
+        assert!(!full.check(false, Some(true)));
+        assert!(!full.check(true, None));
+        assert!(full.check(true, Some(true)));
+    }
+
+    #[test]
+    fn windows_is_not_asked_for_every_picture() {
+        let mut full = FullScreen::default();
+        let step = FULL_SCREEN_CHECK_EVERY;
+        assert!(full.ask_now(7));
+        assert!(!full.ask_now(8) && !full.ask_now(6 + step));
+        assert!(full.ask_now(7 + step));
+        // Back in front: at once.
+        full.check(false, None);
+        assert!(full.ask_now(8 + step));
     }
 
     #[test]
@@ -665,6 +734,13 @@ mod tests {
     #[test]
     fn window_without_any_picture() {
         let mut health = Health::new(0);
+        // Opening the encoder took a while; that is not the window's fault.
+        assert_eq!(health.needs_copy(14_000 * MS, false), None);
+        health.tick(14_000 * MS, false);
+        assert_eq!(health.needs_copy(14_999 * MS, false), None);
+        assert_eq!(health.needs_copy(15_000 * MS, false), Some(Why::OnlyWay));
+        let mut health = Health::new(0);
+        health.tick(0, false);
         assert_eq!(health.needs_copy(999 * MS, false), None);
         assert_eq!(health.needs_copy(1000 * MS, false), Some(Why::OnlyWay));
         // Behind other windows nothing has to come.
@@ -674,10 +750,49 @@ mod tests {
         assert_eq!(health.needs_copy(1999 * MS, false), None);
         assert_eq!(health.needs_copy(2000 * MS, false), Some(Why::OnlyWay));
         health = Health::new(0);
+        health.tick(0, false);
         // A minimised game after full screen: there were pictures before.
         assert_eq!(health.needs_copy(1000 * MS, true), None);
         health.picture(10 * MS);
         assert_eq!(health.needs_copy(1000 * MS, false), None);
+    }
+
+    #[test]
+    fn full_screen_that_is_told_late_is_still_the_reason() {
+        let mut health = Health::new(0);
+        health.tick(0, false);
+        assert_eq!(health.needs_copy(700 * MS, false), None);
+        // Windows takes a while to answer.
+        health.tick(800 * MS, true);
+        for at in [800, 1000, 1199] {
+            assert_eq!(health.needs_copy(at * MS, false), None, "{at}");
+        }
+        assert_eq!(health.needs_copy(1200 * MS, false), Some(Why::FullScreen));
+        // It is over before that: the window has a second to show something.
+        health.tick(1100 * MS, false);
+        assert_eq!(health.needs_copy(2099 * MS, false), None);
+        assert_eq!(health.needs_copy(2100 * MS, false), Some(Why::OnlyWay));
+    }
+
+    /// Windows' answer can go back and forth, always just before one of the two
+    /// times is over.
+    #[test]
+    fn a_window_without_pictures_is_given_up_in_any_mode() {
+        let given_up = |works: bool, picture_at: i64| {
+            let mut health = Health::new(0);
+            (0..100).find(|at| {
+                let now = at * FULL_SCREEN_CHECK_EVERY;
+                health.tick(now, at % 5 != 4);
+                if *at == picture_at {
+                    health.picture(now);
+                }
+                health.needs_copy(now, works).is_some()
+            })
+        };
+        assert_eq!(given_up(false, 100), Some(30));
+        // It has shown something, so it is only standing still.
+        assert_eq!(given_up(false, 2), None);
+        assert_eq!(given_up(true, 100), None);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER};
 use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, WNDPROC};
 
-use super::sheet::{self, Motion, Sheet};
+use super::super::sheet::{self, Motion, Sheet};
 
 const BACK: Rgb = rgb(color::POPOVER);
 const HOVER: Rgb = rgb(color::GREY_BUTTON);
@@ -125,7 +125,7 @@ impl Popup {
     }
 
     pub(super) fn show(&self) {
-        let (there, _) = self.motion.now();
+        let there = self.motion.draw();
         let rise = ((1.0 - there) * 6.0 * self.scale) as i32;
         self.sheet.show(self.hwnd, POINT { x: self.at.x, y: self.at.y + rise }, there);
     }

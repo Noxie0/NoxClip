@@ -14,12 +14,39 @@ use crate::library::Mark;
 use crate::ring_buffer::{PacketData, PacketTrack};
 use crate::test_dir::TestDir;
 
-const SEC: i64 = 10_000_000;
-const CODECS: [VideoCodec; 3] = [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1];
+pub(super) const SEC: i64 = 10_000_000;
+pub(super) const CODECS: [VideoCodec; 3] = [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1];
+
+/// Without the file of the edit before, as only the clip itself is replaced.
+pub(super) fn edit_with(
+    src: &Path,
+    dst: &Path,
+    spec: &ClipEditSpec,
+    maker: super::edit::Maker<'_>,
+) -> Result<(Mp4Metadata, Vec<(f32, f32)>), String> {
+    if src != dst {
+        let _ = fs::remove_file(dst);
+    }
+    super::edit::edit_with(src, dst, spec, maker)
+}
+
+// ---- edits that begin at key frames, as made-up pictures cannot be made again ----
+
+fn edit_mp4_with_segments(
+    src: &Path,
+    dst: &Path,
+    spec: &ClipEditSpec,
+) -> Result<(Mp4Metadata, Vec<(f32, f32)>), String> {
+    edit_with(src, dst, spec, &|_, _, _| Err("made-up pictures".into()))
+}
+
+fn edit_mp4_lossless(src: &Path, dst: &Path, spec: &ClipEditSpec) -> Result<Mp4Metadata, String> {
+    edit_mp4_with_segments(src, dst, spec).map(|(meta, _)| meta)
+}
 
 // ---- made-up recordings ----
 
-fn packet(track: PacketTrack, pts: i64, duration: i64, key: bool, data: Vec<u8>) -> EncodedPacket {
+pub(super) fn packet(track: PacketTrack, pts: i64, duration: i64, key: bool, data: Vec<u8>) -> EncodedPacket {
     EncodedPacket {
         track,
         pts_100ns: pts,
@@ -31,7 +58,7 @@ fn packet(track: PacketTrack, pts: i64, duration: i64, key: bool, data: Vec<u8>)
 }
 
 /// Parameter sets (on key frames) and one picture, as the encoders deliver them.
-fn frame_data(codec: VideoCodec, key: bool, index: usize) -> Vec<u8> {
+pub(super) fn frame_data(codec: VideoCodec, key: bool, index: usize) -> Vec<u8> {
     let content = [0x80 | index as u8, 0x55, (index >> 7) as u8 | 0x10];
     let units: &[&[u8]] = match (codec, key) {
         (VideoCodec::H264, true) => {
@@ -64,7 +91,7 @@ fn frame_data(codec: VideoCodec, key: bool, index: usize) -> Vec<u8> {
     data
 }
 
-fn video(codec: VideoCodec, count: usize, fps: i64, key_every: usize) -> Vec<EncodedPacket> {
+pub(super) fn video(codec: VideoCodec, count: usize, fps: i64, key_every: usize) -> Vec<EncodedPacket> {
     let start = 7 * SEC;
     (0..count)
         .map(|i| {
@@ -76,7 +103,7 @@ fn video(codec: VideoCodec, count: usize, fps: i64, key_every: usize) -> Vec<Enc
         .collect()
 }
 
-fn tone(track: PacketTrack, hertz: f64, secs: usize) -> Vec<EncodedPacket> {
+pub(super) fn tone(track: PacketTrack, hertz: f64, secs: usize) -> Vec<EncodedPacket> {
     let sample = |i: usize| ((i as f64 * hertz * TAU / 48_000.0).sin() * 8000.0) as i16;
     (0..secs * 100)
         .map(|part| {
@@ -88,14 +115,14 @@ fn tone(track: PacketTrack, hertz: f64, secs: usize) -> Vec<EncodedPacket> {
 }
 
 /// Six seconds with a key frame every half second, a 440 Hz game and a 1000 Hz microphone.
-fn recording(codec: VideoCodec) -> Vec<EncodedPacket> {
+pub(super) fn recording(codec: VideoCodec) -> Vec<EncodedPacket> {
     let mut packets = video(codec, 180, 30, 15);
     packets.extend(tone(PacketTrack::GameAudio, 440.0, 6));
     packets.extend(tone(PacketTrack::MicAudio, 1000.0, 6));
     packets
 }
 
-fn save(path: &Path, packets: &[EncodedPacket], codec: VideoCodec, separate: bool) {
+pub(super) fn save(path: &Path, packets: &[EncodedPacket], codec: VideoCodec, separate: bool) {
     let mkv = path.extension().is_some_and(|e| e == "mkv");
     let container = if mkv { ContainerFormat::Mkv } else { ContainerFormat::Mp4 };
     save_packets(path, packets, StreamFormat {
@@ -114,7 +141,7 @@ fn saved_clip(dir: &TestDir, name: &str) -> PathBuf {
 
 // ---- looking at results ----
 
-fn movie(path: &Path) -> Movie {
+pub(super) fn movie(path: &Path) -> Movie {
     read_movie(&mut File::open(path).unwrap()).unwrap()
 }
 
@@ -122,12 +149,12 @@ fn track_secs(track: &ParsedTrack) -> f64 {
     seconds(*start_times(&track.samples).last().unwrap(), track.timescale)
 }
 
-fn sample_data<'a>(file: &'a [u8], sample: &MuxedSample) -> &'a [u8] {
+pub(super) fn sample_data<'a>(file: &'a [u8], sample: &MuxedSample) -> &'a [u8] {
     &file[sample.offset as usize..][..sample.size as usize]
 }
 
 /// How loud one tone is within a stretch of sound, 1 being as recorded.
-fn loudness(pcm: &[u8], hertz: f64, from: f64, to: f64) -> f64 {
+pub(super) fn loudness(pcm: &[u8], hertz: f64, from: f64, to: f64) -> f64 {
     let at = |secs: f64| (secs * 48_000.0) as usize * 4;
     let part = &pcm[at(from)..at(to).min(pcm.len())];
     let (mut a, mut b) = (0.0, 0.0);
@@ -141,7 +168,7 @@ fn loudness(pcm: &[u8], hertz: f64, from: f64, to: f64) -> f64 {
 }
 
 /// The sound of the mix alone: a copy in which the mix no longer has its special name.
-fn decoded_mix(path: &Path) -> Vec<u8> {
+pub(super) fn decoded_mix(path: &Path) -> Vec<u8> {
     let mut bytes = fs::read(path).unwrap();
     let name = MIX_TRACK_NAME.as_bytes();
     let at = bytes.windows(name.len()).rposition(|w| w == name).unwrap();
@@ -151,7 +178,7 @@ fn decoded_mix(path: &Path) -> Vec<u8> {
     decode_audio_tracks_for_export(&copy, 100.0).remove(0).1
 }
 
-fn files_in(dir: &Path) -> Vec<String> {
+pub(super) fn files_in(dir: &Path) -> Vec<String> {
     let mut names: Vec<_> = fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -160,7 +187,7 @@ fn files_in(dir: &Path) -> Vec<String> {
     names
 }
 
-fn trim(start_secs: f32, end_secs: f32) -> ClipEditSpec<'static> {
+pub(super) fn trim(start_secs: f32, end_secs: f32) -> ClipEditSpec<'static> {
     ClipEditSpec { start_secs, end_secs, ..Default::default() }
 }
 
@@ -190,13 +217,14 @@ fn the_file_is_laid_out_as_described() {
     let tags: Vec<_> = top.iter().map(|(tag, _)| tag).collect();
     assert_eq!(tags, [b"ftyp", b"free", b"mdat", b"moov"]);
     let traks: Vec<_> = boxes(top[3].1).filter(|(tag, _)| tag == b"trak").collect();
-    // Flags, alternate group: video and mix are on, the rest is off and an alternative.
+    // Flags, alternate group: video and mix are on, the rest is off. All sounds are
+    // alternatives, or an iPhone plays the mix and one of the others together.
     let heads: Vec<_> = traks
         .iter()
         .map(|(_, trak)| boxes(trak).next().unwrap().1)
         .map(|tkhd| (tkhd[3], tkhd[35]))
         .collect();
-    assert_eq!(heads, [(3, 0), (3, 0), (2, 1), (2, 1)]);
+    assert_eq!(heads, [(3, 0), (3, 1), (2, 1), (2, 1)]);
 }
 
 #[test]
@@ -256,6 +284,18 @@ fn a_panic_leaves_no_temporary_file() {
 }
 
 #[test]
+fn a_file_that_came_meanwhile_is_not_replaced() {
+    let dir = TestDir::new("came-meanwhile");
+    let target = dir.join("clip.mp4");
+    let saved = save_new_file(&target, "mp4.tmp", |temp| {
+        fs::write(temp, b"ours").unwrap();
+        fs::write(&target, b"theirs").map_err(|e| e.to_string())
+    });
+    assert!(saved.unwrap_err().starts_with("rename clip: "));
+    assert_eq!((fs::read(&target).unwrap(), files_in(&dir)), (b"theirs".to_vec(), vec!["clip.mp4".to_owned()]));
+}
+
+#[test]
 fn names_of_the_mix() {
     for name in ["Master Mix", "rewind mix", "REWARP MIX", MIX_TRACK_NAME] {
         assert!(is_mix_track_name(name));
@@ -304,6 +344,73 @@ fn tracks_of_programs_carry_their_names() {
         save_packets(&path, &packets, format, container, Some(&names)).unwrap();
         let found = probe_mp4_audio_track_names(&path);
         assert_eq!(found, ["Rewarp Mix", "Game Audio", "Discord", "Music", "Brave", "App", "Microphone"]);
+    }
+}
+
+/// The browser and other programs next to a game.
+#[test]
+fn everything_else_has_a_track_only_if_it_can_be_heard() {
+    let dir = TestDir::new("other");
+    let format = StreamFormat { width: 640, height: 360, fps: 30, codec: VideoCodec::H264 };
+    let other = |loud: bool| {
+        let mut sound = tone(PacketTrack::OtherAudio, 700.0, 6);
+        if !loud {
+            // The noise some programs make while they play nothing.
+            sound.iter_mut().for_each(|p| p.data = [3_i16, -4].map(i16::to_le_bytes).concat().repeat(480).into());
+        }
+        sound
+    };
+    let all = |loud| [recording(VideoCodec::H264), other(loud)].concat();
+    let alone = |loud| [video(VideoCodec::H264, 180, 30, 15), other(loud)].concat();
+    for (file, container) in [("a.mp4", ContainerFormat::Mp4), ("a.mkv", ContainerFormat::Mkv)] {
+        let path = dir.join(file);
+        let names = |packets: &[EncodedPacket]| {
+            let _ = fs::remove_file(&path);
+            save_packets(&path, packets, format, container, Some(&Default::default())).unwrap();
+            probe_mp4_audio_track_names(&path)
+        };
+        assert_eq!(names(&all(true)), ["Rewarp Mix", "Game Audio", "Other Audio", "Microphone"]);
+        let tracks = decode_audio_tracks_for_export(&path, 100.0);
+        let tones = [440.0, 700.0, 1000.0];
+        assert_eq!(tracks.len(), tones.len());
+        for ((_, pcm), own) in tracks.iter().zip(tones) {
+            for hertz in tones {
+                let loud = loudness(pcm, hertz, 1.0, 5.0);
+                let expected = if hertz == own { 1.0 } else { 0.0 };
+                assert!((loud - expected).abs() < 0.05, "{hertz} Hz on the track of {own} Hz: {loud}");
+            }
+        }
+        assert_eq!(names(&all(false)), ["Rewarp Mix", "Game Audio", "Microphone"]);
+        // On the desktop it is all there is, also when it is silent.
+        for loud in [true, false] {
+            assert_eq!(names(&alone(loud)), ["Rewarp Mix", "Other Audio"]);
+        }
+    }
+}
+
+/// The player has to find all of them.
+#[test]
+fn a_clip_can_have_every_track_there_is() {
+    let dir = TestDir::new("all-tracks");
+    let mut packets = recording(VideoCodec::H264);
+    for slot in 0..4 {
+        packets.extend(tone(PacketTrack::AppAudio(slot), 200.0 + f64::from(slot) * 50.0, 6));
+    }
+    packets.extend(tone(PacketTrack::OtherAudio, 700.0, 6));
+    let names = ["Discord", "Spotify", "Brave", "Steam"].map(String::from);
+    for (file, container) in [("a.mp4", ContainerFormat::Mp4), ("a.mkv", ContainerFormat::Mkv)] {
+        let path = dir.join(file);
+        let format = StreamFormat { width: 640, height: 360, fps: 30, codec: VideoCodec::H264 };
+        save_packets(&path, &packets, format, container, Some(&names)).unwrap();
+        let found = probe_mp4_audio_track_names(&path);
+        assert_eq!(found, ["Rewarp Mix", "Game Audio", "Discord", "Spotify", "Brave", "Steam", "Other Audio", "Microphone"]);
+        assert_eq!(found.len(), crate::config::SOUND_TRACKS);
+        let tracks = decode_audio_tracks_for_export(&path, 100.0);
+        assert_eq!(tracks.len(), found.len() - 1);
+        for ((_, pcm), hertz) in tracks.iter().zip([440.0, 200.0, 250.0, 300.0, 350.0, 700.0, 1000.0]) {
+            let loud = loudness(pcm, hertz, 1.0, 5.0);
+            assert!((loud - 1.0).abs() < 0.05, "{file}: {hertz} Hz at {loud}");
+        }
     }
 }
 
@@ -422,7 +529,7 @@ fn mkv_from_other_programs() {
 // ---- edits ----
 
 #[test]
-fn edits_start_at_key_frames() {
+fn without_new_pictures_edits_start_at_key_frames() {
     let dir = TestDir::new("keyframes");
     let source = saved_clip(&dir, "clip.mp4");
     let target = dir.join("edit.mp4");
@@ -460,7 +567,9 @@ fn a_clip_can_replace_itself() {
 
     let meta = edit_mp4_lossless(&path, &path, &trim(1.0, 2.0)).unwrap();
     assert_eq!(meta.duration_secs, 1.0);
-    assert_eq!(files_in(&dir), ["clip.mp4"]);
+    // It may be all that is left of a clip.
+    assert_eq!(files_in(&dir), ["clip.mp4", "clip.mp4.bak"]);
+    assert_eq!(fs::read(dir.join("clip.mp4.bak")).unwrap(), b"from last time");
 }
 
 #[test]
@@ -476,7 +585,8 @@ fn if_replacing_fails_the_old_clip_stays() {
     drop(lock);
     // The new file vanishes at the worst moment: the old one goes back to its place.
     let lost = TempFile::beside(&path, "mp4.trimtmp");
-    assert!(super::edit::put_in_place(lost, &path).is_err());
+    let error = super::edit::put_in_place(lost, &path, crate::clip_tag::content_len(&path)).unwrap_err();
+    assert!(error.starts_with("replace clip: ") && !error.contains("(the clip is now"), "{error}");
     assert_eq!(fs::read(&path).unwrap(), before);
     assert_eq!(files_in(&dir), ["clip.mp4"]);
 }
@@ -611,9 +721,12 @@ fn files_of_older_versions_can_be_edited() {
 
     let sound = &new.tracks[1];
     assert_eq!(sound.handler_name, "Rewind Audio");
-    let silent: Vec<_> =
-        sound.samples.iter().map(|s| sample_data(&file, s).iter().all(|b| *b == 0)).collect();
+    let bytes = sound.samples.iter().map(|s| sample_data(&file, s)).collect::<Vec<_>>().concat();
+    let silent: Vec<_> = bytes.chunks(192_000).map(|second| second.iter().all(|b| *b == 0)).collect();
     assert_eq!(silent, [false, true, false]);
+    // Those versions wrote whole seconds, which players took for four samples.
+    let heard = decode_audio_tracks_for_export(&target, 10.0);
+    assert_eq!(heard.iter().map(|(_, pcm)| pcm.len()).collect::<Vec<_>>(), [3 * 192_000]);
 }
 
 /// Uses a file in every way there is. Only panics and changes to the file count.
@@ -625,12 +738,13 @@ fn poke(dir: &TestDir, bytes: &[u8]) {
     let _ = probe_mp4_keyframe_times(&path);
     let _ = probe_mp4_frame_times(&path);
     let _ = edit_mp4_lossless(&path, &target, &trim(0.2, 3.0));
+    let _ = edit_with(&path, &target, &trim(0.2, 3.0), &super::exact_tests::new_pictures(VideoCodec::H264));
     assert!(fs::read(&path).unwrap() == bytes);
     assert!(!dir.join("edit.mp4.trimtmp").exists());
 }
 
 /// Where each box begins, those inside other boxes included.
-fn box_starts(data: &[u8], base: usize, out: &mut Vec<usize>) {
+pub(super) fn box_starts(data: &[u8], base: usize, out: &mut Vec<usize>) {
     let mut at = base;
     for (tag, contents) in boxes(data) {
         out.push(at);
@@ -705,7 +819,8 @@ fn half_a_file_keeps_what_is_there() {
     fs::write(&path, &file).unwrap();
     edit_mp4_lossless(&path, &dir.join("edit.mp4"), &trim(0.0, 4.0)).unwrap();
     let new = movie(&dir.join("edit.mp4"));
-    assert_eq!((new.tracks[0].samples.len(), new.tracks[1].samples.len()), (40, 2));
+    let sound: u32 = new.tracks[1].samples.iter().map(|s| s.duration_ticks).sum();
+    assert_eq!((new.tracks[0].samples.len(), sound), (40, 2 * 48_000));
 }
 
 /// `REWARP_TEST_CLIP=<clip.mp4> cargo test real_clip -- --ignored`: MP4 to MKV and back.
@@ -755,7 +870,7 @@ fn without_sets(codec: VideoCodec, sample: &[u8]) -> Vec<u8> {
     }
 }
 
-fn with_start_codes(codec: VideoCodec, sample: &[u8]) -> Vec<u8> {
+pub(super) fn with_start_codes(codec: VideoCodec, sample: &[u8]) -> Vec<u8> {
     if codec == VideoCodec::Av1 {
         return sample.to_vec();
     }

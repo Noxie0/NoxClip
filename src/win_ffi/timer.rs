@@ -1,12 +1,12 @@
 //! Precise waiting, and priority for the threads that need it.
 
-use super::set_current_thread_priority;
+use super::{current_thread_priority, set_current_thread_priority};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod, TIMERR_NOERROR};
 use windows::Win32::System::Threading::{
     CreateWaitableTimerExW, SetWaitableTimer, WaitForSingleObject,
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, THREAD_PRIORITY_ABOVE_NORMAL, TIMER_ALL_ACCESS,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, THREAD_PRIORITY, THREAD_PRIORITY_ABOVE_NORMAL, TIMER_ALL_ACCESS,
 };
 
 /// The resolution asked for, in milliseconds.
@@ -46,6 +46,25 @@ impl Drop for TimerPeriodGuard {
 /// Lets the calling thread run on time while a game keeps the processor busy.
 pub fn boost_current_thread_priority() {
     set_current_thread_priority(THREAD_PRIORITY_ABOVE_NORMAL);
+}
+
+/// While it exists, the calling thread is one of those that run on time.
+pub struct UrgentThread {
+    before: THREAD_PRIORITY,
+}
+
+impl UrgentThread {
+    pub fn now() -> Self {
+        let before = current_thread_priority();
+        boost_current_thread_priority();
+        Self { before }
+    }
+}
+
+impl Drop for UrgentThread {
+    fn drop(&mut self) {
+        set_current_thread_priority(self.before);
+    }
 }
 
 /// A timer that waits more precisely than `thread::sleep`. For use on the
@@ -105,6 +124,20 @@ mod tests {
         let start = Instant::now();
         timer.wait_100ns(steps);
         start.elapsed()
+    }
+
+    #[test]
+    fn a_thread_is_only_urgent_for_a_while() {
+        std::thread::spawn(|| {
+            crate::win_ffi::lower_thread_priority();
+            let before = current_thread_priority();
+            let urgent = UrgentThread::now();
+            assert_eq!(current_thread_priority(), THREAD_PRIORITY_ABOVE_NORMAL);
+            drop(urgent);
+            assert_eq!(current_thread_priority(), before);
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

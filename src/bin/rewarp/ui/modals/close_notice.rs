@@ -3,7 +3,7 @@ use crate::state::RewarpUiState;
 use crate::ui::{closing, tr_ui};
 use eframe::egui::{self, Id, RichText, Ui};
 use rewarp::ui_kit::theme::{color, space, text};
-use rewarp::ui_kit::{modal, Button, Toggle};
+use rewarp::ui_kit::{modal, Button, ConfirmDialog, DialogOutcome, Toggle};
 
 enum Choice {
     KeepOpen,
@@ -13,6 +13,10 @@ enum Choice {
 
 pub fn render(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) {
     if !state.frame.close_notice {
+        return;
+    }
+    if state.frame.asks_about_work {
+        about_work(ctx, state);
         return;
     }
     let recording = state.snapshot.recording.on;
@@ -34,6 +38,36 @@ pub fn render(ctx: &egui::Context, state: &mut RewarpUiState, now: f64) {
             state.snapshot.config.app.close_without_notice = true;
             state.push_config_update(now);
         }
+        closing::close_window(ctx, state);
+    }
+}
+
+/// About all that is under way now. Some of it may get done while the question is
+/// open.
+fn about_work(ctx: &egui::Context, state: &mut RewarpUiState) {
+    let now = state.unfinished();
+    let work = [
+        (now.export, "Close NoxClip while it copies your clips?", "The clips that are not copied yet will be missing in the folder."),
+        (now.compress, "Close NoxClip while it compresses your clip?", "The compressed clip will not be saved."),
+        (now.copy, "Close NoxClip while it copies your edited clip?", "The edited clip will not be ready to paste."),
+        (now.upload, "Close NoxClip while it uploads?", "The upload starts over when you open NoxClip again."),
+    ];
+    let work: Vec<_> = work.into_iter().filter(|(goes_on, ..)| *goes_on).collect();
+    let title = match work[..] {
+        [] => {
+            state.frame.close_notice = false;
+            return;
+        }
+        [(_, title, _)] => title,
+        _ => "Close NoxClip while it is still working?",
+    };
+    let body = work.iter().map(|(.., lost)| tr_ui(lost)).collect::<Vec<_>>().join("\n");
+    let answer = ConfirmDialog::new("close_unfinished", tr_ui(title), &body)
+        .confirm(tr_ui("Close window"))
+        .cancel(tr_ui("Cancel"))
+        .show(ctx);
+    state.frame.close_notice = answer == DialogOutcome::Open;
+    if answer == DialogOutcome::Confirmed {
         closing::close_window(ctx, state);
     }
 }

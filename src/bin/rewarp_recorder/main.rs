@@ -9,6 +9,7 @@ mod auto_clips;
 mod benchmark;
 mod capture_loop;
 mod core;
+mod corner;
 mod crash;
 mod discord;
 mod games;
@@ -17,6 +18,7 @@ mod health;
 mod hotkeys;
 mod lifecycle;
 mod menu;
+mod notice;
 mod overlay_mover;
 mod recording;
 mod requests;
@@ -25,6 +27,7 @@ mod saving;
 mod screen_words;
 mod screenshot;
 mod sensors;
+mod sheet;
 mod snip;
 mod stats_overlay;
 mod talk_key;
@@ -57,9 +60,9 @@ use rewarp::config::{AppConfig, VideoCodec};
 use rewarp::discord_rpc::DiscordRpcClient;
 use rewarp::game_detector::{is_window_alive, monitor_for_hwnd};
 use rewarp::ipc::Reply;
-use rewarp::library::{import_external_clips, total_disk_usage_bytes, ClipLibrary};
+use rewarp::library::{import_external_clips, ClipLibrary};
 use rewarp::pace::Pacer;
-use rewarp::recorder::RecordingSpooler;
+use rewarp::screenshot::app;
 use rewarp::ring_buffer::{EncodedPacket, Overflow, Room, StreamFormat};
 use rewarp::win_ffi::{
     parse_hotkey_combo, qpc_now_100ns, to_wide_null, unix_now_secs,
@@ -92,15 +95,36 @@ const SAVES_END_WITHIN: Duration = Duration::from_secs(120);
 fn main() {
     rewarp::win_ffi::harden_dll_search_order();
     rewarp::win_ffi::enable_per_monitor_dpi_awareness();
-    if rewarp::screenshot::app::is_asked(std::env::args().skip(1)) {
-        return rewarp::screenshot::app::pass_on(std::env::args().skip(1));
-    }
-
     // A scripted run stays beside the installed recorder and changes nothing
     // on the PC.
     let scripted = rewarp::scripted::alone();
+    // Before a screenshot too, which needs the settings that are taken over.
+    let ready = scripted || rewarp::store::is_ready();
+    let mut film = None;
+    if let Some(wish) = app::wish(std::env::args().skip(1)) {
+        if app::is_hint(std::env::args().skip(1)) {
+            return;
+        }
+        if rewarp::ipc::is_recorder_running() {
+            return app::pass_on(wish);
+        }
+        // Without a recorder this is only the snipping tool, until a
+        // recording is wanted.
+        rewarp::log::install_panic_hook("rewarp-screenshot");
+        film = snip::alone(wish);
+        if film.is_none() {
+            return;
+        }
+    }
+
+    if !ready {
+        return;
+    }
     let restarted = crash::was_restarted();
-    let Some(_only_one) = OnlyOne::claim(scripted, restarted) else { return };
+    let Some(_only_one) = OnlyOne::claim(scripted, restarted) else {
+        rewarp::log::info("daemon", "another recorder runs already");
+        return;
+    };
 
     rewarp::log::install_panic_hook("noxclip-recorder");
     rewarp::log::starting();
@@ -115,6 +139,9 @@ fn main() {
     }
 
     let threads = Threads::start(&core, &stop);
+    if let Some(film) = film {
+        snip::film_now(&core, film);
+    }
     if let Err(e) = tray::run(&core) {
         rewarp::log::error("daemon", &format!("exit: {e}"));
     }
@@ -212,6 +239,8 @@ impl Threads {
         }
         let (shared, stopping) = (core.clone(), stop.clone());
         others.push(spawn("recovery", move || {
+            // A game may run already.
+            rewarp::win_ffi::lower_thread_priority();
             recover_recordings(&shared, interrupted, &stopping);
         }));
         Self {
@@ -226,15 +255,6 @@ fn serve_pipe(core: &Core, stop: &Arc<AtomicBool>) {
     rewarp::ipc::run_pipe_server(name, stop, |request| handle_ipc_request(request, core));
 }
 
-/// One missing thread is no reason to end the recorder.
-fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Option<thread::JoinHandle<()>> {
-    thread::Builder::new()
-        .name(name.to_owned())
-        .spawn(work)
-        .inspect_err(|e| rewarp::log::error("daemon", &format!("no thread for '{name}': {e}")))
-        .ok()
-}
-
 /// Ends everything without losing a recording or a clip.
 fn shut_down(core: &Core, stop: &AtomicBool, threads: Threads) {
     crash::ENDING.store(true, Ordering::Release);
@@ -243,9 +263,9 @@ fn shut_down(core: &Core, stop: &AtomicBool, threads: Threads) {
     if !join_all(threads.recording, CAPTURE_ENDS_WITHIN) {
         rewarp::log::warn("daemon", "the capture does not end; going on without it");
     }
-    let spooler = stop_recording_locked(&mut hold(core));
-    if let Some(spooler) = spooler {
-        finish_in_background(core, spooler);
+    let recording = stop_recording_locked(&mut hold(core));
+    if let Some(recording) = recording {
+        finish_in_background(core, recording);
     }
     join_all(threads.others, THREADS_END_WITHIN);
     let background = hold(core).background.clone();

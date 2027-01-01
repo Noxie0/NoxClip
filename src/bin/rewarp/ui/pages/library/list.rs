@@ -42,30 +42,61 @@ pub(in crate::ui) fn visible_clips(state: &mut RewarpUiState) -> Rc<[usize]> {
     if state.pages.list_cache.key.as_ref() == Some(&key) {
         return state.pages.list_cache.indices.clone();
     }
-    // What is marked but cannot be seen any more would be deleted unseen.
     if state.pages.list_cache.key.as_ref().is_some_and(|before| (&before.1, &before.2, &before.3) != (&key.1, &key.2, &key.3)) {
         state.marked.clear();
     }
     let (_, view, game, query, sort) = &key;
     let trash = *view == LibraryView::Trash;
-    let clips = clips_of(state, if trash { Source::Trash } else { Source::Library });
+    let clips = if trash { &state.snapshot.library.trash } else { &state.snapshot.library.clips };
     // The Trash stays as it is: deleted last comes first.
     let indices: Rc<[usize]> = pick(clips, Some(view), game.as_deref(), query, (!trash).then_some(*sort)).into();
+    // One that is no favorite any more, was moved or deleted.
+    state.marked.keep_only(indices.iter().map(|&i| clips[i].id));
     state.pages.list_cache = ClipListCache { key: Some(key), indices: indices.clone() };
     indices
+}
+
+/// Whether the page is one of the library with clips to choose: not the Trash,
+/// and not Home, which only has the newest.
+pub(in crate::ui) fn is_library(state: &RewarpUiState) -> bool {
+    state.browsing.page == crate::state::NavTab::AllClips && state.pages.view != LibraryView::Trash
+}
+
+/// Marks everything the page shows.
+pub(in crate::ui) fn mark_all(state: &mut RewarpUiState) {
+    if is_library(state) {
+        let list = visible_clips(state);
+        state.marked.ids = list.iter().map(|&i| state.snapshot.library.clips[i].id).collect();
+    }
+}
+
+/// Whether there is nothing more to mark on this page. On Home each is marked by
+/// itself.
+pub(in crate::ui) fn all_marked(state: &mut RewarpUiState) -> bool {
+    !is_library(state) || state.marked.ids.len() >= visible_clips(state).len()
+}
+
+/// Whether every marked clip is a favorite already.
+pub(in crate::ui) fn all_starred(state: &RewarpUiState) -> bool {
+    let marked: std::collections::HashSet<i64> = state.marked.ids.iter().copied().collect();
+    let mut chosen = state.snapshot.library.clips.iter().filter(|c| marked.contains(&c.id)).peekable();
+    chosen.peek().is_some() && chosen.all(|c| c.favorite)
 }
 
 /// The one filter and order for clips: places in `clips` of those that fit.
 /// No `view` takes them from everywhere; `query` is in small letters; without
 /// `sort` they stay as they are.
 fn pick(clips: &[ClipRecord], view: Option<&LibraryView>, game: Option<&str>, query: &str, sort: Option<SortOrder>) -> Vec<usize> {
+    // Clips filed in a folder live in that folder, not in the list above it. Who
+    // looks for something finds them there as well.
+    let deep = !query.is_empty() || game.is_some();
     let fits = |c: &ClipRecord| {
+        let its = c.collection.as_deref();
         let in_view = match view {
             None | Some(LibraryView::Trash) => true,
-            // Clips filed in a folder live in that folder, not in the main list.
-            Some(LibraryView::All) => c.collection.is_none(),
+            Some(LibraryView::All) => deep || its.is_none(),
             Some(LibraryView::Favorites) => c.favorite,
-            Some(LibraryView::Folder(f)) => c.collection.as_deref() == Some(f.as_str()),
+            Some(LibraryView::Folder(f)) => its.is_some_and(|its| its == f || deep && folders::is_within(its, f)),
         };
         in_view
             && game.is_none_or(|g| c.game == g)
@@ -81,8 +112,7 @@ fn pick(clips: &[ClipRecord], view: Option<&LibraryView>, game: Option<&str>, qu
 /// The clips of the page behind the viewer, in their order there. Other pages
 /// than the library have all of them, like Home.
 pub(in crate::ui) fn page_order(state: &mut RewarpUiState) -> Vec<i64> {
-    let library = state.browsing.page == crate::state::NavTab::AllClips && state.pages.view != LibraryView::Trash;
-    let places = if library { visible_clips(state) } else { recent_clips(state) };
+    let places = if is_library(state) { visible_clips(state) } else { recent_clips(state) };
     places.iter().filter_map(|&i| state.snapshot.library.clips.get(i)).map(|c| c.id).collect()
 }
 
@@ -166,20 +196,41 @@ mod tests {
             clip(1),
             ClipRecord { game: "KÄSE Quest".into(), favorite: true, ..clip(2) },
             ClipRecord { collection: Some("Best".into()), ..clip(3) },
+            ClipRecord { collection: Some("Best/Of".into()), ..clip(4) },
+            ClipRecord { collection: Some("Bester".into()), ..clip(5) },
         ]);
         assert_eq!(page_order(&mut state), [1, 2]);
         state.browsing.search = "  käse ".into();
         assert_eq!(page_order(&mut state), [2]);
+        // Also what is in a folder.
+        state.browsing.search = "ace 4".into();
+        assert_eq!(page_order(&mut state), [4]);
         state.browsing.search.clear();
         state.pages.game_filter = Some("Valorant".into());
-        assert_eq!(page_order(&mut state), [1]);
+        assert_eq!(page_order(&mut state), [1, 3, 4, 5]);
+        state.pages.view = LibraryView::Folder("Best".into());
+        assert_eq!(page_order(&mut state), [3, 4]);
         state.pages.game_filter = None;
         state.pages.view = LibraryView::Favorites;
         assert_eq!(page_order(&mut state), [2]);
         state.pages.view = LibraryView::Folder("Best".into());
         assert_eq!(page_order(&mut state), [3]);
         state.browsing.page = NavTab::Home;
-        assert_eq!(page_order(&mut state), [1, 2, 3]);
+        assert_eq!(page_order(&mut state), [1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn a_range_starts_at_the_clip_clicked_last() {
+        let mut state = library((1..=6).map(clip).collect());
+        let list = visible_clips(&mut state);
+        select_click(&mut state, &list, 1, true, false);
+        assert_eq!(state.marked.ids, [2]);
+        // A new clip moves it on by one place.
+        state.snapshot.library.clips.push(clip(0));
+        state.clips_rev += 1;
+        let list = visible_clips(&mut state);
+        select_click(&mut state, &list, 4, false, true);
+        assert_eq!(state.marked.ids, [2, 3, 4]);
     }
 
     #[test]
@@ -193,6 +244,12 @@ mod tests {
         state.clips_rev += 1;
         visible_clips(&mut state);
         assert_eq!(state.marked.ids.len(), 2);
+        // One was deleted, by another program or by itself.
+        state.marked.anchor = Some(2);
+        state.snapshot.library.clips.pop();
+        state.clips_rev += 1;
+        visible_clips(&mut state);
+        assert_eq!((state.marked.ids.as_slice(), state.marked.anchor), ([1].as_slice(), None));
         state.browsing.search = "ace 1".into();
         visible_clips(&mut state);
         assert!(state.marked.ids.is_empty());

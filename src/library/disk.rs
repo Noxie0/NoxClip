@@ -3,8 +3,6 @@
 
 use std::fs::Metadata;
 use std::os::windows::fs::MetadataExt;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use super::*;
 
@@ -55,21 +53,9 @@ pub fn remove_unfinished_files(dir: &Path) {
     });
 }
 
-static USAGE: Mutex<Option<(PathBuf, Instant, u64)>> = Mutex::new(None);
-
-/// Makes the next [`total_disk_usage_bytes`] count again.
-pub fn invalidate_disk_usage_cache() {
-    *USAGE.lock().unwrap_or_else(|e| e.into_inner()) = None;
-}
-
-/// What the clips take, counted at most every 30 s.
-pub fn total_disk_usage_bytes(root: &Path) -> u64 {
-    let known = USAGE.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some((_, _, bytes)) = known.filter(|(dir, at, _)| dir == root && at.elapsed() < Duration::from_secs(30)) {
-        return bytes;
-    }
-    let mut sum = 0;
-    each_file(root, &mut |_, meta| sum += meta.len());
-    *USAGE.lock().unwrap_or_else(|e| e.into_inner()) = Some((root.to_path_buf(), Instant::now(), sum));
-    sum
+/// What counts towards the size limit: the clips in the clips folder, also
+/// those in the Trash. With other files in it, the limit would cost the user
+/// every clip.
+pub fn counted_bytes<'a>(root: &Path, clips: impl Iterator<Item = &'a ClipRecord>) -> u64 {
+    clips.filter(|clip| is_inside(root, Path::new(&clip.file))).map(|clip| clip.bytes).sum()
 }

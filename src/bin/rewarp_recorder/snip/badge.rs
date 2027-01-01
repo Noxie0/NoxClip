@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::scale_at;
-use super::sheet::{self, Motion, Sheet};
+use super::super::sheet::{self, Motion, Sheet};
 use crate::core::hold;
 use crate::lifecycle::catching;
 
@@ -144,9 +144,9 @@ fn run() -> Result<(), String> {
             }
             continue;
         }
-        let (there, moves) = motion.now();
+        let moves = motion.moves();
         if let Some((sheet, at)) = picture.as_ref().filter(|_| is_new || moves) {
-            sheet.show(window.0, *at, there);
+            sheet.show(window.0, *at, motion.draw());
         }
         answer_messages(window.0, is_new);
         thread::sleep(Duration::from_millis(if moves { 10 } else { 40 }));

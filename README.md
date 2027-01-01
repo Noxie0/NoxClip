@@ -48,7 +48,9 @@ sounds switched on in the settings if you play that way.
 - Records game, microphone and other apps as separate sound tracks
 - Sorts clips by game, with folders, favorites, search and a Trash
 - Edits videos on several tracks with text, music, pictures and speed
-- Takes screenshots and recordings of any part of the screen, with a photo editor
+- Takes screenshots and recordings of any part of the screen, with a photo editor and a Snipping Tool in the Start menu
+- Records with any frame rate from 15 to 240 fps
+- Uploads clips to your own cloud storage (Cloudflare R2, Backblaze B2, Amazon S3 or any other S3 storage) and shares a link
 
 ## Install
 

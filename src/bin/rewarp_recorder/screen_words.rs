@@ -10,7 +10,8 @@ use rewarp::auto_clip::words::{WordWatch, PARTS, WHOLE};
 use rewarp::auto_clip::Highlight;
 use rewarp::log;
 use rewarp::read_text::built_in::{Grey, TextReader};
-use rewarp::screenshot::{FrameSender, RawFrame};
+use rewarp::screenshot::copy::{FrameSender, ReadFrame};
+use rewarp::screenshot::RawFrame;
 
 use super::core::hold;
 
@@ -28,7 +29,7 @@ const TRY_AGAIN: Duration = Duration::from_secs(10);
 pub(super) struct ScreenWords {
     /// Made when first needed. The inner `None`: Windows cannot do it.
     reader: Option<Option<TextReader>>,
-    waiting: Option<Receiver<RawFrame>>,
+    waiting: Option<Receiver<ReadFrame>>,
     next: Option<Instant>,
     /// The small letters are read each time, the large ones, which stay
     /// longer, every other time.
@@ -42,7 +43,7 @@ impl ScreenWords {
         self.reader.is_none() && self.waiting.is_none()
     }
 
-    /// What has newly appeared on the screen. Never waits for the picture.
+    /// What has newly appeared on the screen. Never waits for a new picture.
     pub(super) fn poll(&mut self, now_ms: u64) -> Vec<Highlight> {
         let Some(waiting) = &self.waiting else {
             if self.next.is_none_or(|next| Instant::now() >= next) {
@@ -51,9 +52,10 @@ impl ScreenWords {
             return Vec::new();
         };
         match waiting.try_recv() {
-            Ok(frame) => {
+            Ok(read) => {
                 self.waiting = None;
                 self.next = Some(Instant::now() + LOOK_EVERY);
+                let Some(frame) = read() else { return Vec::new() };
                 let lines = self.read(&frame);
                 self.watch.update(lines.iter().map(String::as_str), now_ms)
             }

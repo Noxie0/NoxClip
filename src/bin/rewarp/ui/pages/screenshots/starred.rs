@@ -22,6 +22,7 @@ pub(in crate::ui::pages) fn before(ui: &Ui, state: &mut RewarpUiState, now: f64)
     let page = &mut state.pages.screenshots;
     page.starred = (state.pages.game_filter.clone(), state.browsing.sort == SortOrder::Oldest);
     page.look_for(page.only.clone(), query);
+    page.keep_shown();
 }
 
 /// The pictures, `below` the clips or alone. True when one was clicked.
@@ -31,8 +32,10 @@ pub(in crate::ui::pages) fn section(ui: &mut Ui, state: &mut RewarpUiState, belo
         return false;
     }
     let page = &mut state.pages.screenshots;
-    if !page.picked.is_empty() && page.large.is_none() && page.menu.is_none() && !ui.ctx().wants_keyboard_input() {
-        picked::keys(ui, page, &shots);
+    // Beside clips the keys are theirs until a screenshot is picked.
+    let has_keys = !below || !page.picked.is_empty();
+    if has_keys && page.large.is_none() && page.menu.is_none() && state.photo.is_none() && !ui.ctx().wants_keyboard_input() {
+        picked::keys(ui, page);
     }
     if below {
         ui.label(RichText::new(tr_ui("Screenshots")).font(text::title()).color(color::TEXT));

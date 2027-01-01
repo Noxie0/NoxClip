@@ -1,7 +1,7 @@
 //! The rules that tell a game from other windows, by title, class and program
 //! name. Nothing here asks Windows, so all of it can be tested.
 
-use crate::game_detector::known;
+use crate::game_detector::{apps, known};
 
 const MAX_NAME_CHARS: usize = 36;
 
@@ -25,6 +25,8 @@ fn kind_of(class: &str) -> Option<Kind> {
         "unrealwindow" | "unitywndclass" => Kind::Engine,
         "riotwindowclass" | "valve001" | "windowsclient" => Kind::Engine,
         "sdl_app" | "glfw30" | "lwjgl" | "cryengine" => Kind::Engine,
+        // GTA V and FiveM.
+        "grcwindow" => Kind::Engine,
         // Chrome and everything built on it, Firefox.
         "chrome_widgetwin_1" | "mozillawindowclass" => Kind::App,
         // Explorer, both consoles, the Task Manager.
@@ -114,6 +116,14 @@ pub(super) fn judge_look(
     Verdict::Game(Look { exe_name: class.to_owned(), display_name })
 }
 
+pub(super) fn is_ours(exe: &str) -> bool {
+    ["noxclip.exe", "rewarp.exe", crate::ipc::RECORDER_EXE].iter().any(|own| exe.eq_ignore_ascii_case(own))
+}
+
+pub(super) fn is_desktop(class: &str) -> bool {
+    kind_of(class) == Some(Kind::Desktop)
+}
+
 /// Settles a verdict with the program's file name, when it could be found.
 pub(super) fn judge_program(
     look: Verdict,
@@ -127,23 +137,19 @@ pub(super) fn judge_program(
         Verdict::Game(look) => Some(look),
     };
     let Some(exe) = exe else { return by_look };
-    let is_ours = ["noxclip.exe", "rewarp.exe", crate::ipc::RECORDER_EXE].iter().any(|own| exe.eq_ignore_ascii_case(own));
-    if is_ours || is_steam(exe) || is_browser(exe) || ignored.iter().any(|entry| entry_matches(entry, exe)) {
+    if is_ours(exe) || is_browser(exe) || ignored.iter().any(|entry| entry_matches(entry, exe)) {
         return None;
     }
     let program = |display_name| Look { exe_name: normalize_game_entry(exe), display_name };
     if custom.iter().any(|entry| entry_matches(entry, exe)) {
         return Some(program(readable_name(exe)));
     }
+    // Steam's windows look like a game's. One the user has added is one.
+    let is_added = |look: &Look| custom.iter().any(|entry| normalize_game_entry(entry) == look.exe_name);
+    let by_look = by_look.filter(|look| !apps::is_never_a_game(exe) || is_added(look));
     let roblox = is_roblox(exe)
         && !ignored.iter().any(|entry| entry.to_ascii_lowercase().contains("roblox"));
     by_look.or_else(|| roblox.then(|| program("Roblox".to_owned())))
-}
-
-/// Steam itself with its menus and small windows, not the games it starts.
-fn is_steam(exe: &str) -> bool {
-    let name = normalize_game_entry(exe).to_ascii_lowercase();
-    matches!(name.as_str(), "steam.exe" | "steamwebhelper.exe" | "gameoverlayui.exe" | "gameoverlayui64.exe")
 }
 
 fn is_roblox(exe: &str) -> bool {
@@ -168,6 +174,12 @@ pub(super) fn is_browser(exe: &str) -> bool {
 pub fn normalize_game_entry(raw: &str) -> String {
     let raw = raw.trim();
     raw.rsplit(['\\', '/']).next().unwrap_or(raw).trim().to_owned()
+}
+
+/// Whether a game has this name from us or from its program. Any other is the
+/// title of its window.
+pub fn is_our_name(name: &str, program: &str) -> bool {
+    known::is_name(name) || name == readable_name(program)
 }
 
 /// Makes a program's file name fit to show.
@@ -252,6 +264,8 @@ mod tests {
         assert_eq!(shown("Old Game", "SomethingElse", true).as_deref(), Some("Old Game"));
         assert_eq!(shown("Small Game", "sdl_APP", false).as_deref(), Some("Small Game"));
         assert_eq!(shown("Roblox", "ApplicationFrameWindow", false).as_deref(), Some("Roblox"));
+        assert_eq!(shown("FiveM® by Cfx.re - GTA V Roleplay", "grcWindow", false).as_deref(), Some("FiveM"));
+        assert_eq!(shown(r"D:\FiveM\server.cfg - Notepad++", "Notepad++", false), None);
         assert_eq!(shown("Notes", "Notepad", false), None);
         assert_eq!(shown("Minecraft Wiki - Brave", "Chrome_WidgetWin_1", true), None);
         assert_eq!(shown("NoxClip", "x", true), None);
@@ -320,6 +334,30 @@ mod tests {
         assert_eq!(custom.display_name, "My Tool");
         assert_eq!(custom.exe_name, "My_Tool-Win64.exe");
         assert_eq!(decide(&Verdict::No, Some("other.exe"), &["my_tool"], &[]), None);
+    }
+
+    #[test]
+    fn the_windows_of_steam_are_no_games() {
+        const STEAM: Option<&str> = Some("SteamWebHelper.exe");
+        for (title, fullscreen) in [("Sign in to Steam", false), ("Friends List", false), ("Steam Big Picture Mode", true)] {
+            let look = judge_look(title, "SDL_app", fullscreen, &[], &[]);
+            assert!(matches!(look, Verdict::Game(_)), "{title}");
+            assert_eq!(judge_program(look.clone(), STEAM, &[], &[]), None, "{title}");
+            assert!(judge_program(look, Some("hollow_knight.exe"), &[], &[]).is_some());
+        }
+        // Unless the user says so, by the program or by the title.
+        for added in ["steamwebhelper.exe", "Big Picture"] {
+            let added = list(&[added]);
+            let look = judge_look("Steam Big Picture Mode", "SDL_app", true, &added, &[]);
+            assert!(judge_program(look, STEAM, &added, &[]).is_some(), "{added:?}");
+        }
+    }
+
+    #[test]
+    fn the_snipping_tool_is_no_game_in_any_language() {
+        let look = judge_look("Overlay d'outil Capture", "Windows.UI.Input", true, &[], &[]);
+        assert!(matches!(look, Verdict::Game(_)));
+        assert_eq!(judge_program(look, Some("SnippingTool.exe"), &[], &[]), None);
     }
 
     #[test]

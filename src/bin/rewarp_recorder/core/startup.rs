@@ -6,7 +6,7 @@ use std::fs;
 use rewarp::audio::{enumerate_input_devices, enumerate_output_devices, full_name, set_sounds};
 use rewarp::capture::detect_hardware;
 use rewarp::config::AppConfig;
-use rewarp::library::ClipLibrary;
+use rewarp::library::{rights::when_free, ClipLibrary};
 use rewarp::{audio::gate, log, report};
 
 use super::{DaemonCore, DESKTOP};
@@ -34,17 +34,29 @@ impl DaemonCore {
         complete_name(&mut config.sound.mic.device, &inputs);
 
         let on_desktop = config.replay.desktop;
-        config.replay.on |= config.replay.desktop;
+        config.replay.begin();
 
         let mut core = Self::assemble(data_dir, config, hardware, opened.library);
         core.manual_source = on_desktop.then(|| DESKTOP.to_owned());
-        core.library_was_lost = opened.lost;
+        // In memory it is only out of reach: a backup would undo newer changes.
+        core.library_was_lost = opened.lost && !opened.in_memory;
         core.library_in_memory = opened.in_memory;
         core.set_sounds(outputs, inputs, Vec::new());
         for notice in AppConfig::take_last_load_warning().into_iter().chain(opened.notice) {
             core.push_event(notice);
         }
         core
+    }
+
+    /// Only what a screenshot needs. Leaves the clip list and devices alone.
+    pub(crate) fn for_screenshots() -> Result<Self, String> {
+        let data_dir = AppConfig::app_data_dir();
+        let config = AppConfig::load_from_dir(&data_dir);
+        set_sounds(&config);
+        let library = ClipLibrary::open(Path::new(":memory:"))?;
+        let mut core = Self::assemble(data_dir, config, Default::default(), library);
+        core.library_in_memory = true;
+        Ok(core)
     }
 
     /// A state for tests, with everything in `dir`.
@@ -88,6 +100,36 @@ struct Opened {
     notice: Option<String>,
 }
 
+/// Gives a database another name, with what waits to be written into it.
+/// Replaces the one that has it. After an error it is where it was.
+fn rename_database(from: &Path, to: &Path) -> std::io::Result<()> {
+    let beside = |database: &Path, ending: &str| {
+        let mut name = database.as_os_str().to_owned();
+        name.push(ending);
+        std::path::PathBuf::from(name)
+    };
+    let was_there = |done: std::io::Result<()>| match done {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        done => done.map(|()| true),
+    };
+    let (waits, place, aside) = (beside(from, "-wal"), beside(to, "-wal"), beside(to, "-wal.old"));
+    // That of the other database would be written into this one. It belongs to
+    // the one that is replaced, so it stays until that has happened.
+    let had = was_there(fs::rename(&place, &aside))?;
+    // Before the database, because without it the newest changes would be lost.
+    let mut free = true;
+    let done = was_there(fs::rename(&waits, &place)).and_then(|moved| {
+        fs::rename(from, to).inspect_err(|_| free = !moved || when_free(|| fs::rename(&place, &waits)).is_ok())
+    });
+    if had && done.is_ok() {
+        let _ = when_free(|| fs::remove_file(&aside));
+    } else if had && free {
+        // Not over changes that could not go back.
+        let _ = when_free(|| fs::rename(&aside, &place));
+    }
+    done
+}
+
 /// Opens the clip list. A damaged one is put aside, and if there is no way to
 /// have one on disk it is kept in memory, so that recording still works.
 fn open_library(data_dir: &Path) -> Opened {
@@ -103,9 +145,15 @@ fn open_library(data_dir: &Path) -> Opened {
 
     let backup = data_dir.join("clips.db.corrupt");
     // Renaming replaces an older backup.
-    let retried = fs::rename(&path, &backup)
-        .map_err(|_| first_error)
-        .and_then(|()| ClipLibrary::open(&path));
+    let retried = rename_database(&path, &backup).map_err(|_| first_error).and_then(|()| {
+        ClipLibrary::open(&path).inspect_err(|e| {
+            // Not the old one's fault then, for example a full drive.
+            log::error("library", &format!("a new clips.db cannot be opened either, so the old one stays: {e}"));
+            if let Err(e) = rename_database(&backup, &path) {
+                log::error("library", &format!("the old clips.db is still clips.db.corrupt: {e}"));
+            }
+        })
+    });
     match retried {
         Ok(library) => Opened {
             library,
@@ -122,7 +170,7 @@ fn open_library(data_dir: &Path) -> Opened {
             lost: true,
             in_memory: true,
             notice: Some(format!(
-                "clips.db could not be opened on disk ({e}); using temporary in-memory library."
+                "Your clip list could not be opened, so changes to it are lost when NoxClip closes ({e})"
             )),
         },
     }
@@ -151,6 +199,61 @@ mod tests {
         fs::write(&blocked, "").unwrap();
         let opened = open_library(&blocked);
         assert!(opened.in_memory && opened.lost && opened.notice.is_some());
+    }
+
+    #[test]
+    fn a_library_that_cannot_be_opened_now_is_kept() {
+        let dir = TestDir::new();
+        let file = |name: &str| dir.path().join(name);
+        drop(ClipLibrary::open(&file("clips.db")).unwrap());
+        let healthy = fs::read(file("clips.db")).unwrap();
+        // Like a drive without room for the files beside it.
+        fs::create_dir(file("clips.db-shm")).unwrap();
+        for _ in 0..2 {
+            let opened = open_library(dir.path());
+            assert!(opened.in_memory && opened.notice.is_some());
+            assert!(fs::read(file("clips.db")).unwrap() == healthy, "it is still there");
+        }
+        fs::remove_dir(file("clips.db-shm")).unwrap();
+        assert!(!open_library(dir.path()).lost);
+    }
+
+    #[test]
+    fn what_waits_goes_with_its_database() {
+        let dir = TestDir::new();
+        let file = |name: &str| dir.path().join(name);
+        for (name, text) in [("a", "a"), ("a-wal", "waits"), ("b", "old"), ("b-wal", "old")] {
+            fs::write(file(name), text).unwrap();
+        }
+        rename_database(&file("a"), &file("b")).unwrap();
+        assert_eq!(fs::read_to_string(file("b")).unwrap(), "a");
+        assert_eq!(fs::read_to_string(file("b-wal")).unwrap(), "waits");
+        assert!(!file("a").exists() && !file("a-wal").exists());
+        // An old one never stays with another database.
+        fs::write(file("c"), "c").unwrap();
+        rename_database(&file("c"), &file("b")).unwrap();
+        assert!(!file("b-wal").exists());
+    }
+
+    #[test]
+    fn a_database_that_cannot_take_what_waits_stays() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = TestDir::new();
+        let file = |name: &str| dir.path().join(name);
+        let read = |name: &str| fs::read_to_string(file(name)).unwrap();
+        let all = [("a", "a"), ("a-wal", "waits"), ("b", "old"), ("b-wal", "waits for old")];
+        for (name, text) in all {
+            fs::write(file(name), text).unwrap();
+        }
+        for (open, _) in all {
+            let held = fs::OpenOptions::new().read(true).share_mode(1).open(file(open)).unwrap();
+            assert!(rename_database(&file("a"), &file("b")).is_err(), "{open} is open somewhere");
+            drop(held);
+            assert_eq!(all.map(|(name, _)| read(name)), all.map(|(_, text)| text), "nothing was changed");
+        }
+        rename_database(&file("a"), &file("b")).unwrap();
+        assert_eq!((read("b"), read("b-wal")), ("a".into(), "waits".into()));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]

@@ -1,8 +1,9 @@
-//! Picture settings: size, frame rate, codec, encoder and file type.
+//! Picture settings: size, codec, encoder and file type.
 //!
 //! Variant names are what the settings file holds. Renaming one needs an alias.
 
 use super::choices::choices;
+use super::FrameRate;
 
 choices! {
     /// Picture size of a recording.
@@ -63,26 +64,6 @@ fn encodable((width, height): (u32, u32)) -> (u32, u32) {
 
 pub(super) fn pixels((width, height): (u32, u32)) -> u64 {
     u64::from(width) * u64::from(height)
-}
-
-choices! {
-    /// Frames per second of a recording.
-    FrameRate {
-        Fps30 = "30 fps",
-        Fps60 = "60 fps",
-        Fps120 = "120 fps",
-    }
-}
-
-impl FrameRate {
-    pub fn as_u32(self) -> u32 {
-        [30, 60, 120][self as usize]
-    }
-
-    /// For places where the frame rate follows a resolution.
-    pub fn compact_label(self) -> &'static str {
-        ["30fps", "60fps", "120fps"][self as usize]
-    }
 }
 
 /// Pixels per second the encoder has to get through.
@@ -155,18 +136,17 @@ pub const MBPS_RANGE: std::ops::RangeInclusive<u32> = 5..=150;
 /// The bitrate in Mbit/s that looks good in fast games. More than the sites ask
 /// for, as a graphics card encodes while the game runs.
 pub fn recommended_mbps(resolution: Resolution, fps: FrameRate) -> u32 {
-    let row = match resolution {
-        Resolution::P720 => [15, 20, 30],
-        Resolution::P1080 => [20, 30, 45],
+    // At 30, 60 and 120 fps.
+    let [slow, usual, fast]: [f32; 3] = match resolution {
+        Resolution::P720 => [15.0, 20.0, 30.0],
+        Resolution::P1080 => [20.0, 30.0, 45.0],
         // The screen may be larger or smaller than this.
-        Resolution::P1440 | Resolution::Native => [35, 50, 75],
-        Resolution::K4 => [50, 80, 120],
+        Resolution::P1440 | Resolution::Native => [35.0, 50.0, 75.0],
+        Resolution::K4 => [50.0, 80.0, 120.0],
     };
-    match fps {
-        FrameRate::Fps30 => row[0],
-        FrameRate::Fps60 => row[1],
-        FrameRate::Fps120 => row[2],
-    }
+    let mbps = usual * fps.grown(slow / usual, fast / usual);
+    // In steps of five, like those.
+    ((mbps / 5.0).round() as u32 * 5).clamp(*MBPS_RANGE.start(), *MBPS_RANGE.end())
 }
 
 /// And the maximum that goes with it, for VBR.
@@ -299,6 +279,10 @@ mod tests {
             let mbps = FrameRate::ALL.map(|fps| recommended_mbps(resolution, fps));
             assert!(mbps[0] < mbps[1] && mbps[1] < mbps[2] && MBPS_RANGE.contains(&mbps[2]));
         }
+        assert_eq!(FrameRate::ALL.map(|fps| recommended_mbps(Resolution::P1440, fps)), [35, 50, 75]);
+        let own = [15, 60, 90, 144, 180, 240].map(|fps| recommended_mbps(Resolution::P1080, FrameRate::Custom(fps)));
+        assert_eq!(own, [15, 30, 40, 50, 55, 70]);
+        assert_eq!(recommended_mbps(Resolution::K4, FrameRate::Custom(240)), 150);
     }
 
     #[test]

@@ -29,7 +29,7 @@ pub(super) fn render_trim_replace_confirm(state: &mut RewarpUiState, f: &ViewerF
 /// Asks before closing with unsaved trim or audio edits.
 pub(super) fn render_discard_prompt(state: &mut RewarpUiState, f: &ViewerFrame) {
     let ctx = f.ctx;
-    if state.viewer.ask_discard {
+    if let Some(leaving) = state.viewer.ask_discard {
         let outcome = rewarp::ui_kit::ConfirmDialog::new(
             "clip_edit_discard",
             &tr_ui("Discard your edits?"),
@@ -41,14 +41,16 @@ pub(super) fn render_discard_prompt(state: &mut RewarpUiState, f: &ViewerFrame) 
         .show(ctx);
         match outcome {
             rewarp::ui_kit::DialogOutcome::Confirmed => {
-                state.viewer.ask_discard = false;
-                // "Next clip" was what started this: go there instead of closing.
-                let next = state.viewer.open_next.take();
-                if !next.is_some_and(|id| open_other_clip(ctx, state, id, f.now_secs)) {
+                state.viewer.ask_discard = None;
+                let gone_on = matches!(leaving, Leaving::ForClip(id) if open_other_clip(ctx, state, id, f.now_secs));
+                if !gone_on {
                     state.close_clip_modal();
                 }
+                if leaving == Leaving::Window {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
-            rewarp::ui_kit::DialogOutcome::Cancelled => state.viewer.ask_discard = false,
+            rewarp::ui_kit::DialogOutcome::Cancelled => state.viewer.ask_discard = None,
             rewarp::ui_kit::DialogOutcome::Open | rewarp::ui_kit::DialogOutcome::Other => {}
         }
     }

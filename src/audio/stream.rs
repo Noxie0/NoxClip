@@ -1,7 +1,9 @@
 //! One sound being recorded: everything on a device, one program, or a
 //! microphone. Windows converts all of them to 48 kHz.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::Instant;
 
 use windows::core::Result;
 use windows::Win32::Foundation::E_FAIL;
@@ -81,8 +83,10 @@ impl SoundStream {
         let open = move || unsafe {
             Opened::start(activate_program(pid, only)?, 2, AUDCLNT_STREAMFLAGS_LOOPBACK, true)
         };
-        let what = format!("program {pid} only={only}");
-        let stream = Self::listen(&what, &what, None, open)?;
+        let id = format!("program {pid} only={only}");
+        let name = crate::game_detector::resolve_pid_exe_name(pid).unwrap_or_else(|| "a program that is gone".to_owned());
+        let what = if only { name } else { format!("everything but {name}") };
+        let stream = Self::listen(&what, &id, None, open)?;
         Some(Self { program: pid, only, ..stream })
     }
 
@@ -132,7 +136,8 @@ impl SoundStream {
         self.lost |= !self.listener.fetch(&mut self.came);
         // A device with nothing to play has pauses, not gaps.
         if self.came.dropped && (self.program != 0 || self.sides.is_some()) {
-            skipped("Windows dropped sound before it was read");
+            let what = if self.sides.is_some() { "microphone" } else if self.only { "one program" } else { "everything but a program" };
+            skipped(what, "Windows dropped it before it was read");
         }
         self.heard = self.heard || self.came.samples.iter().any(|v| v.abs() > QUIETEST);
     }
@@ -155,28 +160,36 @@ unsafe fn open_microphone(id: &str) -> Result<Opened> {
 }
 
 /// Sound that went missing, in the log so a report shows it. At most one line
-/// in ten seconds, with how often it happened.
-pub(super) fn skipped(why: &str) {
-    static SEEN: Mutex<(Option<std::time::Instant>, u32)> = Mutex::new((None, 0));
+/// in ten seconds, with how often it happened since the last one.
+pub(super) fn skipped(what: &str, why: &str) {
+    static SEEN: Mutex<(Option<Instant>, u32)> = Mutex::new((None, 0));
     let Ok(mut seen) = SEEN.try_lock() else { return };
     seen.1 += 1;
-    if seen.0.is_none_or(|t| t.elapsed().as_secs() >= 10) {
-        crate::log::warn("sound", &format!("sound skipped {}x: {why}", seen.1));
-        *seen = (Some(std::time::Instant::now()), 0);
+    let secs = seen.0.map(|t| t.elapsed().as_secs());
+    if secs.is_none_or(|secs| secs >= 10) {
+        let time = secs.map_or_else(String::new, |secs| format!(" in {secs} s"));
+        crate::log::warn("sound", &format!("sound skipped {}x{time}: {what}, {why}", seen.1));
+        *seen = (Some(Instant::now()), 0);
     }
 }
 
 fn logged(what: &str, listener: Result<Listener>) -> Option<Listener> {
-    static LAST: Mutex<String> = Mutex::new(String::new());
+    /// The last line about each source, while there are not too many.
+    static LAST: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+    const MOST: usize = 64;
     let line = match &listener {
         Ok(_) => format!("recording {what}"),
         Err(e) => format!("{what} could not be recorded: {e}"),
     };
     // It is tried again every few seconds; once in the log is enough.
     if let Ok(mut last) = LAST.lock() {
-        if *last != line {
+        let last = last.get_or_insert_with(HashMap::new);
+        if last.get(what) != Some(&line) {
             crate::log::info("sound", &line);
-            *last = line;
+            if last.len() >= MOST {
+                last.clear();
+            }
+            last.insert(what.to_owned(), line);
         }
     }
     listener.ok()

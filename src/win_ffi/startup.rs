@@ -1,7 +1,8 @@
 //! Starting with Windows: the usual entry for this user, which Windows shows
 //! under Settings > Apps > Startup and in the Task Manager. It needs no admin
 //! rights, and neither does the recorder. The switch in the settings makes and
-//! removes it, and so does Setup.
+//! removes it, and so does Setup. The package from the Microsoft Store has an
+//! entry of its own kind, see `store`.
 
 use std::path::Path;
 use std::time::Duration;
@@ -12,6 +13,7 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use super::{reg_delete_value, reg_first_byte, reg_set_string, reg_string, tasks, to_wide_null};
+use crate::store;
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Where Windows notes what is on and off in its own list.
@@ -51,6 +53,14 @@ fn has_entry(recorder: &Path) -> bool {
 
 /// Looks at the drive, so not for every frame.
 pub fn is_start_with_windows_enabled(recorder: &Path) -> bool {
+    if store::is_store_app() {
+        return store::starts_with_windows();
+    }
+    entry_is_on(recorder)
+}
+
+/// Also for the website version, asked by the one from the Store.
+pub(crate) fn entry_is_on(recorder: &Path) -> bool {
     enabled(has_entry(recorder), mark())
 }
 
@@ -66,6 +76,9 @@ fn is_being_developed(exe: &Path) -> bool {
 
 /// Change only our Run entry. Windows keeps its own approval decision.
 pub fn set_start_with_windows(on: bool, recorder: &Path) -> Result<(), String> {
+    if store::is_store_app() {
+        return store::start_with_windows(on);
+    }
     if is_being_developed(recorder) {
         return Ok(());
     }

@@ -132,6 +132,17 @@ impl Drop for TestCore {
     }
 }
 
+/// Puts pictures into the recording that is on.
+pub(crate) fn record_secs(core: &TestCore, height: u32, from_secs: i64, secs: i64) {
+    let c = core.hold();
+    let sink = hold(&c.packet_sink);
+    let spooler = sink.recording_spooler.as_ref().unwrap();
+    spooler.begin_stream(format(height));
+    for picture in video(from_secs * TICKS_PER_SEC, secs) {
+        spooler.push(picture);
+    }
+}
+
 pub(crate) fn game(hwnd: isize, name: &str) -> DetectedGame {
     DetectedGame { hwnd, exe_name: format!("{name}.exe"), display_name: name.into() }
 }

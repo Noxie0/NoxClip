@@ -1,8 +1,6 @@
 //! The names of what is installed, to suggest one while a game is typed.
 
-use std::path::{Path, PathBuf};
-
-use super::{installed, normalize_game_name, steam};
+use super::{epic, installed, normalize_game_name, steam};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledName {
@@ -25,7 +23,7 @@ const NOT_MEANT: [&str; 13] = [
 /// Everything installed, games first, by name. Reads the disk and the registry,
 /// so never call it from the UI thread.
 pub fn installed_names() -> Vec<InstalledName> {
-    let games = steam::names().into_iter().chain(epic_names(&epic_folder()));
+    let games = steam::names().into_iter().chain(epic::names());
     in_order(games, installed::names())
 }
 
@@ -94,31 +92,8 @@ fn initials(name: &str) -> String {
     words(name).filter_map(|word| word.chars().next()).flat_map(char::to_lowercase).collect()
 }
 
-// ---- Epic Games ----
-
-fn epic_folder() -> PathBuf {
-    let data = std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into());
-    Path::new(&data).join(r"Epic\EpicGamesLauncher\Data\Manifests")
-}
-
-/// Epic keeps a small file about each thing it installed.
-fn epic_names(folder: &Path) -> Vec<String> {
-    let files = folder.read_dir().into_iter().flatten().flatten().map(|entry| entry.path());
-    files
-        .filter(|file| file.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("item")))
-        .filter_map(|file| epic_name(&std::fs::read(file).ok()?))
-        .collect()
-}
-
-fn epic_name(manifest: &[u8]) -> Option<String> {
-    let manifest: serde_json::Value = serde_json::from_slice(manifest).ok()?;
-    let is_game = manifest["AppCategories"].as_array()?.iter().any(|kind| kind == "games");
-    is_game.then(|| manifest["DisplayName"].as_str().map(str::to_owned))?
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::tests::Folder;
     use super::*;
 
     fn list() -> Vec<InstalledName> {
@@ -159,17 +134,5 @@ mod tests {
         assert_eq!(suggested("cord"), ["Discord"]);
         assert!(suggested("zzz").is_empty() && suggested("--").is_empty());
         assert_eq!(suggest(&list(), "", 2).len(), 2);
-    }
-
-    #[test]
-    fn epic_games_are_read_and_its_other_things_are_not() {
-        let folder = Folder::new("epic");
-        let write = |file: &str, text: &str| std::fs::write(folder.0.join(file), text).unwrap();
-        write("a.item", r#"{"DisplayName":"Fortnite","AppCategories":["public","games","applications"]}"#);
-        write("b.item", r#"{"DisplayName":"Unreal Engine","AppCategories":["engines"]}"#);
-        write("c.item", "broken");
-        write("d.txt", r#"{"DisplayName":"No","AppCategories":["games"]}"#);
-        assert_eq!(epic_names(&folder.0), ["Fortnite"]);
-        assert!(epic_names(&folder.0.join("missing")).is_empty());
     }
 }

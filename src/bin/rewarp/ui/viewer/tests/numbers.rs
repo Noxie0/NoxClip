@@ -10,7 +10,7 @@ fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
 }
 
 fn places(w: f32, h: f32, clip: (f32, f32), trashed: bool) -> Places {
-    Places::new(rect(0.0, 0.0, w, h), Vec2::new(clip.0, clip.1), 1.0, trashed, 1.6)
+    Places::new(rect(0.0, 60.0, w, h), Vec2::new(clip.0, clip.1), 1.0, trashed, 1.6)
 }
 
 #[test]
@@ -19,17 +19,14 @@ fn a_full_hd_clip_in_the_usual_window() {
     assert_eq!(p.dock, rect(0.0, 634.0, 1280.0, 800.0));
     assert_eq!(p.trim, Some(rect(24.0, 648.0, 1256.0, 740.0)));
     assert_eq!(p.row, rect(24.0, 752.0, 1256.0, 786.0));
-    assert_eq!(p.video, rect(144.0, 64.0, 1136.0, 622.0));
-    assert_eq!(p.header, rect(144.0, 12.0, 1136.0, 64.0));
+    assert_eq!(p.video, rect(151.0, 72.0, 1129.0, 622.0));
 }
 
 #[test]
 fn a_small_clip_is_not_blown_up() {
     let p = places(1280.0, 800.0, (320.0, 180.0), false);
     assert_eq!(p.video.size(), Vec2::new(512.0, 288.0));
-    assert_eq!(p.header.width(), 520.0);
-    assert_eq!(p.header.bottom(), p.video.top());
-    assert_eq!(p.header.center().x, 640.0);
+    assert_eq!(p.video.center(), Pos2::new(640.0, 347.0));
 }
 
 #[test]
@@ -43,15 +40,15 @@ fn small_windows_and_upright_clips_stay_in_place() {
     for (w, h) in [(820.0, 540.0), (820.0, 1400.0), (2560.0, 540.0)] {
         for clip in [(1920.0, 1080.0), (1080.0, 1920.0), (1080.0, 1080.0), (5120.0, 1440.0)] {
             let p = places(w, h, clip, false);
-            assert!(p.header.top() >= 12.0 && p.video.bottom() <= p.dock.top() - 11.5, "{w}x{h} {clip:?}: {p:?}");
-            assert!(p.video.left() >= 51.5 && p.header.width() >= p.video.width(), "{w}x{h} {clip:?}: {p:?}");
+            assert!(p.video.top() >= 72.0 && p.video.bottom() <= p.dock.top() - 11.5, "{w}x{h} {clip:?}: {p:?}");
+            assert!(p.video.left() >= 51.5, "{w}x{h} {clip:?}: {p:?}");
             let shape = p.video.width() / p.video.height();
             assert!((shape / (clip.0 / clip.1) - 1.0).abs() < 0.01, "{clip:?} became {shape}");
         }
     }
     // Smaller than the app allows: nothing turns inside out.
     let p = places(200.0, 100.0, (1920.0, 1080.0), false);
-    assert!(p.video.is_positive() && p.header.is_positive() && p.header.top() == 12.0);
+    assert!(p.video.is_positive() && p.video.top() == 72.0);
 }
 
 #[test]
@@ -107,9 +104,9 @@ fn sizes_and_speeds_read_well() {
 fn details_leave_out_an_unknown_frame_rate() {
     let mut c = clip(1);
     let now = c.made_at + 19 * 3600;
-    assert_eq!(header::details_text(&c, now), "Valorant  ·  19h ago  ·  1080p 60fps  ·  41.7 MB");
+    assert_eq!(bar::details_text(&c, now), "Valorant  ·  19h ago  ·  1080p 60fps  ·  41.7 MB");
     c.fps = 0;
-    assert_eq!(header::details_text(&c, now), "Valorant  ·  19h ago  ·  1080p  ·  41.7 MB");
+    assert_eq!(bar::details_text(&c, now), "Valorant  ·  19h ago  ·  1080p  ·  41.7 MB");
 }
 
 #[test]

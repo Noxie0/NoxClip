@@ -141,12 +141,12 @@ choices! {
 }
 
 choices! {
-    /// How the bar looks while a screenshot is taken.
+    /// How the snipping tool looks: the bar while a screenshot is taken, and the window.
     SnipBar {
-        /// A button for everything.
-        Full = "Full",
-        /// What belongs together is in a menu.
-        Small = "Compact",
+        /// A button with a word for everything.
+        Full = "Default",
+        /// In the bar, what belongs together is in a menu. The window has icons only.
+        Small = "Minimal",
     }
 }
 

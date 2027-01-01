@@ -16,13 +16,25 @@ use super::{NavTab, SettingsCategory, SortOrder, UpdateStatus};
 /// How things stand between the window and the recorder.
 #[derive(Default)]
 pub struct Link {
+    /// It answered the last time.
     pub up: bool,
     /// It has answered at least once.
     pub answered: bool,
+    /// Since when it does not answer any more.
+    pub silent_since: Option<f64>,
+    /// It is silent for longer than a busy PC explains.
+    pub lost: bool,
     pub waiting_since: Option<f64>,
     /// Settings that are sent when the user stops changing them.
     pub unsent: Option<AppConfig>,
     pub send_at: f64,
+}
+
+impl Link {
+    /// The recorder is there. One late answer does not change that.
+    pub fn works(&self) -> bool {
+        self.answered && !self.lost
+    }
 }
 
 /// The page that is open, and what is searched for there.
@@ -42,8 +54,8 @@ impl Default for Browsing {
 #[derive(Default)]
 pub struct Marked {
     pub ids: Vec<i64>,
-    /// Where a range with Shift starts: a place in the list.
-    pub anchor: Option<usize>,
+    /// The clip where a range with Shift starts.
+    pub anchor: Option<i64>,
 }
 
 impl Marked {
@@ -57,13 +69,46 @@ impl Marked {
     }
 
     /// Marks a clip or takes the mark away.
-    pub fn flip(&mut self, id: i64, place: usize) {
+    pub fn flip(&mut self, id: i64) {
         let before = self.ids.len();
         self.ids.retain(|&other| other != id);
         if self.ids.len() == before {
             self.ids.push(id);
         }
-        self.anchor = Some(place);
+        self.anchor = Some(id);
+    }
+
+    /// Lets go of all but those the page shows: what is marked but cannot be
+    /// seen would be deleted unseen.
+    pub fn keep_only(&mut self, shown: impl Iterator<Item = i64>) {
+        if self.ids.is_empty() && self.anchor.is_none() {
+            return;
+        }
+        let shown: std::collections::HashSet<i64> = shown.collect();
+        self.ids.retain(|id| shown.contains(id));
+        self.anchor = self.anchor.filter(|id| shown.contains(id));
+    }
+}
+
+/// Work of the window that ends with it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Unfinished {
+    /// Clips are copied into a folder.
+    pub export: bool,
+    pub compress: bool,
+    /// An edited clip is made for the clipboard.
+    pub copy: bool,
+    pub upload: bool,
+}
+
+impl Unfinished {
+    pub fn is_any(self) -> bool {
+        self != Self::default()
+    }
+
+    /// An upload goes on the next time, the others would be lost.
+    pub fn would_be_lost(self) -> bool {
+        self.export || self.compress || self.copy
     }
 }
 
@@ -80,6 +125,8 @@ pub struct Frame {
     pub cover: crate::ui::Cover,
     /// Explains that a recording goes on without the window.
     pub close_notice: bool,
+    /// It asks about the work this would break off instead.
+    pub asks_about_work: bool,
     pub may_close: bool,
     pub close_now: bool,
     /// "Quit Rewarp" was chosen in the tray.
@@ -109,10 +156,17 @@ pub struct Viewer {
     pub scrub: crate::ui::ScrubView,
     pub swap: Option<crate::ui::ClipSwap>,
     pub compress_open: bool,
-    /// Asks whether unsaved changes may go.
-    pub ask_discard: bool,
-    /// The clip to open once they are gone.
-    pub open_next: Option<i64>,
+    /// Asks whether unsaved changes may go, because of this.
+    pub ask_discard: Option<Leaving>,
+}
+
+/// What was wanted while the open clip has unsaved changes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Leaving {
+    Clip,
+    /// For this clip.
+    ForClip(i64),
+    Window,
 }
 
 /// The part of the clip to keep, in seconds.

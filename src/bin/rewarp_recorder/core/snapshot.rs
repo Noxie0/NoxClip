@@ -1,5 +1,6 @@
 //! The recorder's state as the window sees it.
 
+use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use rewarp::ipc::{AboutRecorder, BenchmarkState, CaptureState, LibraryState, News, RecorderState, RecordingState, SoundState};
@@ -38,6 +39,7 @@ impl DaemonCore {
                 source: self.manual_source.clone(),
                 preferred: self.preferred_game.clone(),
                 games: self.running_games.clone(),
+                playing: self.active_game.is_some(),
                 held_bytes: self.ring_buffer_bytes.load(Ordering::Relaxed) as usize,
             },
             recording: self.recording_state(),
@@ -94,14 +96,15 @@ impl DaemonCore {
         });
         match lists {
             Ok((active, deleted)) => {
-                self.disk_usage_bytes = active.iter().map(|clip| clip.bytes).sum();
+                let root = Path::new(&self.config.library.folder);
+                self.disk_usage_bytes = rewarp::library::counted_bytes(root, active.iter().chain(&deleted));
                 self.clips = active;
                 self.trashed_clips = deleted;
                 self.clips_rev += 1;
                 self.clips_dirty = false;
             }
             // Still marked as changed, so the next snapshot tries again.
-            Err(e) => log::warn("library", &format!("the clip list cannot be read: {e}")),
+            Err(e) => log::warn_once("library", &format!("the clip list cannot be read: {e}")),
         }
     }
 }
@@ -131,6 +134,20 @@ mod tests {
         assert!(!changed.library.omitted);
     }
 
+    /// Its file is still there, and the limit counts it.
+    #[test]
+    fn a_clip_in_the_trash_still_takes_room() {
+        let core = TestCore::new();
+        let id = core.add_clip("a", 7);
+        core.add_clip("b", 5);
+        let mut c = core.hold();
+        assert_eq!(c.snapshot().library.used_bytes, 12);
+        c.library.soft_delete_clip(id, 1).unwrap();
+        c.clips_dirty = true;
+        let after = c.snapshot().library;
+        assert_eq!((after.clips.len(), after.used_bytes), (1, 12));
+    }
+
     #[test]
     fn the_game_is_hidden_while_the_desktop_is_recorded() {
         let core = TestCore::new();
@@ -138,7 +155,12 @@ mod tests {
         c.track_game(&game(1, "Quake"));
         assert_eq!(c.snapshot().capture.game.as_deref(), Some("Quake"));
         c.manual_source = Some("Desktop".into());
-        assert_eq!(c.snapshot().capture.game, None);
+        let capture = c.snapshot().capture;
+        assert_eq!((capture.game, capture.playing), (None, true));
+        c.forget_game();
+        // Only a window that looks like one.
+        c.running_games = vec!["Friends List".into()];
+        assert!(!c.snapshot().capture.playing);
     }
 
     #[test]

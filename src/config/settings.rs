@@ -49,6 +49,7 @@ group! {
         sharing: SharingSettings = SharingSettings::default(),
         screenshots: ScreenshotSettings = ScreenshotSettings::default(),
         overlay: OverlaySettings = OverlaySettings::default(),
+        cloud: CloudSettings = CloudSettings::default(),
         app: AppSettings = AppSettings::default(),
         limits: LimitSettings = LimitSettings::default(),
         window: WindowSettings = WindowSettings::default(),
@@ -88,6 +89,13 @@ group! {
     /// When something is recorded, and how much of it is kept.
     ReplaySettings {
         on: bool = true,
+        /// Switched off by hand, so it stays off after the next start, too.
+        /// Before 2.6.0 this was not noted and the desktop switched it on.
+        kept_off: bool = false,
+        /// Says so when a game starts while the replay is off.
+        remind: bool = true,
+        /// Says so when the hotkey turns the replay on or off.
+        say_switched: bool = true,
         length: ClipLength = ClipLength::Sec30,
         /// Seconds kept after the key press.
         after_secs: u32 = 0,
@@ -269,6 +277,31 @@ group! {
         mb: u32 = 20,
         height: u32 = 0,
         fps: u32 = 0,
+    }
+}
+
+group! {
+    /// The user's own cloud storage. Its secret key is not here, see
+    /// `cloud::secret`.
+    CloudSettings {
+        address: String = String::new(),
+        /// The storage said so. Empty = goes by the address.
+        region: String = String::new(),
+        /// Empty = no storage is connected.
+        bucket: String = String::new(),
+        key_id: String = String::new(),
+        /// In the bucket.
+        folder: String = "NoxClip".to_owned(),
+        /// Where everybody can open its files, if anywhere.
+        public_address: String = String::new(),
+        /// Clips from this moment on go there by themselves. 0 = none.
+        new_clips_from: i64 = 0,
+    }
+}
+
+impl CloudSettings {
+    pub fn is_connected(&self) -> bool {
+        !self.bucket.is_empty()
     }
 }
 

@@ -41,20 +41,24 @@ fn plain(core: &mut DaemonCore) -> Answer {
     done(core, None::<String>)
 }
 
+/// Something the user asked for was done.
 fn say(core: &mut DaemonCore, message: &str) -> Answer {
+    rewarp::log::info("request", message);
     done(core, message.to_owned())
 }
 
 /// Plays the stop sound for a recording that was taken out, and saves it.
-pub(super) fn finish_recording(core: &Core, spooler: Option<RecordingSpooler>) {
-    if let Some(spooler) = spooler {
+pub(super) fn finish_recording(core: &Core, recording: Option<Stopped>) {
+    if let Some(recording) = recording {
         play(Chime::RecordStop);
-        finish_in_background(core, spooler);
+        finish_in_background(core, recording);
     }
 }
 
 pub(super) fn handle_ipc_request(request: Request, core: &Core) -> Reply {
-    answer(request, core).unwrap_or_else(Reply::err)
+    // The window writes down only the first words of what it shows.
+    let answer = answer(request, core).inspect_err(|why| rewarp::log::warn("request", &format!("not done: {why}")));
+    answer.unwrap_or_else(Reply::err)
 }
 
 fn answer(request: Request, core: &Core) -> Answer {
@@ -101,6 +105,10 @@ fn answer(request: Request, core: &Core) -> Answer {
                 None => c.end_benchmark(),
             }
             plain(&mut c)
+        }
+        Request::SnippingTool => {
+            snip::open_tool(core);
+            plain(&mut hold(core))
         }
         Request::Settings(config) => settings::update(core, config),
         Request::Window(window) => {
@@ -152,6 +160,8 @@ fn answer(request: Request, core: &Core) -> Answer {
             let mut c = hold(core);
             c.library.undo_delete_clip(id)?;
             c.forget_undo(|deleted| deleted == id);
+            // Files in the Trash are left alone, so it may not be up to date.
+            c.tag_later(id);
             c.clips_dirty = true;
             say(&mut c, "Clip restored")
         }
@@ -287,8 +297,9 @@ pub(super) fn post_to_tray(message: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{one_at_a_time, TestCore};
+    use super::super::testing::{one_at_a_time, record_secs, TestCore};
     use super::*;
+    use rewarp::ipc::TrimEdit;
 
     fn ask(core: &TestCore, request: Request) -> Reply {
         handle_ipc_request(request, &core.arc())
@@ -313,8 +324,10 @@ mod tests {
 
         let deleted = all(&two, ClipChange::ToTrash).state.unwrap();
         assert_eq!((deleted.library.clips.len(), deleted.library.trash.len(), deleted.library.undo), (1, 2, None));
+        core.hold().pending_tags.clear();
         let restored = all(&two, ClipChange::OutOfTrash).state.unwrap();
         assert_eq!((restored.library.clips.len(), restored.library.trash.len()), (3, 0));
+        assert_eq!(core.hold().pending_tags, two);
 
         // One of them is gone: the other is changed all the same.
         assert!(!all(&[99, ids[2]], ClipChange::Star).ok);
@@ -335,6 +348,38 @@ mod tests {
         assert_eq!(message(&restored), "Clip restored");
         let snapshot = restored.state.unwrap();
         assert_eq!((snapshot.library.clips.len(), snapshot.library.undo), (1, None));
+        assert_eq!(core.hold().pending_tags, [id]);
+    }
+
+    #[test]
+    fn an_edited_copy_gets_a_name_nothing_has() {
+        let _turn = one_at_a_time();
+        let core = TestCore::new();
+        toggle_recording(&core.arc()).unwrap();
+        record_secs(&core, 1080, 0, 4);
+        toggle_recording(&core.arc()).unwrap();
+        core.wait_for_saves();
+        let id = core.hold().snapshot().library.clips[0].id;
+        ask(&core, Request::Clip { id, change: ClipChange::Title("It failed again".into()) });
+        let edit = TrimEdit {
+            id,
+            start_secs: 0.0,
+            end_secs: 2.0,
+            overwrite: false,
+            muted_audio_tracks: vec![],
+            cut_ranges: vec![],
+            audio_mute_ranges: vec![],
+            track_volumes: vec![],
+        };
+        // Within a second.
+        for copies in 1..=3 {
+            let saved = ask(&core, Request::SaveEdit(edit.clone()));
+            assert_eq!(message(&saved), "Saved as a new clip", "a title can sound like an error");
+            let clips = saved.state.unwrap().library.clips;
+            assert_eq!(clips.len(), 1 + copies);
+            assert!(clips.iter().all(|clip| Path::new(&clip.file).is_file()));
+            assert_eq!(clips.iter().filter(|clip| clip.title == "It failed again (Trim)" && clip.secs == 2.0).count(), copies);
+        }
     }
 
     #[test]
@@ -366,6 +411,29 @@ mod tests {
         core.wait_for_saves();
         let saved = core.saved_settings();
         assert_eq!((saved.video.quality, saved.replay.on), (27, false));
+    }
+
+    #[test]
+    fn what_was_switched_off_stays_off_after_a_restart() {
+        let core = TestCore::new();
+        let mut config = core.hold().config.clone();
+        (config.replay.desktop, config.replay.follow_games) = (true, true);
+        assert!(ask(&core, Request::Settings(config.clone())).ok);
+        let after_a_restart = || {
+            core.wait_for_saves();
+            let mut saved = core.saved_settings().replay;
+            saved.begin();
+            saved.on
+        };
+        assert!(after_a_restart());
+        core.hold().set_replay(false);
+        assert!(!after_a_restart());
+        // The window saves something else and does not know of it yet.
+        config.video.quality = 27;
+        assert!(ask(&core, Request::Settings(config)).ok);
+        assert!(!after_a_restart());
+        core.hold().set_replay(true);
+        assert!(after_a_restart());
     }
 
     #[test]

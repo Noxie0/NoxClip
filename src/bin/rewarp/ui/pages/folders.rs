@@ -275,7 +275,7 @@ pub(super) fn delete(state: &mut RewarpUiState, path: &str, with_clips: bool, no
         state.change_clips(all_ids.clone(), ClipChange::ToTrash, now_secs);
         state.marked.ids.retain(|id| !all_ids.contains(id));
     }
-    announce(state, "Folder moved to Trash", now_secs);
+    announce(state, "Folder moved to the Trash", now_secs);
     if let LibraryView::Folder(v) = &state.pages.view {
         if is_within(v, path) {
             state.pages.view = match parent(path) {

@@ -15,14 +15,14 @@ use std::time::Duration;
 
 use rewarp::audio::{play, Chime};
 use rewarp::config::{AppNames, ContainerFormat};
-use rewarp::recorder::{remove_spool, spool_dir, RecordingSpooler, SpoolMeta};
+use rewarp::recorder::{remove_spool, spool_dir, RecordingSpooler, SpoolMeta, LIVE};
 use rewarp::ring_buffer::StreamFormat;
 use rewarp::win_ffi::unix_now_secs;
 
 use super::audio_loop::wait_for_sound;
 use super::capture_loop::FORCE_IDR_REQUEST;
 use super::core::{hold, Core, DaemonCore, Phase, DESKTOP};
-use super::lifecycle::Claim;
+use super::lifecycle::{Claim, Work};
 use super::requests::finish_recording;
 use super::saving::{free_space_near, next_number};
 
@@ -58,8 +58,8 @@ pub(super) fn toggle_recording(core: &Core) -> Result<String, String> {
     if c.is_recording() {
         drop(c);
         wait_for_sound();
-        let spooler = stop_recording_locked(&mut hold(core));
-        finish_recording(core, spooler);
+        let recording = stop_recording_locked(&mut hold(core));
+        finish_recording(core, recording);
         return Ok("Stopping recording...".into());
     }
     if c.shutting_down {
@@ -103,10 +103,8 @@ pub(super) fn start_recording(core: &Core) -> Result<String, String> {
 #[cfg(feature = "auto-clips")]
 /// Stops the recording that runs and saves it.
 pub(super) fn stop_recording(core: &Core) {
-    let spooler = stop_recording_locked(&mut hold(core));
-    if spooler.is_some() {
-        finish_recording(core, spooler);
-    }
+    let recording = stop_recording_locked(&mut hold(core));
+    finish_recording(core, recording);
 }
 
 fn failed_to_start(e: &dyn Display) -> String {
@@ -268,7 +266,8 @@ fn make_spool(plan: &Plan) -> Result<RecordingSpooler, String> {
     let dir = spool_dir(&plan.clips_folder);
     fs::create_dir_all(&dir).map_err(|e| failed_to_start(&e))?;
     let started_unix = unix_now_secs();
-    let path = dir.join(format!(".recording_{started_unix}_{}.spool", next_number()));
+    let ending = if plan.container == ContainerFormat::Mp4 { LIVE } else { "spool" };
+    let path = dir.join(format!(".recording_{started_unix}_{}.{ending}", next_number()));
     let details = SpoolMeta {
         target: plan.target.clone(),
         started_unix,
@@ -280,6 +279,7 @@ fn make_spool(plan: &Plan) -> Result<RecordingSpooler, String> {
         separate_audio: plan.separate_audio.is_some(),
         app_names: plan.separate_audio.clone().unwrap_or_default(),
         parts_saved: 0,
+        ready: None,
     };
     RecordingSpooler::start(path.clone(), &details).map_err(|e| {
         remove_spool(&path);
@@ -296,9 +296,15 @@ fn check_free_space(free: Option<u64>) -> Result<(), String> {
     }
 }
 
+/// A recording that was taken out. Signing out waits for it from then on.
+pub(super) struct Stopped {
+    pub(super) spooler: RecordingSpooler,
+    work: Work,
+}
+
 /// Takes a running recording out. The caller hands it to `finish_recording`
 /// after letting go of the lock.
-pub(super) fn stop_recording_locked(core: &mut DaemonCore) -> Option<RecordingSpooler> {
+pub(super) fn stop_recording_locked(core: &mut DaemonCore) -> Option<Stopped> {
     let spooler = {
         let mut sink = hold(&core.packet_sink);
         let spooler = sink.recording_spooler.take();
@@ -312,14 +318,17 @@ pub(super) fn stop_recording_locked(core: &mut DaemonCore) -> Option<RecordingSp
     if std::mem::take(&mut core.desktop_for_recording) && core.records_desktop() {
         core.manual_source = None;
     }
+    if std::mem::take(&mut core.desktop_after_recording) {
+        core.return_to_desktop();
+    }
     core.push_event(format!("Stopping recording ({target})..."));
-    Some(spooler)
+    Some(Stopped { spooler, work: core.background.begin() })
 }
 
 /// Ends a recording that can write no more, for example on a full disk. What
 /// it has is saved as usual.
 pub(super) fn end_recording_in_trouble(core: &Core) {
-    let spooler = {
+    let recording = {
         let mut c = hold(core);
         if !c.is_recording() {
             return;
@@ -327,28 +336,18 @@ pub(super) fn end_recording_in_trouble(core: &Core) {
         let trouble =
             hold(&c.packet_sink).recording_spooler.as_ref().and_then(RecordingSpooler::trouble);
         let Some(reason) = trouble else { return };
-        let spooler = stop_recording_locked(&mut c);
+        let recording = stop_recording_locked(&mut c);
         c.push_event(format!("Recording stopped: {reason}"));
-        spooler
+        recording
     };
-    finish_recording(core, spooler);
+    finish_recording(core, recording);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{format, game, one_at_a_time, video, TestCore};
+    use super::super::testing::{game, one_at_a_time, record_secs, TestCore};
     use super::*;
     use std::path::Path;
-
-    fn record_secs(core: &TestCore, height: u32, from_secs: i64, secs: i64) {
-        let c = core.hold();
-        let sink = hold(&c.packet_sink);
-        let spooler = sink.recording_spooler.as_ref().unwrap();
-        spooler.begin_stream(format(height));
-        for picture in video(from_secs * 10_000_000, secs) {
-            spooler.push(picture);
-        }
-    }
 
     #[test]
     fn a_recording_starts_and_becomes_a_clip() {
@@ -393,11 +392,11 @@ mod tests {
             }
             toggle_recording(&core.arc()).unwrap();
             record_secs(&core, 1080, 0, 5);
-            let spooler = stop_recording_locked(&mut core.hold());
+            let recording = stop_recording_locked(&mut core.hold());
             // The area ends before the video is written.
             core.hold().end_area();
             assert_eq!(core.hold().area_recorded, marked);
-            finish_recording(&core.arc(), spooler);
+            finish_recording(&core.arc(), recording);
             core.wait_for_saves();
             assert!(!core.hold().area_recorded);
             assert!(core.events()[0].starts_with("Recording saved: "));

@@ -28,7 +28,7 @@ pub(super) fn fit(state: &RewarpUiState, area: Rect, [w, h]: [usize; 2], ppp: f3
 /// the frame under the pointer while dragging, and "Loading".
 pub(super) fn paint_picture(ui: &Ui, state: &RewarpUiState, l: &ModalLayout, rect: Rect, radius: f32) {
     let player = &state.player;
-    let rounding = video_rounding(radius);
+    let rounding = Rounding::same(radius);
     let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
     let image = |texture| paint_rounded_image(ui.painter(), texture, rect, rounding, whole, Color32::WHITE);
     if let Some(texture) = player.texture.as_ref().or(l.modal_thumb.as_ref()) {

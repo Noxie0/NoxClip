@@ -2,7 +2,8 @@
 
 use super::writer::{Item, SpoolWriter};
 use super::files::write_spool_meta;
-use super::{SpoolMeta, LOG};
+use super::live_file::{LiveFile, NewLive};
+use super::{SpoolMeta, LIVE, LOG};
 use crate::log;
 use crate::ring_buffer::{EncodedPacket, StreamFormat};
 use std::fs::{self, File};
@@ -12,7 +13,9 @@ use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
-pub(super) const QUEUE_LEN: usize = 512;
+/// Several seconds of all tracks: a hard disk can stop for a moment. Only then
+/// it takes memory.
+pub(super) const QUEUE_LEN: usize = 2048;
 const WARN_EVERY: u64 = 60;
 
 /// A running recording. Dropping it keeps the files, so that a recording cut
@@ -41,17 +44,24 @@ impl RecordingSpooler {
         write_spool_meta(&spool_path, meta).map_err(|e| format!("write details failed: {e}"))?;
         let file =
             File::create(&spool_path).map_err(|e| format!("create spool file failed: {e}"))?;
-        Self::with_file(spool_path, file)
+        let live = spool_path.extension().is_some_and(|ending| ending == LIVE);
+        Self::with_writer(spool_path, file, live.then(|| meta.clone()))
     }
 
+    #[cfg(test)]
     pub(super) fn with_file(path: PathBuf, file: File) -> Result<Self, String> {
+        Self::with_writer(path, file, None)
+    }
+
+    fn with_writer(path: PathBuf, file: File, live: Option<SpoolMeta>) -> Result<Self, String> {
         let almost_full = Arc::new(AtomicBool::new(false));
         let folder = path.parent().unwrap_or(Path::new("")).to_path_buf();
-        let spool = SpoolWriter::new(file, folder, almost_full.clone());
+        let live = live.map(|meta| NewLive::new(&path, meta)).transpose().map_err(|e| format!("create sound file failed: {e}"))?;
         let (sender, receiver) = sync_channel(QUEUE_LEN);
+        let full = almost_full.clone();
         let writer = thread::Builder::new()
             .name("spool-writer".into())
-            .spawn(move || spool.run(&receiver))
+            .spawn(move || SpoolWriter::new(file, folder, full, live.map(LiveFile::from)).run(&receiver))
             .map_err(|e| format!("start spool writer failed: {e}"))?;
         Ok(Self::with_queue(path, sender, Some(writer), almost_full))
     }

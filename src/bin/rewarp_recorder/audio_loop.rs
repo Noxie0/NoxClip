@@ -64,7 +64,7 @@ pub(super) fn run_audio_capture_loop(core: &Arc<Mutex<DaemonCore>>, stop: &impl 
             tell(core, "Audio device disconnected — switched to default");
         }
         if std::mem::take(&mut sounds.fell_back) {
-            tell(core, "Game audio: per-app capture unavailable, using system audio for this session");
+            tell(core, "All PC sound is recorded on one track for now");
         }
         let read = sounds.read(&live.cfg);
         if !read.is_empty() {

@@ -5,9 +5,11 @@
 
 use super::{ProgramSound, SoundSettings};
 
-/// With the mix, the game and the microphone that makes as many tracks as the
-/// player looks for in a file.
 pub const APP_TRACKS: usize = 4;
+
+/// The most a clip has: also the mix, the game, everything else and the
+/// microphone.
+pub const SOUND_TRACKS: usize = APP_TRACKS + 4;
 
 /// What the track of each slot is called; empty where nobody knows.
 pub type AppNames = [String; APP_TRACKS];

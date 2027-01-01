@@ -128,8 +128,8 @@ pub fn thumb_path_for(clips_root: &Path, video_path: &Path) -> PathBuf {
 }
 
 /// Makes the preview picture of a clip unless there is one. Slow, as it
-/// decodes video. A clip without a picture is still a clip, so failures are
-/// silent; callers look whether the file is there.
+/// decodes video. A clip without a picture is still a clip, so a failure is
+/// only in the log; callers look whether the file is there.
 pub fn ensure_thumbnail(clip: &Path, picture: &Path, duration_secs: f32) {
     if picture.exists() {
         return;
@@ -142,7 +142,9 @@ pub fn ensure_thumbnail(clip: &Path, picture: &Path, duration_secs: f32) {
     }
     // Slightly in, because the first frame is often black.
     let seek_secs = (duration_secs * 0.15).clamp(0.0, 0.5);
-    let _ = crate::player::extract_mp4_thumbnail_jpg(clip, picture, seek_secs);
+    if let Err(e) = crate::player::extract_mp4_thumbnail_jpg(clip, picture, seek_secs) {
+        crate::log::warn_once("library", &format!("a clip has no preview picture: {e}"));
+    }
 }
 
 // ---- File names ----------------------------------------------------------

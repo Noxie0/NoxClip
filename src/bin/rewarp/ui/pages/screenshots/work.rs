@@ -7,7 +7,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 use egui::ColorImage;
 use rewarp::screenshot::trash;
-use rewarp::win_ffi::copy_picture_to_clipboard;
+use rewarp::win_ffi::{copy_files_to_clipboard, copy_picture_to_clipboard};
 
 use super::{names, Shot, LARGE};
 
@@ -15,11 +15,13 @@ use super::{names, Shot, LARGE};
 pub(super) enum Job {
     List(PathBuf),
     Large(PathBuf),
-    Copy(PathBuf),
+    /// One as a picture, more of them as files.
+    Copy(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
-    /// Those in the Trash of this folder.
-    Deleted(PathBuf),
-    Restore(PathBuf),
+    /// Those in the Trash of this folder, and the number of this look.
+    Deleted(PathBuf, u64),
+    /// And what to say when it worked.
+    Restore(Vec<PathBuf>, &'static str),
     Forever(Vec<PathBuf>),
     Name(PathBuf, String, String),
     Favorite(PathBuf, bool),
@@ -27,7 +29,7 @@ pub(super) enum Job {
 
 pub(super) enum Done {
     List(Vec<Shot>),
-    Deleted(Vec<Shot>),
+    Deleted(Vec<Shot>, u64),
     Large(PathBuf, Option<ColorImage>),
     /// From here to there.
     Moved(PathBuf, PathBuf),
@@ -56,6 +58,11 @@ impl Work {
         Self { jobs, done }
     }
 
+    #[cfg(test)]
+    pub(super) fn for_tests(jobs: Sender<Job>, done: Receiver<Done>) -> Self {
+        Self { jobs, done }
+    }
+
     pub(super) fn ask(&self, job: Job) {
         // Only fails when the thread is gone, and then the page is too.
         let _ = self.jobs.send(job);
@@ -72,36 +79,53 @@ fn run(job: Job) -> Done {
             let large = read(&path, LARGE);
             Done::Large(path, large)
         }
-        Job::Copy(path) => Done::Say(if copy(&path) { "Copied" } else { "Couldn't copy the screenshot" }),
+        Job::Copy(paths) => {
+            let copied = if let [path] = &paths[..] { copy(path) } else { copy_files_to_clipboard(&paths) };
+            Done::Say(match (copied, paths.len()) {
+                (true, 1) => "Copied",
+                (true, _) => "Screenshots copied. Paste them anywhere with Ctrl+V",
+                (false, 1) => "Couldn't copy the screenshot",
+                (false, _) => "Couldn't copy the screenshots",
+            })
+        }
         Job::Favorite(path, on) => {
             match names::set_favorite(&path, on) {
                 Ok(()) => Done::Nothing,
-                Err(_) => Done::Say("Couldn't save the favorite"),
+                Err(e) => problem("Couldn't save the favorite", e),
             }
         }
         Job::Name(path, name, game) => match names::rename(&path, &name, &game) {
             Ok(new) => Done::Moved(path, new),
-            Err(_) => Done::Say("Couldn't rename the screenshot"),
+            Err(e) => problem("Couldn't rename the screenshot", e),
         },
         Job::Delete(paths) => {
-            let gone = paths.iter().filter(|p| trash::discard(p).is_ok()).count();
-            Done::Say(if gone == paths.len() { "Moved to the Trash" } else { "Couldn't delete the screenshot" })
+            match paths.iter().filter_map(|p| trash::discard(p).err()).last() {
+                None => Done::Say("Moved to the Trash"),
+                Some(e) => problem("Couldn't delete the screenshot", e),
+            }
         }
-        Job::Deleted(folder) => {
+        Job::Deleted(folder, look) => {
             let mut when: HashMap<_, _> = trash::waiting(&folder).into_iter().collect();
             let mut list = shots_in(&trash::folder(&folder));
             list.sort_by_cached_key(|s| std::cmp::Reverse(when.remove(&s.path)));
-            Done::Deleted(list)
+            Done::Deleted(list, look)
         }
-        Job::Restore(path) => Done::Say(match trash::restore(&path) {
-            Ok(_) => "Screenshot restored",
-            Err(_) => "Couldn't restore the screenshot",
-        }),
+        Job::Restore(paths, says) => match (paths.iter().filter_map(|p| trash::restore(p).err()).last(), paths.len()) {
+            (None, _) => Done::Say(says),
+            (Some(e), 1) => problem("Couldn't restore the screenshot", e),
+            (Some(e), _) => problem("Couldn't restore some screenshots", e),
+        },
         Job::Forever(paths) => {
             let gone = paths.iter().filter(|p| trash::delete(p)).count();
             if gone == paths.len() { Done::Nothing } else { Done::Say("Couldn't delete the screenshot") }
         }
     }
+}
+
+/// Says it in the window; the reason is in the log.
+fn problem(what: &'static str, why: impl std::fmt::Display) -> Done {
+    rewarp::log::warn("screenshots", &format!("{what}: {why}"));
+    Done::Say(what)
 }
 
 /// Newest first.

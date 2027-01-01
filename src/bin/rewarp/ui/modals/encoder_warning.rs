@@ -1,6 +1,6 @@
 //! Says once that the chosen picture settings are too much for the encoder.
 
-use crate::ui::{style::float_shadow, tr_ui};
+use crate::ui::{pages::recorded_size, style::float_shadow, tr_ui};
 use eframe::egui::{
     self, vec2, Align, Align2, Area, Frame, Id, Layout, Margin, Order, Rect, RichText, Rounding,
     Sense,
@@ -43,8 +43,10 @@ impl Warning {
     }
 }
 
-fn combination_that_is_too_much(config: &AppConfig, budget: u64) -> Option<Combination> {
-    let fits = budget == 0 || config.fits_encode_budget(budget);
+/// `source` is the size that Native comes to.
+fn combination_that_is_too_much(config: &AppConfig, budget: u64, source: impl FnOnce() -> (u32, u32)) -> Option<Combination> {
+    let source = if config.video.resolution.is_native() { source() } else { (0, 0) };
+    let fits = budget == 0 || config.fits_encode_budget(budget, source);
     (!fits)
         .then(|| [config.video.resolution.label(), config.video.fps.compact_label(), config.video.codec.short_name()])
 }
@@ -52,7 +54,7 @@ fn combination_that_is_too_much(config: &AppConfig, budget: u64) -> Option<Combi
 pub fn render(ctx: &egui::Context, snapshot: &RecorderState, now: f64) {
     let config = &snapshot.config;
     let budget = snapshot.hardware.pixels_per_sec;
-    let too_much = combination_that_is_too_much(config, budget);
+    let too_much = combination_that_is_too_much(config, budget, || recorded_size(ctx, config, now));
     let id = Id::new("encoder_warning");
     let hold = ctx.data(|d| d.get_temp(id.with("held"))).unwrap_or(false);
     let part_left =

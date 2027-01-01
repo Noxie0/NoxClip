@@ -113,6 +113,8 @@ fn find(e: &IMMDeviceEnumerator, way: Way, chosen: &str) -> Option<IMMDevice> {
         if let Some(i) = best_match(&names, chosen) {
             return devices.into_iter().nth(i).map(|(d, _)| d);
         }
+        let what = if way == Way::Out { "speakers are" } else { "microphone is" };
+        crate::log::warn_once("sound", &format!("the chosen {what} not there, so those of Windows are used"));
     }
     let roles = if way == Way::Out {
         [eConsole, eMultimedia, eCommunications]

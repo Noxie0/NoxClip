@@ -51,8 +51,7 @@ impl RewarpUiState {
         self.viewer.title.just_opened = false;
 
         self.viewer.trim.ask_replace = None;
-        self.viewer.ask_discard = false;
-        self.viewer.open_next = None;
+        self.viewer.ask_discard = None;
     }
 
     pub fn close_clip_modal(&mut self) {

@@ -66,9 +66,24 @@ pub(super) fn rail_storage(ui: &mut Ui, used: f32, cap: f32, active: bool) -> Re
     resp.on_hover_text(tr_ui("Storage")).on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// A click on this page, and not on a bar, a menu or a message above it.
+pub(super) fn page_clicked(ui: &Ui) -> bool {
+    let at = ui.input(|i| i.pointer.primary_clicked().then(|| i.pointer.interact_pos()).flatten());
+    at.is_some_and(|at| ui.clip_rect().contains(at) && ui.ctx().layer_id_at(at) == Some(ui.layer_id()))
+}
+
 /// Truncates `s` with an ellipsis so it fits in `max_w`.
 pub(in crate::ui) fn fit(ui: &Ui, s: &str, font: FontId, max_w: f32) -> String {
     super::super::fit_text_width(ui.painter(), s, font, max_w)
+}
+
+/// Facts in a row with dots between them, as many as fit. The first `least` of
+/// them are always there, if need be cut.
+pub(in crate::ui) fn facts(ui: &Ui, facts: &[&str], least: usize, font: FontId, max_w: f32) -> String {
+    let line = |n: usize| facts[..n].join("  \u{b7}  ");
+    let fits = |n: &usize| ui.painter().layout_no_wrap(line(*n), font.clone(), color::TEXT).size().x <= max_w;
+    let n = (least + 1..=facts.len()).rev().find(fits).unwrap_or(least.min(facts.len()));
+    fit(ui, &line(n), font, max_w)
 }
 
 fn keycap_font() -> FontId {
@@ -323,6 +338,10 @@ pub(crate) fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgba_premultiplied(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()), m(a.a(), b.a()))
 }
 
+pub(crate) fn has_hotkey(combo: &str) -> bool {
+    !combo.trim().is_empty() && !combo.eq_ignore_ascii_case("none")
+}
+
 /// Hotkey field used in pop-outs and settings: a dark box with the key caps.
 /// On hover a pencil shows; clicking starts rebinding (the caller sets
 /// `state.rebind_target`). While `rebinding`, it asks for the new keys.
@@ -334,7 +353,7 @@ pub(super) fn hotkey_box(ui: &mut Ui, id: Id, combo: &str, rebinding: bool, size
     if rebinding {
         ui.painter().rect_stroke(rect, Rounding::same(radius::SM), Stroke::new(1.0_f32, color::TEXT_MUTED));
         ui.painter().text(rect.center(), Align2::CENTER_CENTER, tr_ui("Press your keys…"), text::label(), color::TEXT);
-    } else if combo.trim().is_empty() || combo.eq_ignore_ascii_case("none") {
+    } else if !has_hotkey(combo) {
         ui.painter().text(rect.center(), Align2::CENTER_CENTER, tr_ui("Not set"), text::body(), color::TEXT_DIM);
     } else {
         let kw = keycap_width(ui, combo);
@@ -447,6 +466,18 @@ pub(super) fn length_stepper(ui: &mut Ui, id: Id, secs: u32, size: Vec2) -> Opti
     }
 }
 
+/// Stepper for an own frame rate, which can be typed too ("144"). It also stops
+/// at the rates in `smooth`.
+pub(super) fn fps_stepper(ui: &mut Ui, id: Id, fps: u32, smooth: &[u32], size: Vec2) -> Option<u32> {
+    use rewarp::config::FrameRate;
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let label = FrameRate::Custom(fps).label();
+    match typed_stepper(ui, id, rect, label, "e.g. 144", fps > FrameRate::CUSTOM_MIN, fps < FrameRate::CUSTOM_MAX)? {
+        Typed::Step(up) => Some(FrameRate::custom_step(fps, up, smooth)),
+        Typed::Text(s) => FrameRate::parse_custom(&s),
+    }
+}
+
 /// Segmented choice filling `rect`: equal parts on a dark track, the current
 /// one on `RAISED`. Returns the option clicked, if it differs from `current`.
 pub(crate) fn segmented_in<T: Copy + PartialEq>(ui: &mut Ui, rect: Rect, id_salt: &str, options: &[(T, &str)], current: T) -> Option<T> {
@@ -472,9 +503,9 @@ pub(crate) fn segmented_in<T: Copy + PartialEq>(ui: &mut Ui, rect: Rect, id_salt
     picked
 }
 
-/// Width of the strip a page's scroll bar sits in, on the far right of the
-/// page (see the scroll style in `shell`).
-pub(super) const SCROLL_GUTTER: f32 = 12.0;
+/// What stays free between the content and the right edge of the page. The
+/// scroll bar sits at the far end of it (see the scroll style in `shell`).
+pub(super) const SCROLL_GUTTER: f32 = 18.0;
 
 /// A page that scrolls. The strip for the scroll bar is always kept free, so
 /// nothing changes width when the page gets long enough to need the bar.

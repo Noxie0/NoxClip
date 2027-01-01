@@ -56,13 +56,20 @@ pub(super) fn rail(ui: &mut Ui, e: &mut Editor, r: Rect) {
             ui.painter().rect_filled(at, Rounding::same(radius::MD), if on { color::RAISED } else { color::HOVER });
         }
         let fg = if on || resp.hovered() { color::TEXT } else { color::TEXT_MUTED };
-        icons::paint(ui.painter(), Pos2::new(at.center().x, at.top() + h * 0.39), icon, 22.0, if on { color::ACCENT_DEFAULT } else { fg });
-        ui.painter().text(Pos2::new(at.center().x, at.bottom() - h * 0.24), Align2::CENTER_CENTER, tr_ui(label), text::body(), fg);
+        entry(ui, at, icon, if on { color::ACCENT_DEFAULT } else { fg }, label, fg);
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             e.panel = (!on).then_some(panel);
         }
     }
     draw_button(ui, e, Rect::from_min_size(Pos2::new(r.left() + 6.0, r.top() + ITEMS.len() as f32 * (h + space::XS)), Vec2::new(r.width() - 12.0, h)));
+}
+
+/// An icon over its name. Over a high timeline there is little room: then both
+/// are smaller, so that they stay apart.
+fn entry(ui: &Ui, at: Rect, icon: &str, icon_color: Color32, label: &str, fg: Color32) {
+    let (size, up, font) = if at.height() < 52.0 { (16.0, 0.31, text::caption()) } else { (22.0, 0.39, text::body()) };
+    icons::paint(ui.painter(), Pos2::new(at.center().x, at.top() + at.height() * up), icon, size, icon_color);
+    ui.painter().text(Pos2::new(at.center().x, at.bottom() - at.height() * 0.24), Align2::CENTER_CENTER, tr_ui(label), font, fg);
 }
 
 /// No panel: the tools of the photo editor, over the video.
@@ -74,8 +81,7 @@ fn draw_button(ui: &mut Ui, e: &mut Editor, at: Rect) {
         ui.painter().rect_filled(at, Rounding::same(radius::MD), color::HOVER);
     }
     let fg = if lit { color::TEXT } else if can { color::TEXT_MUTED } else { color::TEXT_DIM };
-    icons::paint(ui.painter(), Pos2::new(at.center().x, at.top() + at.height() * 0.39), icons::PEN, 22.0, fg);
-    ui.painter().text(Pos2::new(at.center().x, at.bottom() - at.height() * 0.24), Align2::CENTER_CENTER, tr_ui("Draw"), text::body(), fg);
+    entry(ui, at, icons::PEN, fg, "Draw", fg);
     let resp = resp.on_hover_text(tr_ui("Arrows, shapes, blur and more on your video"));
     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         e.draw_here();
@@ -139,6 +145,7 @@ fn styles(ui: &mut Ui, e: &mut Editor) {
             }
             ui.painter().text(Pos2::new(r.center().x, r.bottom() - 14.0), Align2::CENTER_CENTER, tr_ui(name), text::caption(), color::TEXT_MUTED);
             if resp.clicked() {
+                crate::ui::second_click::once(ui.ctx());
                 e.add_title(*style);
             }
         }
