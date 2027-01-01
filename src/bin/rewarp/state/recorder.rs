@@ -645,6 +645,7 @@ impl RewarpUiState {
 
     pub(super) fn pace(&self, in_background: bool, minimized: bool) -> Pace {
         let snapshot = &self.snapshot;
+        let seconds_run = snapshot.recording.on || snapshot.recording.countdown > 0 || snapshot.benchmark.secs.is_some();
         let (ask_every_secs, repaint_ms) = if self.only_photo {
             // It only follows the settings.
             (1.5, 1500)
@@ -652,13 +653,13 @@ impl RewarpUiState {
             (0.25, 120)
         } else if snapshot.recording.on && !in_background {
             (0.25, 150)
-        } else if snapshot.benchmark.secs.is_some() && !minimized {
-            // Its seconds are watched beside the game, too. Asks a little sooner
+        } else if seconds_run && !minimized {
+            // The seconds are watched beside the game, too. Asks a little sooner
             // than it draws, or a look could be just too early to ask.
             (0.2, 250)
         } else if in_background {
             (1.5, 1500)
-        } else if snapshot.recording.countdown > 0 || snapshot.benchmark.game.is_some() || self.waiting.compress.is_some() {
+        } else if snapshot.benchmark.game.is_some() || self.waiting.compress.is_some() {
             (0.25, 1000)
         } else {
             (1.0, 1000)

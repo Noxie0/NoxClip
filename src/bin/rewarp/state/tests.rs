@@ -592,7 +592,13 @@ fn the_pace_follows_the_table() {
     assert_eq!(state.pace(false, false), pace(0.25, 1000));
     state.snapshot.recording.on = true;
     assert_eq!(state.pace(false, false), pace(0.25, 150));
+    assert_eq!(state.pace(true, false), pace(0.2, 250), "the time of a recording counts evenly beside the game");
+    assert_eq!(state.pace(true, true), pace(1.5, 1500));
+    state.snapshot.recording.on = false;
     assert_eq!(state.pace(true, false), pace(1.5, 1500));
+    state.snapshot.recording.countdown = 3;
+    assert_eq!(state.pace(true, false), pace(0.2, 250));
+    state.snapshot.recording.countdown = 0;
     state.snapshot.benchmark.secs = Some(3);
     assert_eq!(state.pace(true, false), pace(0.2, 250));
     assert_eq!(state.pace(true, true), pace(1.5, 1500));
